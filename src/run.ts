@@ -268,7 +268,7 @@ const sliceSchema = sliceInputSchema.extend({
   record: z.literal(true).optional(),
   /** Shared by every Record slice of one batch, so a split Record slice's children fail or succeed together (recordFailed). Absent on a Record slice from an older state file. */
   recordBatch: text.optional(),
-  /** Set while the slice waits for the user to decide on an exhausted fix budget. */
+  /** Set while the slice is stalled: its fix budget is used up (an interactive run waits for the user's decision), or a headless red checks run kept the last fix round for review findings. */
   stalled: z.boolean(),
   /** Kept observations of the slice's reviews, red ones too, that no placement has handled yet; factory_place and factory_complete_slice drain it. Each placement removes its observation (placeObservations). restartSlice keeps them: the slice's commits stay and the ledger keeps its entries too, so they still wait for the slice's batch placement. */
   unplaced: z.array(unplacedSchema).default([]),
@@ -629,7 +629,7 @@ export function keptLastRound(slice: Slice) {
   return slice.stalled && slice.fixRounds < slice.roundLimit;
 }
 
-/** The one explanation every reply gives for a slice that used up its fix budget. */
+/** The one explanation every reply gives for a stalled slice: its fix budget used up, or a red checks run that kept the last fix round for review findings. */
 export function stallNotice(run: Run, slice: Slice) {
   const base = keptLastRound(slice)
     ? `Red checks stalled slice ${slice.id} "${slice.title}" after ${slice.fixRounds} of ${slice.roundLimit} fix rounds: the last fix round is kept for review findings.`
@@ -641,7 +641,7 @@ export function stallNotice(run: Run, slice: Slice) {
   return `${base} Tell the user that /factory resume ${run.feature} asks whether to raise it and resume.`;
 }
 
-/** Throws the stall notice when the active slice used up its fix budget. */
+/** Throws the stall notice when the active slice is stalled. */
 export function requireNotStalled(run: Run) {
   const slice = activeSlice(run);
   if (slice?.stalled) throw new Error(stallNotice(run, slice));
