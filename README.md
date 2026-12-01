@@ -594,6 +594,8 @@ checks, reviews, observation placements or slices. When omp loaded the plugin fr
 repository (for example the main clone, while the run works in another checkout), the run's gates, agents and review
 references all come from the loaded checkout, not from the code the run changes.
 
-The factory only warns and does not reload the code: the `factory_start` and `factory_review_start` replies carry a
-`Warning:` line, and the run records a `warning` event. An interactive run can start a new omp session to load the
+The factory only warns and does not reload the code. When it detects another loaded checkout, or loaded `src/` or
+`agents/` files that differ from the files it compares them with, the `factory_start` and `factory_review_start`
+replies carry a `Warning:` line and the run records a `warning` event; each warning text is shown and recorded once
+per run. An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
