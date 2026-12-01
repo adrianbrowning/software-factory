@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { codeHashes } from '../src/code-form.ts';
+import './git-env-guard.ts';
+
+const hash = (path: string, source: string) => codeHashes([{ path, source }])[path];
+
+describe('codeHashes', () => {
+  it('ignores comments and indentation in a src/ .ts file', () => {
+    const base = hash('src/x.ts', '/** one */\nfunction f() {\n  return 1;\n}\n');
+    assert.equal(hash('src/x.ts', '/** reworded */\n// added\n/* block */\nfunction f() {\n      return 1;\n}\n'), base);
+  });
+
+  it('keeps token changes and automatic semicolon insertion changes', () => {
+    assert.notEqual(hash('src/x.ts', 'const a = one;'), hash('src/x.ts', 'const a = two;'));
+    assert.notEqual(hash('src/x.ts', 'function g() { return\nx }'), hash('src/x.ts', 'function g() { return x }'));
+  });
+
+  it('compares raw content for agents/, non-.ts src/ files and files with syntax errors', () => {
+    assert.notEqual(hash('agents/a.md', 'a <!-- one -->'), hash('agents/a.md', 'a <!-- two -->'));
+    assert.notEqual(hash('src/x.js', '// one'), hash('src/x.js', '// two'));
+    assert.notEqual(hash('src/x.ts', 'const a = ; // one'), hash('src/x.ts', 'const a = ; // two'));
+  });
+});

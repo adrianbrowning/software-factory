@@ -6,7 +6,7 @@ import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
 import { readRun, withRun, type Workspace } from '../src/run.ts';
-import { pluginHashes, recordSelfHostWarning, selfHostWarning, setLoadedPlugin } from '../src/self-host.ts';
+import { readPlugin, recordSelfHostWarning, selfHostWarning, setLoadedPlugin } from '../src/self-host.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
 import { commit, sh, slice, tempRepo } from './helpers.ts';
 
@@ -70,8 +70,8 @@ describe('self-host warning', () => {
 
   it('selfHostWarning is silent when the repository is the loaded plugin and names both paths otherwise', () => {
     using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN });
-    assert.equal(selfHostWarning(repo.root, { hashes: pluginHashes(repo.root), root: repo.root }), undefined);
-    const warning = selfHostWarning(repo.root, { hashes: {}, root: '/elsewhere/plugin' }) ?? assert.fail('no warning');
+    assert.equal(selfHostWarning(repo.root, readPlugin(repo.root)), undefined);
+    const warning = selfHostWarning(repo.root, { files: {}, root: '/elsewhere/plugin' }) ?? assert.fail('no warning');
     assert.ok(warning.includes(repo.root) && warning.includes('/elsewhere/plugin'));
   });
 
@@ -82,26 +82,28 @@ describe('self-host warning', () => {
     };
     const tree = () => tempRepo('factory-selfhost-', { 'agents/a.md': 'agent', 'package.json': PLUGIN, 'skills/s.md': 'skill', 'src/index.ts': 'one' });
 
-    it('the hashes change per file when a file under src/ or agents/ is changed or added, and not for skills/', () => {
+    it('readPlugin holds the content of each file under src/ and agents/, and none under skills/', () => {
       using repo = tree();
-      const before = pluginHashes(repo.root);
-      assert.deepEqual(pluginHashes(repo.root), before);
       write(repo.root, 'skills/s.md', 'edited skill');
       write(repo.root, 'README.md', 'docs');
-      assert.deepEqual(pluginHashes(repo.root), before);
-      write(repo.root, 'src/index.ts', 'two');
       write(repo.root, 'agents/b.md', 'new agent');
-      const after = pluginHashes(repo.root);
-      assert.deepEqual(Object.keys(after).sort(), ['agents/a.md', 'agents/b.md', 'src/index.ts']);
-      assert.notEqual(after['src/index.ts'], before['src/index.ts']);
-      assert.equal(after['agents/a.md'], before['agents/a.md']);
+      assert.deepEqual(readPlugin(repo.root).files, { 'agents/a.md': 'agent', 'agents/b.md': 'new agent', 'src/index.ts': 'one' });
+    });
+
+    it('a comment-only change on disk does not warn, a token change does', () => {
+      using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': 'export const a = 1;\n' });
+      const loaded = readPlugin(repo.root);
+      write(repo.root, 'src/x.ts', '/** doc */\nexport const a = 1; // note\n');
+      assert.equal(selfHostWarning(repo.root, loaded), undefined);
+      write(repo.root, 'src/x.ts', 'export const a = 2;\n');
+      assert.match(selfHostWarning(repo.root, loaded) ?? '', /loaded copy differs from the file on disk: src\/x\.ts/);
     });
 
     const changes: [string, string, string][] = [['an added src/ file', 'src/new-gate.ts', 'export {}'], ['an edited agents/ file', 'agents/a.md', 'edited agent'], ['an added agents/ file', 'agents/b.md', 'new agent']];
     for (const [name, path, content] of changes) {
       it(`warns that a new session is needed when ${name} changed since load`, () => {
         using repo = tree();
-        const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+        const loaded = readPlugin(repo.root);
         write(repo.root, path, content);
         const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
         assert.match(warning, /and these src\/ or agents\/ files are stale: loaded copy differs from the file on disk: /);
@@ -114,7 +116,7 @@ describe('self-host warning', () => {
 
     it('gives no warning when only skills/ changed or nothing changed', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       assert.equal(selfHostWarning(repo.root, loaded), undefined);
       write(repo.root, 'skills/s.md', 'edited skill');
       assert.equal(selfHostWarning(repo.root, loaded), undefined);
@@ -122,7 +124,7 @@ describe('self-host warning', () => {
 
     it('gives no warning for a file the run renamed, old and new path alike', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       const base = sh(repo.root, 'rev-parse', 'HEAD');
       sh(repo.root, 'mv', 'src/index.ts', 'src/renamed.ts');
       sh(repo.root, 'commit', '-qm', 'rename');
@@ -134,7 +136,7 @@ describe('self-host warning', () => {
       const base = sh(repo.root, 'rev-parse', 'HEAD');
       write(repo.root, 'src/index.ts', 'two');
       sh(repo.root, 'commit', '-qam', 'edit');
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       const warning = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
       assert.match(warning, /files are stale: loaded copy differs from the run base [0-9a-f]{7}: src\/index\.ts\. An interactive/);
       assert.doesNotMatch(warning, /outside the run's own commits|The loaded gates are stale/);
@@ -142,7 +144,7 @@ describe('self-host warning', () => {
 
     it('gives no warning for a committed rename of a non-ASCII src/ file', () => {
       using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/café.ts': 'one' });
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       const base = sh(repo.root, 'rev-parse', 'HEAD');
       sh(repo.root, 'mv', 'src/café.ts', 'src/ünï.ts');
       sh(repo.root, 'commit', '-qm', 'rename');
@@ -152,7 +154,7 @@ describe('self-host warning', () => {
     it('warns for a file the run edited when the loaded content differs from the run base', () => {
       using repo = tree();
       write(repo.root, 'src/x.ts', 'A');
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       write(repo.root, 'src/x.ts', 'B');
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
@@ -167,7 +169,7 @@ describe('self-host warning', () => {
       write(repo.root, 'src/x.ts', 'A');
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       const base = sh(repo.root, 'rev-parse', 'HEAD');
       write(repo.root, 'src/x.ts', 'C');
       sh(repo.root, 'commit', '-qam', 'slice');
@@ -176,7 +178,7 @@ describe('self-host warning', () => {
 
     it('warns for a file absent when loaded, added at the run base and edited by the run', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       write(repo.root, 'src/x.ts', 'B');
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
@@ -188,7 +190,7 @@ describe('self-host warning', () => {
 
     it('warns for a run-edited file whose content at the run base exceeds 1 MiB', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       write(repo.root, 'src/big.ts', 'x'.repeat(2 * 1024 * 1024));
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
@@ -200,7 +202,7 @@ describe('self-host warning', () => {
 
     it('gives a different warning text when only a file beyond the listed ones differs', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) write(repo.root, `src/${name}.ts`, name);
       write(repo.root, 'src/g.ts', 'g');
       const first = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
@@ -212,7 +214,7 @@ describe('self-host warning', () => {
 
     it('labels the file-set id only when the listed files are truncated', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       for (const name of ['a', 'b', 'c', 'd', 'e']) write(repo.root, `src/${name}.ts`, name);
       assert.doesNotMatch(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /file-set id/);
       for (const name of ['f', 'g']) write(repo.root, `src/${name}.ts`, name);
@@ -223,14 +225,14 @@ describe('self-host warning', () => {
 
     it('names a src/ file removed since load', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       rmSync(join(repo.root, 'src/index.ts'));
       assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /src\/index\.ts/);
     });
 
     it('still names the differing file when the base does not resolve', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       const base = sh(repo.root, 'rev-parse', 'HEAD');
       write(repo.root, 'src/index.ts', 'two');
       sh(repo.root, 'commit', '-qam', 'slice');
@@ -241,7 +243,7 @@ describe('self-host warning', () => {
     it('names which comparison failed per file: run base for committed files, disk for the rest', () => {
       using repo = tree();
       write(repo.root, 'src/x.ts', 'A');
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       write(repo.root, 'src/x.ts', 'B');
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
@@ -270,7 +272,7 @@ describe('self-host warning', () => {
       using repo = tree();
       const names = ['a', 'b', 'c', 'd', 'e', 'f'];
       for (const name of names) write(repo.root, `src/${name}.ts`, 'A');
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       for (const name of names) write(repo.root, `src/${name}.ts`, 'B');
       sh(repo.root, 'add', '-A');
       sh(repo.root, 'commit', '-qm', 'base');
@@ -293,7 +295,7 @@ describe('self-host warning', () => {
 
     it('treats a base starting with "-" as unresolved: git writes no file and the on-disk comparison applies', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       write(repo.root, 'src/index.ts', 'two');
       assert.match(selfHostWarning(repo.root, loaded, '--output=x') ?? assert.fail('no warning'), /src\/index\.ts/);
       assert.equal(existsSync(join(repo.root, 'x..HEAD')), false);
@@ -302,7 +304,7 @@ describe('self-host warning', () => {
 
     it('says "and 2 more" when seven files changed', () => {
       using repo = tree();
-      const loaded = { hashes: pluginHashes(repo.root), root: repo.root };
+      const loaded = readPlugin(repo.root);
       for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) write(repo.root, `src/${name}.ts`, name);
       write(repo.root, 'src/index.ts', 'two');
       const text = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
@@ -333,7 +335,7 @@ describe('self-host warning', () => {
 
   it('factory_start and factory_review_start in the loaded plugin checkout warn that the gates are stale once src/ changed, and record it', async () => {
     using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-    setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+    setLoadedPlugin(readPlugin(repo.root));
     writeFileSync(join(repo.root, 'src/index.ts'), 'two');
     sh(repo.root, 'commit', '-qam', 'change a gate');
     const { call } = session(repo.root, false);
@@ -349,7 +351,8 @@ describe('self-host warning', () => {
     assert.match(await call('factory_review_start', { skip: [] }), /Warning: .*Slices not done yet, which run with these loaded gates: 01 "Feature"\./);
     assert.equal(warningsOf(repo.root, 'demo').length, 2);
     writeFileSync(join(repo.root, 'src/new.ts'), 'x');
-    setLoadedPlugin({ hashes: { ...pluginHashes(repo.root), 'src/new.ts': 'old' }, root: repo.root });
+    const plugin = readPlugin(repo.root);
+    setLoadedPlugin({ files: { ...plugin.files, 'src/new.ts': 'old' }, root: repo.root });
     assert.match(await call('factory_start', { resume: 'demo' }), /\nWarning: .*loaded copy differs from the file on disk: src\/new\.ts/);
     assert.equal(warningsOf(repo.root, 'demo').length, 3);
     assert.doesNotMatch(await call('factory_start', { resume: 'demo' }), /Warning:/);
@@ -359,7 +362,7 @@ describe('self-host warning', () => {
 
   it('factory_start in the loaded plugin checkout gives no warning while src/ and agents/ are unchanged, even when skills/ changed', async () => {
     using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'skills/s.md': 'one', 'src/index.ts': 'one' });
-    setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+    setLoadedPlugin(readPlugin(repo.root));
     writeFileSync(join(repo.root, 'skills/s.md'), 'two');
     assert.doesNotMatch(await session(repo.root).call('factory_start', { feature: 'demo', source: SOURCE }), /Warning:/);
     assert.equal(warningsOf(repo.root, 'demo').length, 0);
@@ -368,7 +371,7 @@ describe('self-host warning', () => {
   it('factory_review_start gives no stale warning for src/ the slice commits changed, but names an uncommitted edit to another file', async () => {
     using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one', '.gitignore': 'src/other.ts\n' });
     writeFileSync(join(repo.root, 'src/other.ts'), 'one'); // git-ignored but on disk at load, so the later write is an edit
-    setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+    setLoadedPlugin(readPlugin(repo.root));
     const { call } = session(repo.root, false);
     await call('factory_start', { feature: 'demo', source: SOURCE });
     const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
@@ -387,7 +390,7 @@ describe('self-host warning', () => {
 
   it('factory_review_start names the run base sha for a run-committed file whose loaded copy differs from the base', async () => {
     using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-    setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+    setLoadedPlugin(readPlugin(repo.root));
     writeFileSync(join(repo.root, 'src/index.ts'), 'two');
     sh(repo.root, 'commit', '-qam', 'edit before the run');
     const { call } = session(repo.root, false);
@@ -417,7 +420,7 @@ describe('self-host warning', () => {
 
     it('factory_start resume names the pending slices and not the done one, in the reply and the event', async () => {
       using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-      setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+      setLoadedPlugin(readPlugin(repo.root));
       const { call, ws } = await planned(repo.root, ['Alpha', 'Beta', 'Gamma']);
       await withRun(ws, 'demo', run => { run.slices[0]!.status = 'done'; });
       writeFileSync(join(repo.root, 'src/new.ts'), 'x');
@@ -432,7 +435,7 @@ describe('self-host warning', () => {
     it('names the active slice at factory_review_start', async () => {
       using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, '.gitignore': 'src/fresh.ts\n', 'src/index.ts': 'one' });
       writeFileSync(join(repo.root, 'src/fresh.ts'), 'one');
-      setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+      setLoadedPlugin(readPlugin(repo.root));
       const { call, ws } = await planned(repo.root, ['Alpha']);
       await withRun(ws, 'demo', run => nextSlice(ws, run));
       commit(ws, 'ok');
@@ -444,7 +447,7 @@ describe('self-host warning', () => {
 
     it('appends no sentence when no slice is active or pending', async () => {
       using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-      setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+      setLoadedPlugin(readPlugin(repo.root));
       writeFileSync(join(repo.root, 'src/new.ts'), 'x');
       const { call } = session(repo.root, false);
       const reply = await call('factory_start', { feature: 'demo', source: SOURCE });
@@ -467,7 +470,7 @@ describe('self-host warning', () => {
 
     it('de-duplicates on the warning text alone, whatever slices the earlier event named', async () => {
       using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-      setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+      setLoadedPlugin(readPlugin(repo.root));
       const { call, ws } = await planned(repo.root, ['Alpha', 'Beta']);
       writeFileSync(join(repo.root, 'src/new.ts'), 'x');
       assert.match(await call('factory_start', { resume: 'demo' }), /01 "Alpha", 02 "Beta"\./);
@@ -478,7 +481,7 @@ describe('self-host warning', () => {
 
     it('records one slice-bearing warning after a pre-plan warning held no slice sentence', async () => {
       using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'one' });
-      setLoadedPlugin({ hashes: pluginHashes(repo.root), root: repo.root });
+      setLoadedPlugin(readPlugin(repo.root));
       writeFileSync(join(repo.root, 'src/new.ts'), 'x');
       const { call } = session(repo.root, false);
       const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
