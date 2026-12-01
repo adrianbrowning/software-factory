@@ -8,9 +8,9 @@ import { resetModuleState } from '../src/index.ts';
 import { redact } from '../src/evidence.ts';
 import { gate } from '../src/gates.ts';
 import { headlessRetroGateBody } from '../src/retro.ts';
-import { readRun, statePath, withRun, type Run, type Workspace } from '../src/run.ts';
+import { readRun, statePath, withRun, type Run, type Slice, type Workspace } from '../src/run.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
-import { approvePlan, nextSlice, planSlices, resolveStall } from '../src/workflow.ts';
+import { approvePlan, nextSlice, planSlices, requestFix, resolveStall } from '../src/workflow.ts';
 import { acceptFullUnresolved, commit, finding, issueGh, review, sh, slice, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
@@ -170,12 +170,14 @@ describe('headless gates', () => {
     await assertResumeStops(repo.root, ws, dialogs);
   });
 
-  it('resume: auto on a headless run stalled on its fix budget refuses, since the headless fix budget is fixed', async () => {
+  it('resume: auto on a headless run stalled by a bug round refuses, since the headless fix budget is fixed', async () => {
     using repo = tempRepo('factory-gate-', CHECKS_OK);
-    const { call, ws } = await headlessRun(repo.root, 'active', { resume: 'auto' }, ['Feature']);
-    sh(repo.root, 'rm', '-q', 'ok');
-    sh(repo.root, 'commit', '-qm', 'break the check');
-    for (let round = 0; round < 4; round++) await call('factory_checks', {}).catch(() => {});
+    const { ws } = await headlessRun(repo.root, 'active', { resume: 'auto' }, ['Feature']);
+    const sha = sh(repo.root, 'rev-parse', 'HEAD').trim();
+    await withRun(ws, 'demo', run => {
+      const active = run.slices[0] as Slice;
+      for (let round = 0; round < 4; round++) requestFix(ws, run, active, sha, [{ item: { kind: 'bug', summary: 'bug' }, section: '## Bug\n\nbug' }]);
+    });
     assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
     await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
     const limit = readRun(ws, 'demo').slices[0]?.roundLimit;
@@ -185,6 +187,60 @@ describe('headless gates', () => {
     assert.equal(run.slices[0]?.roundLimit, limit);
     assert.equal(run.slices[0]?.stalled, true);
     assert.equal(run.status, 'stalled');
+  });
+
+  describe('resume of a headless run stalled on red checks', () => {
+    /** A headless run whose only check needs a flag file, stalled by four red checks runs and paused; `flag` is created by the test to turn the check green on the same commit. */
+    async function stalledOnChecks(root: string) {
+      const flag = join(root, '.git', 'flag');
+      const { call, ws } = await headlessRun(root, 'active', { resume: 'auto' }, ['Feature'], { checks: [`test -f ${flag}`] });
+      for (let round = 0; round < 4; round++) await call('factory_checks', {}).catch(() => {});
+      assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
+      await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
+      return { call, flag, ws };
+    }
+
+    it('clears the stall, keeps the budget, and asks for factory_checks', async () => {
+      using repo = tempRepo('factory-gate-', CHECKS_OK);
+      const { ws } = await stalledOnChecks(repo.root);
+      const before = readRun(ws, 'demo').slices[0];
+      resetModuleState();
+      const reply = (await headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' })) as Reply;
+      const run = readRun(ws, 'demo');
+      assert.equal(run.status, 'running');
+      assert.equal(run.slices[0]?.stalled, false);
+      assert.equal(run.slices[0]?.phase, 'checks');
+      assert.equal(run.slices[0]?.roundLimit, before?.roundLimit);
+      assert.equal(run.slices[0]?.fixRounds, before?.fixRounds);
+      assert.match(reply.content[0]?.text ?? '', /\nNext: [^\n]*factory_checks/);
+    });
+
+    it('a passing factory_checks then moves to review and gives back the rounds', async () => {
+      using repo = tempRepo('factory-gate-', CHECKS_OK);
+      const { flag, ws } = await stalledOnChecks(repo.root);
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 3);
+      resetModuleState();
+      const caller = headlessRunCaller(repo.root);
+      await caller.call('factory_start', { resume: 'demo' });
+      writeFileSync(flag, '');
+      await caller.call('factory_checks', {});
+      const slice = readRun(ws, 'demo').slices[0];
+      assert.equal(slice?.phase, 'review');
+      assert.equal(slice?.fixRounds, 0);
+    });
+
+    it('a red factory_checks then stalls the slice again and pauses the run', async () => {
+      using repo = tempRepo('factory-gate-', CHECKS_OK);
+      await stalledOnChecks(repo.root).then(async ({ ws }) => {
+        resetModuleState();
+        const caller = headlessRunCaller(repo.root);
+        await caller.call('factory_start', { resume: 'demo' });
+        await caller.call('factory_checks', {}).catch(() => {});
+        const run = readRun(ws, 'demo');
+        assert.equal(run.slices[0]?.stalled, true);
+        assert.equal(run.status, 'paused');
+      });
+    });
   });
 });
 
@@ -395,11 +451,14 @@ describe('headless round limits', () => {
     sh(repo.root, 'rm', '-q', 'ok');
     sh(repo.root, 'commit', '-qm', 'break the check');
     for (let round = 0; round < 4; round++) await call('factory_checks', {});
+    const before = readRun(ws, 'demo').slices[0];
     resetModuleState();
-    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), /fixed at 3 rounds/);
+    await headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' });
     const run = readRun(ws, 'demo');
     assert.equal(run.slices[0]?.roundLimit, 3);
-    assert.equal(run.status, 'paused');
+    assert.equal(run.slices[0]?.fixRounds, before?.fixRounds);
+    assert.equal(run.slices[0]?.phase, 'checks');
+    assert.equal(run.status, 'running');
   });
 
   it('gives a headless slice 3 fix rounds whatever maxRounds is, and headlessMaxRounds when it is configured', async () => {

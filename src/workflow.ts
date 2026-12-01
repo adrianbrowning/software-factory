@@ -15,6 +15,7 @@ import {
   requireActive, requireNotStalled, reportFile, stallNotice, writeAtomic,
   filed, needsFullReview,
 } from './run.ts';
+import { rerunChecksAfterStall } from './given-back.ts';
 import { moveCarried } from './legacy-observations.ts';
 import { copyPauseCause } from './pause-cause.ts';
 import { clearReport, moveReportedToChecks, reportNamesOnly } from './report.ts';
@@ -778,8 +779,7 @@ function recordedFilesIntact(ws: Workspace, run: Run, review: NonNullable<Slice[
 }
 
 /**
- * Resumes a run in a new owner session. A paused or stalled run runs again. A slice past its checks keeps them while
- * they still stand on HEAD (see `standingChecks`); otherwise it goes back to `checks` and earns its review again. An
+ * Resumes a run in a new owner session. A paused or stalled run runs again. A stalled slice gets the raised budget (`resolveStall`); a headless run stalled by red checks goes to `checks`, budget unchanged (`rerunChecksAfterStall`). A slice past its checks keeps them while they still stand on HEAD (see `standingChecks`); otherwise it goes back to `checks` and earns its review again. An
  * open review stays open with its submissions while HEAD and the repository snapshot are unchanged, its data file
  * exists, and every recorded domain and validation file still matches its hash. Otherwise it is discarded with a
  * reason: a changed snapshot, or a missing data file, or a recorded file that is missing or edited. A run saved before
@@ -802,7 +802,7 @@ export async function resumeRun(ws: Workspace, run: Run, sessionId: string) {
   const filled = run.checks.length === 0;
   if (filled) run.checks = checkListSchema.parse(repoChecks(ws));
   const wasPaused = run.status === 'paused';
-  if (activeSlice(run)?.stalled) resolveStall(ws, run, 'continue');
+  if (activeSlice(run)?.stalled && !rerunChecksAfterStall(run)) resolveStall(ws, run, 'continue');
   const active = activeSlice(run);
   const branchNote = active === undefined ? undefined : await alignToSliceBranch(ws.root, active);
   if (wasPaused) copyPauseCause(run);

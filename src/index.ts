@@ -68,6 +68,7 @@ import {
   startRun,
   summarize,
 } from './workflow.ts';
+import { stalledOnRedChecks } from './given-back.ts';
 import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
 import { sourceInputSchema } from './source.ts';
 
@@ -259,7 +260,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const current = readRun(ws, feature);
       requireOrchestratorSession(current.models, ctx, 'resume');
       const slice = activeSlice(current);
-      if (slice?.stalled) {
+      if (slice?.stalled && (current.mode !== 'headless' || !stalledOnRedChecks(slice))) {
         if (current.mode === 'headless') {
           throw new Error(`The headless fix budget is fixed at ${slice.roundLimit} rounds so resume does not raise it. "${feature}" stays stalled. ${stallNotice(current, slice)}`);
         }
