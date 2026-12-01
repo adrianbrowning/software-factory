@@ -5,7 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type FactoryConfig, parseConfig, loadConfig } from '../src/config.ts';
-import { activeSlice, type Finding, type Run, type Slice, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
+import { activeSlice, type CarriedItem, type Finding, type Run, type Slice, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
 import { recordReview, runChecks, startReview, submitDomain, submitValidation, completeSlice } from '../src/review.ts';
 import { placeObservationBatch, planPlace } from '../src/place.ts';
 import { approvePlan, nextSlice, planSlices, startRun } from '../src/workflow.ts';
@@ -490,7 +490,26 @@ export async function submitGreenWithObservation(ws: Workspace) {
   await review(ws, reviewId, [finding('thermo', 'observation', 'naming')]);
   await withRun(ws, 'demo', run => recordReview(ws, run));
 }
-/** The carried items of `slice` as the ticket section text each renders to: what a state file saved before carried items were records held as strings. */
+/** The carried items of `slice` as the section text the product renders (`renderCarriedItem`): for assertions on what a ticket shows, not for legacy input (see `legacySection`). */
 export function renderedCarried(run: Run, slice: Slice) {
   return slice.carried.map(item => renderCarriedItem(item, run.decisions));
+}
+
+/**
+ * A carried item as a section string from a state file saved before carried items were records, written literally here and not by the
+ * production renderer, so a later change of the render format cannot change the legacy input a test feeds the legacy readers. A string item is returned as it is.
+ */
+export function legacySection(item: CarriedItem) {
+  if (typeof item === 'string') return item;
+  const header = `### From ${item.green ? 'green ' : ''}review ${item.review} of slice ${item.sliceId} "${item.sliceTitle}"`;
+  if (item.kind === 'note') return `${header}\n\n${item.note}\n\nCarried keys: (none)`;
+  const { finding: found } = item;
+  const place = `${found.path}${found.line === undefined ? '' : `:${found.line}`}`;
+  const location = found.symbol === undefined ? place : `${found.symbol} (${place})`;
+  return `${header}\n\n#### [${found.severity}] ${found.id}\n\n- Location: ${location}\n- Title: ${found.title}\n- Problem: ${found.problem}\n- Fix: ${found.fix}\n- Fix prompt: ${found.fix_prompt}\n\nCarried keys: \`${item.review}:${found.id}\``;
+}
+
+/** The carried items of `slice` as legacy section strings (`legacySection`). */
+export function legacyCarried(slice: Slice) {
+  return slice.carried.map(legacySection);
 }
