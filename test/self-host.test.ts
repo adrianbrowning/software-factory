@@ -114,6 +114,14 @@ describe('self-host warning', () => {
       });
     }
 
+    it('tells apart non-ts src/ files that differ only in invalid UTF-8 bytes', () => {
+      using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/data.bin': 'x' });
+      writeFileSync(join(repo.root, 'src/data.bin'), Buffer.from([0xff, 0x01]));
+      const loaded = readPlugin(repo.root);
+      writeFileSync(join(repo.root, 'src/data.bin'), Buffer.from([0xfe, 0x01]));
+      assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /src\/data\.bin/);
+    });
+
     it('gives no warning when only skills/ changed or nothing changed', () => {
       using repo = tree();
       const loaded = readPlugin(repo.root);

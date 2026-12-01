@@ -15,7 +15,7 @@ const LOADED_DIRS = ['src', 'agents'];
 /** The plugin as omp loaded it: the checkout and the content of each file under src/ and agents/, keyed by path relative to the root. Content, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
 export type LoadedPlugin = { files: Record<string, string>; root: string };
 
-/** The content of each file under src/ and agents/ of `root`, keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
+/** The content of each file under src/ and agents/ of `root` (decoded as latin1, so every byte sequence stays distinct), keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
 export function readPlugin(root: string): LoadedPlugin {
   const files: Record<string, string> = {};
   for (const dir of LOADED_DIRS) {
@@ -28,7 +28,7 @@ export function readPlugin(root: string): LoadedPlugin {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const file = join(entry.parentPath, entry.name);
-      files[relative(root, file).split(sep).join('/')] = readFileSync(file, 'utf8');
+      files[relative(root, file).split(sep).join('/')] = readFileSync(file, 'latin1');
     }
   }
   return { files, root };
@@ -61,10 +61,10 @@ function changedSince(root: string, base: string) {
   }
 }
 
-/** The content of `path` at commit `base`, or undefined when the file is absent there. */
+/** The content of `path` at commit `base` (decoded as latin1), or undefined when the file is absent there. */
 function sourceAtBase(root: string, base: string, path: string) {
   try {
-    return execFileSync('git', ['show', `${base}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] });
+    return execFileSync('git', ['show', `${base}:${path}`], { cwd: root, encoding: 'latin1', maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     return undefined;
   }
