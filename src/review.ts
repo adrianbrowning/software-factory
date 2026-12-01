@@ -264,7 +264,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   );
   const host = failed.map(entry => `- ${entry.command}\n${describeHost(entry)}`).join('\n');
   const outsideText = outside.filter(({ list }) => list !== '').map(({ command, list }) => `- ${command}\n${list}`).join('\n');
-  const fix = requestFix(ws, run, slice, sha, records);
+  // A headless slice with 2 or more rounds keeps its last round for review findings.
+  const fix = requestFix(ws, run, slice, sha, records, true, run.mode === 'headless' && slice.roundLimit >= 2);
   markRedChecks(slice, sha, fix.stalled);
   return { commits, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...fix };
 }

@@ -1,5 +1,5 @@
 import { evidenceLine } from './evidence.ts';
-import { addEvent, readRun, type Run, type Slice, stallNotice, withRun, type Workspace } from './run.ts';
+import { addEvent, keptLastRound, readRun, type Run, type Slice, stallNotice, withRun, type Workspace } from './run.ts';
 import { doneBelow, type Stop, submitStack } from './submit.ts';
 import { pauseRun } from './workflow.ts';
 
@@ -54,7 +54,9 @@ export async function submitHeadless(ws: Workspace, feature: string, stop?: Stop
 export async function pauseAtStall(ws: Workspace, feature: string, run: Run, slice: Slice, source: 'checks' | 'other') {
   const round = Math.max(...slice.fixItems.map(item => item.round));
   const failing = slice.fixItems.filter(item => item.round === round).map(item => item.summary);
-  const reason = source === 'checks'
+  const reason = keptLastRound(slice)
+    ? `slice ${slice.id} "${slice.title}" is red after ${slice.fixRounds} of ${slice.roundLimit} fix rounds and the last fix round is kept for review findings: ${failing.join('; ')}`
+    : source === 'checks'
     ? `slice ${slice.id} "${slice.title}" is still red after ${slice.roundLimit} fix rounds: ${failing.join('; ')}`
     : `slice ${slice.id} "${slice.title}" used up its ${slice.roundLimit} fix rounds; open: ${failing.join('; ')}`;
   await withRun(ws, feature, current => pauseRun(current, reason));

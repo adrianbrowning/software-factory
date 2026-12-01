@@ -53,6 +53,15 @@ describe('factory_checks gives back fix rounds that a pass on the same commit sh
     assert.match(next.fixPath, /fixes\/01-f2\.md$/);
   });
 
+  it('an interactive red checks run at fixRounds roundLimit - 1 counts the round and does not stall', async () => {
+    using ws = await started({ maxRounds: 2 });
+    await checks(ws);
+    assert.equal(first(ws)?.fixRounds, 1);
+    await checks(ws);
+    assert.equal(first(ws)?.fixRounds, 2);
+    assert.equal(first(ws)?.stalled, false);
+  });
+
   it('gives back two rounds of two red runs in a row', async () => {
     using ws = await started();
     await checks(ws);

@@ -624,9 +624,16 @@ export function stalledOnRedChecks(slice: Slice) {
   return latest.length > 0 && latest.every(item => /^(check|tree)-f\d/.test(item.id));
 }
 
+/** True when a stalled slice has a fix round left: a red checks run stalled it to keep that last round for review findings. */
+export function keptLastRound(slice: Slice) {
+  return slice.stalled && slice.fixRounds < slice.roundLimit;
+}
+
 /** The one explanation every reply gives for a slice that used up its fix budget. */
 export function stallNotice(run: Run, slice: Slice) {
-  const base = `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds.`;
+  const base = keptLastRound(slice)
+    ? `Red checks stalled slice ${slice.id} "${slice.title}" after ${slice.fixRounds} of ${slice.roundLimit} fix rounds: the last fix round is kept for review findings.`
+    : `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds.`;
   if (run.mode === 'headless') {
     const resume = stalledOnRedChecks(slice) ? ` Only a stall by red checks resumes: /factory resume ${run.feature} reruns the checks on the same commit without raising the budget.` : '';
     return `${base} A headless run cannot raise it, so the run does not continue past this slice.${resume}`;

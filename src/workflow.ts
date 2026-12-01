@@ -12,7 +12,7 @@ import {
   activeSlice, addEvent, builtBy, discardReview, clearFullGreen, dropPass, greenCommit, hasPass, outdatedGreenCount,
   replacesMark, runDir, type Run, reviewDomains, reviewIsOpen, reviewPaths, saveRun, type Slice, type SliceInput, resliceItemSchema,
   sliceInputSchema, standingChecks, type Source, sourceSchema, statePath, reviewDir, ticketPath, type Workspace,
-  requireActive, requireNotStalled, reportFile, stallNotice, writeAtomic,
+  requireActive, keptLastRound, requireNotStalled, reportFile, stallNotice, writeAtomic,
   filed, needsFullReview,
 } from './run.ts';
 import { rerunChecksAfterStall } from './given-back.ts';
@@ -615,10 +615,10 @@ export type FixRecord = { group?: string; item: FixItemInput; section: string; u
  * Writes the fix file and moves the slice to `fix`. `sha` is the commit the fix file describes. `records` are what the
  * fix file asks the implementer to fix: the fix file lists their items under `## Fix items`, then their sections, and
  * the slice gathers the items for its next review. A round counts toward the fix budget and can stall the slice unless
- * `counted` is false (observation-only rounds from factory_fix).
+ * `counted` is false (observation-only rounds from factory_fix); `keepLast` stalls the slice, without counting, in place of taking its last round.
  */
-export function requestFix(ws: Workspace, run: Run, slice: Slice, sha: string, records: FixRecord[], counted = true) {
-  return startFix(run, slice, sha, writeFixFile(ws, run, slice, records), counted);
+export function requestFix(ws: Workspace, run: Run, slice: Slice, sha: string, records: FixRecord[], counted = true, keepLast = false) {
+  return startFix(run, slice, sha, writeFixFile(ws, run, slice, records), counted, keepLast);
 }
 
 /** Writes the next round's fix file, touching neither run nor slice, so a failed write changes nothing. */
@@ -647,8 +647,8 @@ export function writeFixFile(ws: Workspace, run: Run, slice: Slice, records: Fix
   return { fixPath, items, round };
 }
 
-/** Moves the slice to `fix` for a round `writeFixFile` wrote. See requestFix for `counted`. */
-export function startFix(run: Run, slice: Slice, sha: string, written: ReturnType<typeof writeFixFile>, counted: boolean) {
+/** Moves the slice to `fix` for a round `writeFixFile` wrote. See requestFix for `counted` and `keepLast`. */
+export function startFix(run: Run, slice: Slice, sha: string, written: ReturnType<typeof writeFixFile>, counted: boolean, keepLast = false) {
   const { fixPath, items, round } = written;
   slice.fixFiles = round;
   slice.fixItems.push(...items.map(item => ({ ...item, path: fixPath, round })));
@@ -658,9 +658,9 @@ export function startFix(run: Run, slice: Slice, sha: string, written: ReturnTyp
   dropPass(slice, 'fix');
   if (!counted) return { fixPath, stalled: false };
   clearFullGreen(slice);
-  if (slice.fixRounds >= slice.roundLimit) {
+  if (slice.fixRounds >= slice.roundLimit || (keepLast && slice.fixRounds === slice.roundLimit - 1)) {
     slice.stalled = true;
-    addEvent(run, 'stall', `fix budget of ${slice.roundLimit} rounds used`, slice);
+    addEvent(run, 'stall', keptLastRound(slice) ? `last fix round of ${slice.roundLimit} kept for review findings` : `fix budget of ${slice.roundLimit} rounds used`, slice);
     return { fixPath, stalled: true };
   }
   slice.fixRounds += 1;
