@@ -550,6 +550,48 @@ describe('full review after a targeted green', () => {
     
   });
 
+  /** A red review that keeps one observation, a fix commit and a targeted green over every domain: the next review start finds nothing to run. */
+  async function standingWithObservation(root: string, headless: boolean) {
+    const env = await setup(root);
+    const others = FULL_DOMAINS.filter(domain => !['bug', 'scope', 'testing'].includes(domain));
+    const blocking = others.map(domain => finding(domain, 'high', 'x'));
+    const note = { ...finding('thermo', 'observation', 'tidy'), category: 'misleading-doc' as const };
+    const first = await env.open();
+    await env.finish(first.domains, [...blocking, note], [...blocking.map(item => item.id), note.id]);
+    commit(env.ws, 'second.txt', 'a\nb\n');
+    await env.call('factory_checks', {});
+    const targeted = await env.open();
+    assert.deepEqual(targeted.domains, sorted(...FULL_DOMAINS));
+    await env.finish(targeted.domains, [], []);
+    if (headless) await withRun(env.ws, 'demo', run => { run.mode = 'headless'; });
+    assert.deepEqual(readRun(env.ws, 'demo').slices[0]?.unplaced.map(entry => entry.finding.id), [note.id]);
+    return { ...env, targeted };
+  }
+
+  it('lists the unplaced observations with their defaults in an interactive run, and sends the orchestrator to factory_place', async () => {
+    using dir = repo();
+    const { call, targeted, ws } = await standingWithObservation(dir.root, false);
+    const text = (await call('factory_review_start', { skip: [] })).content[0]?.text ?? '';
+    assert.match(text, new RegExp(`^No review opened: targeted green review ${targeted.reviewId} left no domain.*stands as the slice's full review\\.\n`));
+    assert.match(text, /thermo-tidy/);
+    assert.match(text, /- Category: misleading-doc\n- Review: \S+\n- Default placement: fix in this slice/);
+    assert.match(text, /Show the user one ask with these defaults preselected, then call factory_place/);
+    assert.doesNotMatch(text, /Next: factory_complete_slice\.$/);
+    assert.ok(text.endsWith(`\nNext: ${nextAction(readRun(ws, 'demo'))}`), text);
+  });
+
+  it('lists the unplaced observations with their defaults in a headless run, and ends with the next action', async () => {
+    using dir = repo();
+    const { call, targeted, ws } = await standingWithObservation(dir.root, true);
+    const text = (await call('factory_review_start', { skip: [] })).content[0]?.text ?? '';
+    assert.match(text, new RegExp(`^No review opened: targeted green review ${targeted.reviewId} left no domain`));
+    assert.match(text, /thermo-tidy/);
+    assert.match(text, /- Category: misleading-doc\n- Review: \S+\n- Default placement: fix in this slice/);
+    assert.match(text, /factory_complete_slice places them by default, so there is nothing to ask the user/);
+    assert.doesNotMatch(text, /Show the user one ask/);
+    assert.ok(text.endsWith(`\nNext: ${nextAction(readRun(ws, 'demo'))}`), text);
+  });
+
   it('runs every domain when a decision was recorded after the targeted green', async () => {
     using dir = repo();
     const env = await setup(dir.root);

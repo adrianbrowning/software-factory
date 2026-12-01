@@ -11,7 +11,7 @@ import { head } from './repo.ts';
 import { renderFinding, storedNote } from './finding-text.ts';
 import { completeSlice, recordReview, startReview, submitDomain, submitValidation } from './review.ts';
 import { escalateDescription, escalateInputSchema, validationSchema } from './review-record.ts';
-import { activeSlice, sliceIdSchema, addEvent, findingSchema, fixVerdictSchema, readRun, REQUIRED_REVIEW_DOMAINS, REVIEW_DOMAINS, runDir, skippedDomainsSchema, ticketPath, withRun, type Workspace, writeAtomic } from './run.ts';
+import { activeSlice, sliceIdSchema, addEvent, findingSchema, fixVerdictSchema, readRun, REQUIRED_REVIEW_DOMAINS, REVIEW_DOMAINS, runDir, skippedDomainsSchema, ticketPath, withRun, type Run, type Slice, type Workspace, writeAtomic } from './run.ts';
 import { submitHeadless } from './headless-submit.ts';
 import type { RunTool } from './tool-scope.ts';
 import { nextAction } from './workflow.ts';
@@ -92,6 +92,20 @@ const leaveSchema = z.object({
     .describe('Ids of observations from the active slice\'s green review, that the user chose to leave as they are, for example "thermo-naming". Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one'),
 });
 
+/**
+ * The reply for a review that is the slice's final one while observations are unplaced: `opening`, then every
+ * unplaced observation with its category, review and default placement, the wording for the run's mode, and
+ * the run's next action. Used by `factory_review_record` (final green) and `factory_review_start` (a standing targeted green).
+ */
+function unplacedReply(ws: Workspace, run: Run, slice: Slice, opening: string): string {
+  const bug = '\nWhen the user finds a bug in this slice before it is done, call factory_fix with the bug (and any observation ids).';
+  const listed = slice.unplaced.map(entry => `${renderFinding(entry.finding, run.decisions)}\n- Category: ${entry.category}\n- Review: ${entry.review}\n- Default placement: ${describeChoice(defaultChoice(ws, run, slice, entry))}`).join('\n\n');
+  if (run.mode === 'headless') {
+    return `${opening}\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each); factory_complete_slice places them by default, so there is nothing to ask the user:\n${listed}${bug}\nNext: ${nextAction(run)}`;
+  }
+  return `${opening}\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each):\n${listed}\nShow the user one ask with these defaults preselected, then call factory_place once with only the exceptions (placements [] takes every default): fix in this slice, carry to a pending slice (to), end (the queue for one follow-up slice), defer to the sink, or leave. factory_complete_slice refuses while any is unplaced.${bug}\nNext: ${nextAction(run)}`;
+}
+
 /** Registers the review, completion and observation-placement tools. `submit` is a headless run's own submission; tests replace it. */
 export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless = submitHeadless) {
   tool({
@@ -103,7 +117,12 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
     async run(params, { feature, ws }) {
       return withRun(ws, feature, async run => {
         const review = await startReview(ws, run, params.skip, params.keep);
-        if ('standing' in review) return reply(`No review opened: targeted green review ${review.reviewId} left no domain for a full review of this commit to run, so it stands as the slice's full review. Next: factory_complete_slice.`, review);
+        if ('standing' in review) {
+          const opening = `No review opened: targeted green review ${review.reviewId} left no domain for a full review of this commit to run, so it stands as the slice's full review.`;
+          const slice = activeSlice(run);
+          if (slice !== undefined && slice.unplaced.length > 0) return reply(unplacedReply(ws, run, slice, opening), review);
+          return reply(`${opening} Next: factory_complete_slice.`, review);
+        }
         const warned = recordSelfHostWarning(run, ws.root);
         const byPath = review.pathSkipped.length === 0 ? '' : `\nSkipped by path: ${review.pathSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}.`;
         return reply(
@@ -157,15 +176,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         const run = readRun(ws, feature);
         const slice = activeSlice(run);
         if (result.final && slice !== undefined && slice.unplaced.length > 0) {
-          const listed = slice.unplaced.map(entry => `${renderFinding(entry.finding, run.decisions)}\n- Category: ${entry.category}\n- Review: ${entry.review}\n- Default placement: ${describeChoice(defaultChoice(ws, run, slice, entry))}`).join('\n\n');
-          if (run.mode === 'headless') {
-            return reply(
-              `Review is green, and it is the slice's final review.\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each); factory_complete_slice places them by default, so there is nothing to ask the user:\n${listed}${bug}\nNext: ${nextAction(run)}`,
-            );
-          }
-          return reply(
-            `Review is green, and it is the slice's final review.\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each):\n${listed}\nShow the user one ask with these defaults preselected, then call factory_place once with only the exceptions (placements [] takes every default): fix in this slice, carry to a pending slice (to), end (the queue for one follow-up slice), defer to the sink, or leave. factory_complete_slice refuses while any is unplaced.${bug}\nNext: ${nextAction(run)}`,
-          );
+          return reply(unplacedReply(ws, run, slice, "Review is green, and it is the slice's final review."));
         }
         const notes = result.observations.length > 0 ? `\nObservations (non-blocking), placed after the slice's final full review:\n${result.observations.join('\n\n')}` : '';
         return reply(`Review is green.${notes}${bug}\nNext: ${nextAction(run)}`);
