@@ -706,6 +706,86 @@ describe('checks and host load evidence', () => {
   });
 });
 
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suites.
+describe('checks that time out while the host is overloaded', () => {
+  /** os.loadavg answers `loads` in call order (a run reads it at its start and at its end), then repeats the last; the host has 8 CPUs. */
+  async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>) {
+    let calls = 0;
+    const load = mock.method(os, 'loadavg', () => [loads[Math.min(calls++, loads.length - 1)] ?? 0, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      using ws = workspace({ checks, checkTimeoutMs: 100 });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      await body(ws);
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  }
+
+  it('refuses a timed-out check at 2 load per CPU as an environment error, with no fix round', async () => {
+    await withLoads(['sleep 5'], [3, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[0] ?? '', /^Checks timed out while the host was overloaded:$/);
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(
+            lines[2] ?? '',
+            /^This is an environment error from host load, not a code fault\. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause\.$/,
+          );
+          assert.equal(lines.length, 3);
+          return true;
+        },
+      );
+      const after = readRun(ws, 'demo');
+      const [was, now] = [before.slices[0], after.slices[0]];
+      assert.equal(now?.fixRounds, was?.fixRounds);
+      assert.equal(now?.fixFiles, was?.fixFiles);
+      assert.equal(now?.phase, was?.phase);
+      assert.deepEqual(now?.fixItems, was?.fixItems);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+      assert.deepEqual(after.events.filter(e => e.kind === 'checks-fail'), before.events.filter(e => e.kind === 'checks-fail'));
+    });
+  });
+
+  it('uses the higher of the start and end load', async () => {
+    await withLoads(['sleep 5'], [17.5, 1], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- sleep 5: 1-minute load average 17\.50 on 8 CPUs\n/);
+    });
+  });
+
+  it('gives a timed-out check below 2 load per CPU a fix file and a fix round', async () => {
+    await withLoads(['sleep 5'], [3, 15.92], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+      assert.ok(existsSync(result.fixPath));
+    });
+  });
+
+  it('never refuses a failed check that did not time out, whatever the load', async () => {
+    await withLoads(['exit 1'], [40], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.ok(existsSync(result.fixPath));
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+    });
+  });
+
+  it('refuses a missing command with its own message before the overload refusal', async () => {
+    await withLoads(['sleep 5', 'factory-no-such-command-xyz'], [40], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks could not find a command:/);
+    });
+  });
+});
+
 describe('checks list failed test files the slice diff does not change', { concurrency: 4 }, () => {
   const HEADING = 'Failed test files the slice diff does not change:';
   const failing = (...files: string[]) => `printf '${files.map(file => `FAIL ${file}\\n`).join('')}'; exit 1`;

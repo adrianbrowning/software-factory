@@ -152,6 +152,9 @@ async function foreignCommits(ws: Workspace, run: Run, slice: Slice, own: string
 /** A check run whose wall clock and monotonic clock disagree by more than this saw a host sleep or clock change. */
 const CLOCK_JUMP_MS = 30_000;
 
+/** A timed-out check run whose 1-minute load average per CPU, at its start or its end, is at least this was killed by host overload, not by the code. */
+const OVERLOAD_LOAD_PER_CPU = 2;
+
 export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const slice = requireActive(run);
   const sha = await requireOnBranchClean(ws.root, slice, 'Checks run on committed work only');
@@ -211,6 +214,16 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
       : '';
     throw new Error(
       `Checks could not find a command:\n${listed}\nPATH used: ${checkPath}\nThis is an environment error, not a code fault. When the command is a tool installed on the user's machine, add the directory that holds it (find it with \`command -v ${tool}\` in the user's terminal) to "checkPath" in .omp/factory.json.${dependency} Then call factory_checks again.`,
+    );
+  }
+  // A check that timed out on an overloaded host timed out for a reason a code fix cannot change. Checked before any rerun runs.
+  const overloaded = results.flatMap(({ command, result }) => {
+    const load = Math.max(result.loadStart, result.loadEnd);
+    return result.timedOut && load / result.cpus >= OVERLOAD_LOAD_PER_CPU ? [`- ${command}: 1-minute load average ${load.toFixed(2)} on ${result.cpus} CPUs`] : [];
+  });
+  if (overloaded.length > 0) {
+    throw new Error(
+      `Checks timed out while the host was overloaded:\n${overloaded.join('\n')}\nThis is an environment error from host load, not a code fault. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause.`,
     );
   }
   // Each failed check (not a timeout: a rerun could cost another full timeout) runs once more as a whole command, and that run decides it. A check with a `rerunFiles` template whose output names failed test files first reruns only those files (up to `rerunFilesTries` times); when one of those runs passes, the whole-command run follows and is the only further run. When none passes, or no template or file applies, one whole-command rerun decides.
