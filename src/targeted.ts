@@ -64,8 +64,8 @@ export function changedLines(diff: string, files: string[]) {
 
 /**
  * The ids a targeted review's validation may not keep, as the refusal message, or undefined when none. A review after a red review
- * keeps an observation only on a line the fix changed (a downgraded finding becomes one); the review of an observation-only round
- * keeps none, whatever its line.
+ * keeps an observation only on a line the fix changed, or with no line on a changed file that has no hunk lines (for example a
+ * deleted file); a downgraded finding becomes one. The review of an observation-only round keeps none, whatever its line.
  */
 export function refusedObservations(
   byId: Map<string, Pick<Finding, 'line' | 'path' | 'severity'>>,
