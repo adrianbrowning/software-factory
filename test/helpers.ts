@@ -2,7 +2,8 @@ import './git-env-guard.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
+import { mock } from 'node:test';
 import { dirname, join } from 'node:path';
 import { type FactoryConfig, parseConfig, loadConfig } from '../src/config.ts';
 import { activeSlice, type CarriedItem, type Finding, type Run, type Slice, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
@@ -512,4 +513,14 @@ export function legacySection(item: CarriedItem) {
 /** The carried items of `slice` as legacy section strings (`legacySection`). */
 export function legacyCarried(slice: Slice) {
   return slice.carried.map(legacySection);
+}
+
+/**
+ * Makes the host look idle (load average 0) until disposed, so a check that a test times out on purpose is never
+ * taken for an overload timeout, whatever the real host load. os.loadavg is mocked process-wide: use it only in a
+ * test that runs alone (not in a concurrent suite).
+ */
+export function quietHost(): Disposable {
+  const load = mock.method(os, 'loadavg', () => [0, 0, 0]);
+  return { [Symbol.dispose]: () => load.mock.restore() };
 }

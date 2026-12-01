@@ -7,7 +7,7 @@ import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
-import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
+import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
 
 describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () => {
   it('drops the stored check results whenever the checked commit stops being current', async () => {
@@ -375,23 +375,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.match(nbsp, /last stdout line: last/);
   });
 
-  it('runs a passing check once and does not rerun a timed-out check', async () => {
-    using counter = tempDir('factory-once-');
-    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
-    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-
-    using slow = tempDir('factory-slow-');
-    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
-    await newRun(ws2, [slice('Feature')]);
-    await step(ws2, run => nextSlice(ws2, run));
-    commit(ws2, 'work.txt');
-    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
-    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-  });
   it('marks only the occurrence that failed as flaky when a check command is listed twice', async () => {
     using counter = tempDir('factory-dup-');
     const dup = `echo x >> '${counter.root}/n'; [ "$(wc -l < '${counter.root}/n')" -ne 1 ]`;
@@ -419,16 +402,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     await saveChecks(ws, ['x']);
     writeFileSync(join(ws.root, ws.config.scratchDir, 'checks.json'), JSON.stringify({ checks: [' a ', 'a', '  ', 'b'] }));
     assert.deepEqual(repoChecks(ws), ['a', 'b']);
-  });
-
-  it('reports a check that runs past its timeout', async () => {
-    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    const result = await step(ws, run => runChecks(ws, run));
-    assert.ok(!result.passed);
-    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
   });
 
   it('gates a run on the checks it started with; changed saved checks reach new runs only', async () => {
@@ -559,6 +532,38 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
   });
 });
 
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suite above.
+describe('checks that time out on an idle host', () => {
+  it('runs a passing check once and does not rerun a timed-out check', async () => {
+    using counter = tempDir('factory-once-');
+    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+
+    using _quiet = quietHost();
+    using slow = tempDir('factory-slow-');
+    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
+    await newRun(ws2, [slice('Feature')]);
+    await step(ws2, run => nextSlice(ws2, run));
+    commit(ws2, 'work.txt');
+    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
+    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+  });
+  it('reports a check that runs past its timeout', async () => {
+    using _quiet = quietHost();
+    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
+  });
+});
+
 // Date.now is mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks and a host clock jump', () => {
   /**
@@ -568,6 +573,7 @@ describe('checks and a host clock jump', () => {
   async function withClockJumps(jumps: string, checks: (jumps: string) => string[], body: (ws: ReturnType<typeof workspace>) => Promise<void>) {
     const realNow = Date.now.bind(Date);
     const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps).length * 60_000);
+    using _quiet = quietHost();
     try {
       using ws = workspace({ checks: checks(jumps) });
       await newRun(ws, [slice('Feature')]);
@@ -702,6 +708,114 @@ describe('checks and host load evidence', () => {
       assert.ok(result.passed);
       assert.doesNotMatch(result.summary.join('\n'), /Host/);
       assert.doesNotMatch(readRun(ws, 'demo').events.map(event => event.detail).join('\n'), /Host/);
+    });
+  });
+});
+
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suites.
+describe('checks that time out while the host is overloaded', () => {
+  /** os.loadavg answers `loads` in call order (a run reads it at its start and at its end), then repeats the last; the host has 8 CPUs. */
+  async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>) {
+    let calls = 0;
+    const load = mock.method(os, 'loadavg', () => [loads[Math.min(calls++, loads.length - 1)] ?? 0, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      using ws = workspace({ checks, checkTimeoutMs: 100 });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      await body(ws);
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  }
+
+  it('refuses a timed-out check at 2 load per CPU as an environment error, with no fix round', async () => {
+    await withLoads(['sleep 5'], [3, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[0] ?? '', /^Checks timed out while the host was overloaded:$/);
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(
+            lines[2] ?? '',
+            /^This is an environment error from host load, not a code fault\. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause\.$/,
+          );
+          assert.equal(lines.length, 3);
+          return true;
+        },
+      );
+      const after = readRun(ws, 'demo');
+      const [was, now] = [before.slices[0], after.slices[0]];
+      assert.equal(now?.fixRounds, was?.fixRounds);
+      assert.equal(now?.fixFiles, was?.fixFiles);
+      assert.equal(now?.phase, was?.phase);
+      assert.deepEqual(now?.fixItems, was?.fixItems);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+      assert.deepEqual(after.events.filter(e => e.kind === 'checks-fail'), before.events.filter(e => e.kind === 'checks-fail'));
+    });
+  });
+
+  it('uses the higher of the start and end load', async () => {
+    await withLoads(['sleep 5'], [17.5, 1], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- sleep 5: 1-minute load average 17\.50 on 8 CPUs\n/);
+    });
+  });
+
+  it('gives a timed-out check below 2 load per CPU a fix file and a fix round', async () => {
+    await withLoads(['sleep 5'], [3, 15.92], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+      assert.ok(existsSync(result.fixPath));
+    });
+  });
+
+  it('never refuses a failed check that did not time out, whatever the load', async () => {
+    await withLoads(['exit 1'], [40], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.ok(existsSync(result.fixPath));
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+    });
+  });
+
+  it('refuses before any rerun and lists each overloaded check', async () => {
+    await withLoads(['sleep 5', 'echo x >> counter.txt; exit 1', 'sleep 6'], [16], async ws => {
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(lines[2] ?? '', /^- sleep 6: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.equal(lines.length, 4);
+          return true;
+        },
+      );
+      assert.equal(readFileSync(join(ws.root, 'counter.txt'), 'utf8'), 'x\n');
+    });
+  });
+
+  it('refuses a rerun that times out under overload, with no fix round', async () => {
+    await withLoads(['if [ -f rerun.flag ]; then sleep 5; else touch rerun.flag; exit 1; fi'], [0, 0, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- .*: 1-minute load average 16\.00 on 8 CPUs\n/);
+      const now = readRun(ws, 'demo').slices[0];
+      assert.equal(now?.fixRounds, before.slices[0]?.fixRounds);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+    });
+  });
+
+  it('refuses a missing command with its own message before the overload refusal', async () => {
+    await withLoads(['sleep 5', 'factory-no-such-command-xyz'], [40], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks could not find a command:/);
     });
   });
 });

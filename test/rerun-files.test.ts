@@ -7,7 +7,7 @@ import { rerunFailedChecks } from '../src/check-rerun.ts';
 import { readRun, runDir } from '../src/run.ts';
 import { runChecks } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
-import { commit, newRun, slice, step, workspace } from './helpers.ts';
+import { commit, newRun, quietHost, slice, step, workspace } from './helpers.ts';
 
 const CHECK = 'sh .git/check.sh';
 const VITEST_OUTPUT = ' FAIL  test/a.test.ts > suite > works\nFAIL test/b.test.ts (1 s)\n';
@@ -85,6 +85,7 @@ describe('factory_checks targeted rerun of failed test files', () => {
   });
 
   it('runs no targeted command after a timed-out first run, and fails without a rerun', async () => {
+    using _quiet = quietHost();
     const t = await setup({ checkSleep: 5, timeoutMs: 1_000 });
     using ws = t.ws;
     const result = await step(ws, run => runChecks(ws, run));
@@ -254,6 +255,7 @@ describe('factory_checks targeted rerun of failed test files', () => {
   });
 
   it('ends the targeted runs at a timeout, and one whole-command rerun decides', async () => {
+    using _quiet = quietHost();
     const t = await setup({ targetedSleep: 5, targetedPassesFrom: 0, timeoutMs: 1_000 });
     using ws = t.ws;
     const result = await step(ws, run => runChecks(ws, run));
