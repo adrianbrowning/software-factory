@@ -7,7 +7,7 @@ export type SourceFile = { path: string; source: string };
 /** The compare hash of a `.ts` file that parses cleanly: the sha256 of its comment-free printer output, so comments and indentation do not change it; undefined when the file has a syntax error. typescript is loaded here, on first use, so a session that compares no `.ts` file never loads it. */
 function printedHash({ path, source }: SourceFile) {
   const ts = createRequire(import.meta.url)('typescript') as typeof TypeScript;
-  const { diagnostics } = ts.transpileModule(source, { fileName: path, reportDiagnostics: true });
+  const { diagnostics } = ts.transpileModule(source, { fileName: 'source.ts', reportDiagnostics: true });
   if (diagnostics?.length) return undefined;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   return createHash('sha256').update(ts.createPrinter({ removeComments: true }).printFile(file)).digest('hex');

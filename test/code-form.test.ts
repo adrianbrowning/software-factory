@@ -16,6 +16,11 @@ describe('codeHashes', () => {
     assert.notEqual(hash('src/x.ts', 'function g() { return\nx }'), hash('src/x.ts', 'function g() { return x }'));
   });
 
+  it('handles a src/ .d.ts declaration file: comments ignored, tokens kept', () => {
+    assert.equal(hash('src/a.d.ts', '// one\ndeclare const x: number;'), hash('src/a.d.ts', 'declare const x: number; /* two */'));
+    assert.notEqual(hash('src/a.d.ts', 'declare const x: number;'), hash('src/a.d.ts', 'declare const x: string;'));
+  });
+
   it('compares raw content for agents/, non-.ts src/ files and files with syntax errors', () => {
     assert.notEqual(hash('agents/a.md', 'a <!-- one -->'), hash('agents/a.md', 'a <!-- two -->'));
     assert.notEqual(hash('src/x.js', '// one'), hash('src/x.js', '// two'));
