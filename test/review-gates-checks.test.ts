@@ -7,7 +7,7 @@ import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
-import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
+import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
 
 describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () => {
   it('drops the stored check results whenever the checked commit stops being current', async () => {
@@ -375,23 +375,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.match(nbsp, /last stdout line: last/);
   });
 
-  it('runs a passing check once and does not rerun a timed-out check', async () => {
-    using counter = tempDir('factory-once-');
-    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
-    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-
-    using slow = tempDir('factory-slow-');
-    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
-    await newRun(ws2, [slice('Feature')]);
-    await step(ws2, run => nextSlice(ws2, run));
-    commit(ws2, 'work.txt');
-    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
-    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-  });
   it('marks only the occurrence that failed as flaky when a check command is listed twice', async () => {
     using counter = tempDir('factory-dup-');
     const dup = `echo x >> '${counter.root}/n'; [ "$(wc -l < '${counter.root}/n')" -ne 1 ]`;
@@ -419,16 +402,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     await saveChecks(ws, ['x']);
     writeFileSync(join(ws.root, ws.config.scratchDir, 'checks.json'), JSON.stringify({ checks: [' a ', 'a', '  ', 'b'] }));
     assert.deepEqual(repoChecks(ws), ['a', 'b']);
-  });
-
-  it('reports a check that runs past its timeout', async () => {
-    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    const result = await step(ws, run => runChecks(ws, run));
-    assert.ok(!result.passed);
-    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
   });
 
   it('gates a run on the checks it started with; changed saved checks reach new runs only', async () => {
@@ -559,6 +532,38 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
   });
 });
 
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suite above.
+describe('checks that time out on an idle host', () => {
+  it('runs a passing check once and does not rerun a timed-out check', async () => {
+    using counter = tempDir('factory-once-');
+    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+
+    using _quiet = quietHost();
+    using slow = tempDir('factory-slow-');
+    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
+    await newRun(ws2, [slice('Feature')]);
+    await step(ws2, run => nextSlice(ws2, run));
+    commit(ws2, 'work.txt');
+    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
+    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+  });
+  it('reports a check that runs past its timeout', async () => {
+    using _quiet = quietHost();
+    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
+  });
+});
+
 // Date.now is mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks and a host clock jump', () => {
   /**
@@ -568,6 +573,7 @@ describe('checks and a host clock jump', () => {
   async function withClockJumps(jumps: string, checks: (jumps: string) => string[], body: (ws: ReturnType<typeof workspace>) => Promise<void>) {
     const realNow = Date.now.bind(Date);
     const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps).length * 60_000);
+    using _quiet = quietHost();
     try {
       using ws = workspace({ checks: checks(jumps) });
       await newRun(ws, [slice('Feature')]);
