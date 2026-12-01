@@ -94,7 +94,7 @@ Show the breakdown to the user with `ask` and iterate on granularity, blocking e
 
 Repeat until `factory_next` reports no slices left:
 
-Call `factory_*` tools one at a time: wait for each reply before the next call, and never put two in one parallel batch. Each call changes the run state, and a later call in the same batch can see the state before or after an earlier one.
+Call `factory_*` tools one at a time: wait for each reply before the next call, and never put two in one parallel batch. The tools refuse a second orchestrator `factory_*` call while one is in progress for the run; the refused call changes nothing, and you call it again after the in-progress reply. The refusal covers the orchestrator's tools only: the parallel reviewer submissions of step 6 stay allowed.
 
 1. `factory_next` checks out the slice branch and returns the ticket path and the implementer report file.
 2. Spawn one `factory-implementer` with the ticket path, branch, check commands, and budget from `factory_next`. The implementer runs only the typecheck, the test files it touched, and the test files that assert on output it changed, and the test files the repository names for its kind of change; `factory_checks` (step 3) runs the full check commands.

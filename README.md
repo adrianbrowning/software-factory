@@ -499,6 +499,8 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
 
 ## Run state
 
+While one `factory_*` tool the orchestrator calls is in progress for a checkout, a second orchestrator `factory_*` call for the same checkout is refused, and the refused call changes nothing; the orchestrator waits for the in-progress reply and calls it again. Implementer, reviewer and validator tools are not refused, so reviewers of different domains can submit together. Calls from other omp processes on the same checkout are not refused: `state.json.lock` serializes them.
+
 `<scratchDir>/<feature>/` holds `state.json` (schema-validated on every read), `checks/` (the first attempt output of flaky checks, `checks/<slice id>-f<N>-check<K>-attempt1.log`, which the `factory_checks` reply names and the `## CHECKS` section of the data file lists), `issue.md`, one ticket per slice
 under `issues/`, fix files under `fixes/`, the latest implementer report per slice under `reports/<slice>.md` (with a factory-written `Factory-observed typecheck:` section after `Checks:`: the last unfiltered run of each typecheck command of the run's checks that the factory saw in the implementer's bash calls, or a line saying it saw none), review
 data, per-domain findings, validation and `review.json` under
