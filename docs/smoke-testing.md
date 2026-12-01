@@ -55,3 +55,7 @@ Prefix the script command with the provider environment, for example `AWS_PROFIL
 `scripts/smoke-mislocated-finding.sh` takes a `<provider/model id>` and needs omp and jq on PATH. It is not part of `pnpm run test`, spends up to `--max-cost 5`, and takes the same provider-environment prefix as the scripts above. It asserts only on `validation.json`.
 
 - `scripts/smoke-mislocated-finding.sh`: a real validator keeps an observation whose `line` is a different function's changed line while the code it describes (an unchanged doc comment inside the same hunk, now false) is in the diff; it fails unless `validation.json` keeps the finding id (setup: `scripts/smoke-mislocated-finding-setup.ts`).
+
+## Stop gate
+
+`scripts/smoke-stop-gate.sh` proves the `session_stop` hook: a real omp session that keeps ending its turn on a running headless run is paused by the stop gate. The setup `scripts/smoke-stop-gate-setup.ts` builds a throwaway repo with an approved plan, so the run `demo` is `running`. The script then runs omp in print mode with a prompt that resumes the run and ends each turn with the same text, and asserts that `state.json` has status `paused` and exactly one `pause` event whose detail is `no progress after 3 stop attempts; latest tool: ...; last assistant text: ...`. It takes a `<provider/model id>` and the same provider-environment prefix as the scripts above, needs omp and jq on PATH, is not part of `pnpm run test`, and spends up to `--max-cost 5`.
