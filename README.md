@@ -585,3 +585,15 @@ pnpm run test test/units.test.ts   # only the named test files
 [`adrianbrowning/agent-skills`](https://github.com/adrianbrowning/agent-skills), adapted to report through
 `factory_review_submit`. When the upstream references change, copy them again and re-apply that adaptation
 (the "Your role" reporting step and the "Report Format" section).
+
+### Running the factory on this repository
+
+omp loads `src/` (the factory tools and gates) and `agents/` (the agent definitions) once, when the omp session
+starts. When a run's repository is this plugin, a slice's change to those files does not apply to the same run's later
+checks, reviews, observation placements or slices. When omp loaded the plugin from another checkout than the run's
+repository (for example the main clone, while the run works in another checkout), the run's gates, agents and review
+references all come from the loaded checkout, not from the code the run changes.
+
+The factory only warns and does not reload the code: the `factory_start` and `factory_review_start` replies carry a
+`Warning:` line, and the run records a `warning` event. An interactive run can start a new omp session to load the
+files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
