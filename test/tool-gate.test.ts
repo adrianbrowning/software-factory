@@ -58,15 +58,18 @@ describe('one orchestrator factory tool call at a time per checkout', () => {
     const checks = call('factory_checks');
     await waitFor(join(gate.root, 'started'));
     const before = readFileSync(statePath(ws, 'demo'), 'utf8');
-    await assert.rejects(call('factory_next'), (error: Error) => {
-      assert.match(error.message, /^factory_next was refused: factory_checks is in progress for this checkout\. Wait for the factory_checks reply, then call factory_next again\.$/);
+    const decide = { decisions: [{ text: 'Accept the tradeoff' }] };
+    await assert.rejects(call('factory_decide', decide), (error: Error) => {
+      assert.match(error.message, /^factory_decide was refused: factory_checks is in progress for this checkout\. Wait for the factory_checks reply, then call factory_decide again\.$/);
       return true;
     });
     assert.equal(readFileSync(statePath(ws, 'demo'), 'utf8'), before);
 
     writeFileSync(join(gate.root, 'release'), '');
     assert.match(JSON.stringify(await checks), /All checks passed/);
-    await call('factory_next').then(reply => assert.doesNotMatch(JSON.stringify(reply), /was refused/), (error: Error) => assert.doesNotMatch(error.message, /was refused/));
+    const afterChecks = readFileSync(statePath(ws, 'demo'), 'utf8');
+    assert.match(JSON.stringify(await call('factory_decide', decide)), /Decisions recorded \(1 in total\)/);
+    assert.notEqual(readFileSync(statePath(ws, 'demo'), 'utf8'), afterChecks);
   });
 
   it('releases the gate when the in-progress call throws', async () => {
