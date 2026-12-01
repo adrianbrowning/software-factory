@@ -392,13 +392,13 @@ describe('batched observation placement', () => {
     commit(ws, 'more.txt');
     await withRun(ws, 'demo', run => runChecks(ws, run));
     await full([]);
-    const text = (await full([observation('test', 'missing-test')])).content[0]?.text ?? '';
-    assert.match(text, /thermo-test[\s\S]*Default placement: end queue/);
+    const text = (await full([observation('test', 'missing-test', 'security')])).content[0]?.text ?? '';
+    assert.match(text, /security-test[\s\S]*Default placement: end queue/);
     await call('factory_place', { placements: [] });
     const run = readRun(ws, 'demo');
     assert.equal(run.slices[0]?.phase, 'ready');
     assert.equal(run.waiting.length, 1);
-    assert.equal(run.observations.find(entry => entry.id === 'thermo-test')?.placement, 'carried');
+    assert.equal(run.observations.find(entry => entry.id === 'security-test')?.placement, 'carried');
   });
 
   it('a headless completion with a missing-test observation starts the observation-only fix round and completes after it', async () => {
