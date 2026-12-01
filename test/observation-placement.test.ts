@@ -542,7 +542,7 @@ describe('batched observation placement', () => {
       run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('stale', 'misleading-doc', 'comments'), review: 'r0', sha: 'a'.repeat(40) });
     });
     const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
-    assert.ok(before.some(entry => entry.startsWith('blocking finding comments-stale:')));
+    assert.equal(before.filter(entry => entry.startsWith('blocking finding comments-stale:')).length, 1);
     await call('factory_complete_slice', {});
     commit(ws, 'fixed.txt');
     await withRun(ws, 'demo', run => runChecks(ws, run));
