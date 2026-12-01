@@ -211,7 +211,7 @@ export function fixAfterGreen(ws: Workspace, run: Run, request: FixRequest, reas
       group.observations.map(finding => findingRecord(finding, `## Observations from ${group.review.id === review.id ? 'green review' : 'review'} ${group.review.id} the user chose to fix\n\n${why}`, run.decisions, group.warnings.get(finding.id))),
     ),
   ];
-  // Finding ids are unique per review only: a joined accepted finding repeating an earlier id is listed once, both sections stay.
+  // Finding ids are unique per review only: a joined accepted finding repeating an earlier id is listed once, both sections stay, and only listed ones are recorded in `targeting.accepted`.
   const joined = (accepted?.findings ?? []).map((finding): FixRecord => {
     const record = findingRecord(finding, `## Accepted-unresolved findings of review ${accepted?.review}`, run.decisions, accepted?.warnings.get(finding.id));
     return own.some(earlier => 'id' in earlier.item && earlier.item.id === finding.id) ? { ...record, unlisted: true } : record;
@@ -222,7 +222,10 @@ export function fixAfterGreen(ws: Workspace, run: Run, request: FixRequest, reas
   addEvent(run, 'fix-after-green', `${groups.map(group => group.review.id).join(', ')}: ${[...items.map(item => item.label), ...(accepted?.findings ?? []).map(finding => finding.id)].join(', ')}`, slice);
   for (const group of groups) placeObservations(run, group.review, slice, group.observations, 'fixed');
   // A bug round needs a full review; an observation-only round is reviewed only where it changed things (a targeted review).
-  slice.targeting = bug === undefined ? targetingAfter(review, [...observations, ...(accepted?.findings ?? [])].map(finding => finding.domain)) : undefined;
+  slice.targeting =
+    bug === undefined
+      ? { ...targetingAfter(review, [...observations, ...(accepted?.findings ?? [])].map(finding => finding.domain), true), ...(accepted === undefined ? {} : { accepted: joined.flatMap(record => (record.unlisted === true || !('id' in record.item) ? [] : [record.item.id])) }) }
+      : undefined;
   return startFix(run, slice, review.sha, written, bug !== undefined);
 }
 

@@ -12,7 +12,7 @@ import { defaultChoice } from '../src/place.ts';
 import { keptFindings, validationSchema } from '../src/review-record.ts';
 import { fixAfterGreen } from '../src/observations.ts';
 import { completeSlice, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
-import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices } from '../src/workflow.ts';
+import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices, restartSlice } from '../src/workflow.ts';
 import { CHECKS_OK, commit, renderedCarried, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
@@ -465,6 +465,90 @@ describe('batched observation placement', () => {
     assert.deepEqual([...(active?.targeting?.domains ?? [])].sort(), ['comments', 'thermo']);
     assert.deepEqual(run.observations.map(entry => entry.id), ['thermo-note']);
     assert.deepEqual(run.deferred, before.deferred);
+  });
+
+  it('a headless slice accepted unresolved completes after the targeted green of its observation-only round, with no second full review', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    assert.equal(readRun(ws, 'demo').slices[0]?.targeting?.observationOnly, true);
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+    assert.match(readFileSync(opened.dataFile, 'utf8'), /follows the observation-only fix round/);
+    await review(ws, opened.reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    const started = () => readRun(ws, 'demo').events.filter(event => event.kind === 'review-start').length;
+    const before = started();
+    const text = (await call('factory_complete_slice', {})).content[0]?.text ?? '';
+    assert.match(text, /Slice 01 is done/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
+    assert.equal(started(), before);
+  });
+
+  it('restarting a slice during its observation-only round clears the unresolved items and the targeting', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    const during = readRun(ws, 'demo').slices[0];
+    assert.equal(during?.targeting?.observationOnly, true);
+    assert.ok((during?.unresolved ?? []).length > 0);
+    await withRun(ws, 'demo', run => restartSlice(ws, run, run.slices[0]!));
+    const after = readRun(ws, 'demo').slices[0];
+    assert.equal(after?.unresolved, undefined);
+    assert.equal(after?.targeting, undefined);
+  });
+
+  it('keeps the unresolved items its observation-only round did not fix on record after the targeted green', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.equal(before.length, 4);
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
+  it('keeps an accepted blocker on record when an older observation of another review fixed in the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('wrong', 'misleading-doc'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.deepEqual(before.map(entry => entry.split(':')[0]), ['blocking finding thermo-wrong', 'blocking finding thermo-bare', 'blocking finding comments-stale', 'open fix item bug-f1']);
+    await call('factory_complete_slice', {});
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.fixItems.map(item => item.id), ['thermo-note', 'thermo-wrong', 'comments-stale'], 'the older observation is a fix item of the round');
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
+  it('keeps an accepted blocker on record when it has no fix item of its own because an older observation of the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, []);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('stale', 'misleading-doc', 'comments'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.equal(before.filter(entry => entry.startsWith('blocking finding comments-stale:')).length, 1);
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.unresolved, before);
   });
 
   it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {

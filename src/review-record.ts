@@ -135,8 +135,8 @@ export function keptFindings(findings: Finding[], validation: Validation) {
 }
 
 /** The targeting a fix round after `review` leaves for the next review: the domains that need another look. */
-export function targetingAfter(review: { id: string; sha: string }, domains: readonly Domain[]) {
-  return { base: review.sha, domains: [...new Set(domains)], from: review.id };
+export function targetingAfter(review: { id: string; sha: string }, domains: readonly Domain[], observationOnly = false) {
+  return { base: review.sha, domains: [...new Set(domains)], from: review.id, ...(observationOnly ? { observationOnly: true } : {}) };
 }
 
 const SIBLING_COMMENT_NOTE =
