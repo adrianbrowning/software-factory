@@ -84,15 +84,12 @@ describe('slice loop gates: fixes', { concurrency: 4 }, () => {
     commit(ws, 'ok', 'renamed\n');
     await step(ws, run => runChecks(ws, run));
     const reopened = await step(ws, run => startReview(ws, run));
-    await review(ws, reopened.reviewId, [finding('thermo', 'observation', 'again')]);
-    await step(ws, run => recordReview(ws, run));
-    const again = await step(ws, run => fixAfterGreen(ws, run, { observations: ['thermo-again'] }, 'tidy'));
-    assert.equal(again.stalled, false);
-    assert.notEqual(again.fixPath, fixed.fixPath, 'a second observation round does not overwrite the first fix file');
+    await review(ws, reopened.reviewId, [finding('thermo', 'observation', 'again')], []);
+    assert.equal((await step(ws, run => recordReview(ws, run))).kind, 'green');
     assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
   });
 
-  it('numbers fix files from a per-slice counter: two observation rounds then a bug round are f1, f2, f3 and only the bug round counts', async () => {
+  it('numbers fix files from a per-slice counter: an observation round, a bug round, then an observation round are f1, f2, f3 and only the bug round counts', async () => {
     using ws = workspace({ maxRounds: 3 });
     await newRun(ws, [slice('Feature')]);
     await step(ws, run => nextSlice(ws, run));
@@ -101,9 +98,10 @@ describe('slice loop gates: fixes', { concurrency: 4 }, () => {
     const paths: string[] = [];
     for (const name of ['one', 'two', 'three']) {
       const opened = await step(ws, run => startReview(ws, run));
-      await review(ws, opened.reviewId, [finding('thermo', 'observation', name)]);
+      await review(ws, opened.reviewId, [finding('thermo', 'observation', name)], name === 'two' ? [] : undefined);
       await step(ws, run => recordReview(ws, run));
-      const round = await step(ws, run => fixAfterGreen(ws, run, name === 'three' ? { bug: 'Crash.', observations: ['thermo-three'] } : { observations: [`thermo-${name}`] }, 'tidy'));
+      const request = name === 'two' ? { bug: 'Crash.' } : { observations: [`thermo-${name}`] };
+      const round = await step(ws, run => fixAfterGreen(ws, run, request, 'tidy'));
       paths.push(round.fixPath);
       commit(ws, 'ok', `${name}\n`);
       await step(ws, run => runChecks(ws, run));
