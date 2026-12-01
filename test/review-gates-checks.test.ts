@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import { describe, it, mock } from 'node:test';
@@ -732,6 +732,22 @@ describe('checks list failed test files the slice diff does not change', { concu
     // The check runs in the repository root, so $PWD/work.txt is the absolute path of a changed file.
     const { fix } = await redRun(["printf 'FAIL %s/work.txt\\nFAIL /elsewhere/x.test.ts\\n' \"$PWD\"; exit 1"]);
     assert.ok(fix.includes(`${HEADING}\n- /elsewhere/x.test.ts\n`), fix);
+  });
+
+  it('does not list a changed file whose name is non-ASCII or starts with two dots, and redacts a listed token', async () => {
+    using ws = workspace({ checks: ["printf 'FAIL %s/..fx/t.test.ts\\nFAIL ünï.test.ts\\nFAIL ghp_abcdefghijklmnopqrstuvwxyz0123456789\\n' \"$PWD\"; exit 1"] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    mkdirSync(join(ws.root, '..fx'));
+    commit(ws, '..fx/t.test.ts');
+    commit(ws, 'ünï.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    const fix = readFileSync(result.fixPath, 'utf8');
+    assert.ok(fix.includes(`${HEADING}\n- `), fix);
+    const list = fix.slice(fix.indexOf(HEADING), fix.indexOf('### stdout'));
+    assert.doesNotMatch(list, /fx\/t\.test|ünï/);
+    assert.doesNotMatch(list, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/);
   });
 
   it('lists them for a check with no rerunFiles template', async () => {

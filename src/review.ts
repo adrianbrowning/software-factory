@@ -233,7 +233,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
     return { commits, report, unaccounted, unchanged, ...(await passChecks(ws, run, slice, sha, summary, false, logs)) };
   }
 
-  const changed = new Set((await git(ws.root, 'diff', '--name-only', `${slice.parentBranch}...HEAD`)).split('\n').filter(Boolean));
+  const changed = new Set((await git(ws.root, 'diff', '--name-only', '-z', `${slice.parentBranch}...HEAD`)).split('\0').filter(Boolean));
   const outside = failed.map(entry => ({ command: entry.command, list: outsideDiffFiles(entry, changed, ws.root) }));
   const records: FixRecord[] = failed.map((entry, index) => {
     const { result } = entry;

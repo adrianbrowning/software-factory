@@ -1,7 +1,7 @@
 /** The rerun of a failed check: the targeted run of its failed test files, the whole-command run that decides, and the summary lines that describe them. */
 import type { CheckRun } from './check-log.ts';
-import { isAbsolute, relative } from 'node:path';
-import { evidenceLine } from './evidence.ts';
+import { isAbsolute, relative, sep } from 'node:path';
+import { evidenceLine, redact } from './evidence.ts';
 import { type CommandResult, runShell } from './exec.ts';
 import type { Workspace } from './run.ts';
 
@@ -150,9 +150,9 @@ const MAX_OUTSIDE = 20;
 export function outsideDiffFiles({ first, result }: CheckRun, changed: ReadonlySet<string>, root: string) {
   const outside = failedTestFiles(first ?? result).filter(file => {
     const rel = isAbsolute(file) ? relative(root, file) : file;
-    return !changed.has(rel.startsWith('..') || isAbsolute(rel) ? file : rel);
+    return !changed.has(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? file : rel);
   });
   if (outside.length === 0) return '';
   const rest = outside.length - MAX_OUTSIDE;
-  return `Failed test files the slice diff does not change:\n${outside.slice(0, MAX_OUTSIDE).map(file => `- ${file}`).join('\n')}${rest > 0 ? `\n- and ${rest} more` : ''}`;
+  return `Failed test files the slice diff does not change:\n${outside.slice(0, MAX_OUTSIDE).map(file => `- ${redact(file)}`).join('\n')}${rest > 0 ? `\n- and ${rest} more` : ''}`;
 }
