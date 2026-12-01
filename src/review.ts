@@ -333,8 +333,10 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
  * names them; `skip` leaves out further domains the diff gives nothing to review, each with a reason. The required
  * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
  * every domain that review ran, required ones included, and when none is left opens no review (the reply has
- * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review). That limit holds
- * only while the slice has no unresolved items and no pending fix items; otherwise every domain runs.
+ * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review; no domain is left
+ * when each ran in that review or was skipped by path rules or the orchestrator). That limit holds only after a
+ * targeted review recorded green with no unresolved items and no pending fix items; after one accepted unresolved,
+ * or while a fix item is pending, every domain runs.
  */
 export async function startReview(ws: Workspace, run: Run, skip: unknown = [], keep: unknown = []) {
   const slice = requireActive(run);
@@ -394,9 +396,9 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const skipped = [...byPath, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
   const { section: targetedSection, targeted } = targeting === undefined ? { section: fullAfterTargetedSection(targetedGreen, skipped), targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
   if (targetedGreen !== undefined && reviewDomains(skipped).length === 0) {
-    // Every domain already ran on this commit in the targeted green review, so it stands as the full review.
+    // No domain is left to run: each ran in the targeted green review on this commit or was skipped by path rules or the orchestrator, so the targeted green stands as the full review.
     slice.fullGreen = true;
-    addEvent(run, 'review-green', `${targetedGreen.id} stands as the full review: it ran every domain this full review would`, slice);
+    addEvent(run, 'review-green', `${targetedGreen.id} stands as the full review: no domain is left for this full review`, slice);
     return { ...reviewPaths(ws, run, targetedGreen.id), domains: [] as Domain[], pathSkipped: byPath, reviewId: targetedGreen.id, standing: true as const };
   }
   if (fullAfterTargeted) reopenReview(run, slice, 'full review after the targeted green review');

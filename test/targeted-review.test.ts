@@ -216,7 +216,7 @@ describe('targeted re-review', () => {
     assert.match(after, new RegExp(`follows the observation-only fix round after review ${full.reviewId}`));
     assert.match(after, /\(thermo\)/);
     assert.match(after, /Its green completes the slice with no full review\./);
-    assert.doesNotMatch(after, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
+    assert.doesNotMatch(after, /A full review of this commit follows once this one is green; it runs only the domains this review does not run, unless this review is accepted unresolved\./);
     assert.doesNotMatch(after, /domains that blocked/);
   });
 
@@ -231,7 +231,7 @@ describe('targeted re-review', () => {
     commit(ws, 'tidy.txt');
     await call('factory_checks', {});
     const section = targetedSection((await open()).dataFile);
-    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run, unless this review is accepted unresolved\./);
     assert.doesNotMatch(section, /Its green completes the slice with no full review\./);
   });
 
@@ -243,7 +243,7 @@ describe('targeted re-review', () => {
     await call('factory_checks', {});
     const section = targetedSection((await open()).dataFile);
     assert.match(section, /It runs only the domains that blocked it/);
-    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run, unless this review is accepted unresolved\./);
   });
 
   it('reads a stored targeting without the observation-only field as the targeting of a red review', async () => {
@@ -258,7 +258,7 @@ describe('targeted re-review', () => {
     assert.ok(!('observationOnly' in JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')).slices[0].targeting));
     const section = targetedSection((await open()).dataFile);
     assert.match(section, /It runs only the domains that blocked it/);
-    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run, unless this review is accepted unresolved\./);
   });
 
   it('does not let an earlier full green excuse a targeted green that follows a red review', async () => {
@@ -541,7 +541,7 @@ describe('full review after a targeted green', () => {
     await assert.rejects(call('factory_complete_slice', {}), /full review/);
     const reviews = readRun(ws, 'demo').slices[0]?.reviews;
     const reply = await call('factory_review_start', { skip: [] });
-    assert.match(reply.content[0]?.text ?? '', new RegExp(`No review opened: targeted green review ${targeted.reviewId} already ran every domain.*stands as the slice's full review\\. Next: factory_complete_slice`));
+    assert.match(reply.content[0]?.text ?? '', new RegExp(`No review opened: targeted green review ${targeted.reviewId} left no domain.*stands as the slice's full review\\. Next: factory_complete_slice`));
     const slice = readRun(ws, 'demo').slices[0];
     assert.equal(slice?.reviews, reviews, 'no review was opened');
     assert.equal(slice?.fullGreen, true);

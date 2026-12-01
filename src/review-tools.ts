@@ -96,14 +96,14 @@ const leaveSchema = z.object({
 export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless = submitHeadless) {
   tool({
     caller: 'main',
-    description: `Freeze the reviewed state and write the review data file. Then spawn one factory-reviewer per domain. The factory skips react-ts, test-validity, and devops by changed paths unless kept; skip any other domain the diff gives nothing to review, with a reason. ${REQUIRED_REVIEW_DOMAINS.join(' and ')} always review, and testing does too for a slice with test seams, except in the full review after a targeted green review of the same commit: it leaves out every domain that review ran (required ones included), and when none is left it opens no review and the targeted green stands as the full review (a pending fix item or unresolved item makes it run every domain). After a red review the review is targeted: the factory picks the domains, call it with no skips; skip and keep apply to a full review only.`,
+    description: `Freeze the reviewed state and write the review data file. Then spawn one factory-reviewer per domain. The factory skips react-ts, test-validity, and devops by changed paths unless kept; skip any other domain the diff gives nothing to review, with a reason. ${REQUIRED_REVIEW_DOMAINS.join(' and ')} always review, and testing does too for a slice with test seams, except in the full review after a targeted green review of the same commit: it leaves out every domain that review ran (required ones included), and when none is left it opens no review and the targeted green stands as the full review (it holds only after a targeted review recorded green with no unresolved items and no pending fix items; after one accepted unresolved, or while a fix item is pending, it runs every domain). After a red review the review is targeted: the factory picks the domains, call it with no skips; skip and keep apply to a full review only.`,
     label: 'Factory: start review',
     name: 'factory_review_start',
     schema: reviewStartSchema,
     async run(params, { feature, ws }) {
       return withRun(ws, feature, async run => {
         const review = await startReview(ws, run, params.skip, params.keep);
-        if ('standing' in review) return reply(`No review opened: targeted green review ${review.reviewId} already ran every domain a full review of this commit would, so it stands as the slice's full review. Next: factory_complete_slice.`, review);
+        if ('standing' in review) return reply(`No review opened: targeted green review ${review.reviewId} left no domain for a full review of this commit to run, so it stands as the slice's full review. Next: factory_complete_slice.`, review);
         const warned = recordSelfHostWarning(run, ws.root);
         const byPath = review.pathSkipped.length === 0 ? '' : `\nSkipped by path: ${review.pathSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}.`;
         return reply(
