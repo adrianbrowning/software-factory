@@ -535,6 +535,22 @@ describe('batched observation placement', () => {
     );
   });
 
+  it('keeps an accepted blocker on record when it has no fix item of its own because an older observation of the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, []);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('stale', 'misleading-doc', 'comments'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.ok(before.some(entry => entry.startsWith('blocking finding comments-stale:')));
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.unresolved, before);
+  });
+
   it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {
     using dir = repo();
     const high = { ...observation('hole', 'missing-test', 'comments'), severity: 'high' as const };
