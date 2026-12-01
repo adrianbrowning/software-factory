@@ -741,7 +741,7 @@ describe('longLines', () => {
     const long = 'a'.repeat(200);
     assert.deepEqual(md(`\`\`\`\n${long}\n\`\`\`\n~~~\n${long}\n~~~\n  \`\`\`json\n${long}\n  \`\`\``), []);
     assert.deepEqual(md(`\`\`\`\n~~~\n${long}\n\`\`\``), []);
-    assert.deepEqual(md(`\`\`\`\n\`\`\`\n\`\`\`\`\n${long}\n\`\`\`\n${long}`), [over(200, 6)]);
+    assert.deepEqual(md(`\`\`\`\n\`\`\`\n\`\`\`\`\n${long}\n\`\`\`\n${long}`), []);
     assert.deepEqual(md(`\`\`\`\nx\n\`\`\`\n${'a'.repeat(121)}`), [over(121, 4)]);
     assert.deepEqual(md(`~~~\n\`\`\`\n${long}`), []);
   });
