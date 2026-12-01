@@ -181,7 +181,7 @@ describe('headless gates', () => {
     assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
     const limit = readRun(ws, 'demo').slices[0]?.roundLimit;
     resetModuleState();
-    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), /fixed at 3 rounds/);
+    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), error => /fixed at 3 rounds/.test((error as Error).message) && !/Only a stall by red checks/.test((error as Error).message));
     const run = readRun(ws, 'demo');
     assert.equal(run.slices[0]?.roundLimit, limit);
     assert.equal(run.slices[0]?.stalled, true);
@@ -198,7 +198,7 @@ describe('headless gates', () => {
     await call('factory_reopen', { reason: 'bug', slice: '01' });
     assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
     resetModuleState();
-    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), /fixed at 3 rounds/);
+    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), error => /fixed at 3 rounds/.test((error as Error).message) && !/Only a stall by red checks/.test((error as Error).message));
     assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
   });
 
@@ -207,7 +207,9 @@ describe('headless gates', () => {
     async function stalledOnChecks(root: string) {
       const flag = join(root, '.git', 'flag');
       const { call, ws } = await headlessRun(root, 'active', { resume: 'auto' }, ['Feature'], { checks: [`test -f ${flag}`] });
-      for (let round = 0; round < 4; round++) await call('factory_checks', {}).catch(() => {});
+      let last = '';
+      for (let round = 0; round < 4; round++) await call('factory_checks', {}).then(result => { last = JSON.stringify(result); }, error => { last = (error as Error).message; });
+      assert.match(last, /Only a stall by red checks resumes: \/factory resume demo reruns the checks/);
       assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
       await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
       return { call, flag, ws };
