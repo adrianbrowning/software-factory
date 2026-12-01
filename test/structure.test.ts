@@ -769,7 +769,7 @@ describe('longLines', () => {
 
   it('finds no overlong line in README.md or the tracked scripts/*.sh', () => {
     const root = fileURLToPath(new URL('../', import.meta.url));
-    const scripts = execFileSync('git', ['ls-files', 'scripts/*.sh'], { cwd: root, encoding: 'utf8' }).split('\n').filter(name => name && !name.slice('scripts/'.length).includes('/'));
+    const scripts = execFileSync('git', ['ls-files', '-z', '--', 'scripts/*.sh'], { cwd: root, encoding: 'utf8' }).split('\0').filter(name => name && !name.slice('scripts/'.length).includes('/'));
     const read = (name: string) => ({ name, source: readFileSync(join(root, name), 'utf8') });
     assert.deepEqual(longLines(['README.md', ...scripts].map(read)), []);
   });
