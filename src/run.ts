@@ -169,7 +169,7 @@ export const carriedRecordSchema = z.discriminatedUnion('kind', [
   z.object({ ...carriedBase, kind: z.literal('note'), note: text }),
 ]);
 export type CarriedRecord = z.infer<typeof carriedRecordSchema>;
-/** An item of a slice's `carried` list: a record, or a rendered section string (the legacy form). */
+/** An item of a slice's `carried` list: a record, or a rendered section string (a legacy state-file section, or an end-queue section factory_follow_up moved in). */
 export type CarriedItem = string | CarriedRecord;
 
 /** An observation waiting for placement: the finding, the category that sets its default, the review it came from, and that review's commit. */

@@ -44,7 +44,7 @@ export function renderCarriedRecord(record: CarriedRecord, decisions: Decision[]
 
 /** A carried item as ticket text: a record rendered by `renderCarriedRecord`; a legacy string section as it is. */
 export function renderCarriedItem(item: CarriedItem, decisions: Decision[]) {
-  // LEGACY-STATE(carried-sections): a string item is a rendered section from before carried items were records, shown verbatim.
+  // LEGACY-STATE(carried-sections): a string item is a rendered section (from a state file saved before records, or an end-queue section factory_follow_up moved in), shown verbatim.
   return typeof item === 'string' ? item : renderCarriedRecord(item, decisions);
 }
 

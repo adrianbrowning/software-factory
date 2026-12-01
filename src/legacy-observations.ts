@@ -11,7 +11,7 @@ type LegacyDeferred = { body: string; id?: string | undefined; key: string; kind
 
 /** The ledger keys a carried item carries: an observation record's one key, none for a note record, and for a legacy string section the keys of its keys line (`undefined` for a section without one). */
 export function carriedItemKeys(item: CarriedItem) {
-  // LEGACY-STATE(carried-sections): a string item is a rendered section from before carried items were records; its keys are read from its keys line.
+  // LEGACY-STATE(carried-sections): a string item is a rendered section (from a state file saved before records, or an end-queue section factory_follow_up moved in); its keys are read from its keys line.
   if (typeof item === 'string') return carriedKeys(item);
   return item.kind === 'observation' ? [itemKey(item.review, item.finding.id)] : [];
 }
