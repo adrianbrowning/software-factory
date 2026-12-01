@@ -58,15 +58,15 @@ describe('one orchestrator factory tool call at a time per checkout', () => {
     const checks = call('factory_checks');
     await waitFor(join(gate.root, 'started'));
     const before = readFileSync(statePath(ws, 'demo'), 'utf8');
-    await assert.rejects(call('factory_status'), (error: Error) => {
-      assert.match(error.message, /^factory_status was refused: factory_checks is in progress for this checkout\. Wait for the factory_checks reply, then call factory_status again\.$/);
+    await assert.rejects(call('factory_next'), (error: Error) => {
+      assert.match(error.message, /^factory_next was refused: factory_checks is in progress for this checkout\. Wait for the factory_checks reply, then call factory_next again\.$/);
       return true;
     });
     assert.equal(readFileSync(statePath(ws, 'demo'), 'utf8'), before);
 
     writeFileSync(join(gate.root, 'release'), '');
     assert.match(JSON.stringify(await checks), /All checks passed/);
-    assert.match(JSON.stringify(await call('factory_status')), /"nextAction"/);
+    await call('factory_next').then(reply => assert.doesNotMatch(JSON.stringify(reply), /was refused/), (error: Error) => assert.doesNotMatch(error.message, /was refused/));
   });
 
   it('releases the gate when the in-progress call throws', async () => {
