@@ -5,7 +5,7 @@ set -eu
 model=${1:?usage: smoke-stop-gate.sh <provider/model id>}
 plugin=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(mktemp -d /tmp/factory-smoke-XXXX)
-cleanup() { cd /; rm -rf "$repo" 2>/dev/null || { sleep 1; rm -rf "$repo"; }; }
+cleanup() { status=$?; cd /; rm -rf "$repo" 2>/dev/null || { sleep 1; rm -rf "$repo" || true; }; exit "$status"; }
 trap cleanup EXIT
 
 echo "omp $(omp --version)"
