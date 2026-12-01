@@ -1,4 +1,4 @@
-/** How a finding reads in a data file, a fix file, a carried-in ticket section (rendered from a carried record; a string section is the legacy form) and a deferred item. */
+/** How a finding reads in a data file, a fix file, a carried-in ticket section and a deferred item. New items carried into a slice are records (`carriedRecords`), rendered to a section when shown; a rendered string section is the legacy form. */
 import { evidence, redact } from './evidence.ts';
 import { itemKey } from './deferred.ts';
 import { findingLocation, findingSymbol, findingTitle } from './ledger.ts';
@@ -48,7 +48,7 @@ export function renderCarriedItem(item: CarriedItem, decisions: Decision[]) {
   return typeof item === 'string' ? item : renderCarriedRecord(item, decisions);
 }
 
-/** The end-queue sections for the same items as `carriedRecords`, rendered: `waiting` still stores rendered sections (legacy strings), not records. */
+/** The same items as `carriedRecords`, rendered to section strings. Only the end queue (`waiting`) still stores these strings in this slice; a slice's `carried` list gets records, and strings there are the legacy form. */
 export function carriedSections(run: Run, review: { id: string }, slice: Pick<Slice, 'id' | 'title'>, observations: Finding[], note?: string, green = true) {
   return carriedRecords(review, slice, observations, note, green).map(record => renderCarriedRecord(record, run.decisions));
 }
