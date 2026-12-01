@@ -5,7 +5,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
-import { type Finding, readRun, statePath, withRun, type Workspace } from '../src/run.ts';
+import { type Finding, readRun, REVIEW_DOMAINS, statePath, withRun, type Workspace } from '../src/run.ts';
 import { approvePlan, nextAction, nextSlice, planSlices } from '../src/workflow.ts';
 import { commit, finding, slice, tempRepo } from './helpers.ts';
 
@@ -56,6 +56,19 @@ async function setup(root: string) {
 const repo = () => tempRepo('factory-targeted-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['test -f ok'] }) });
 const targetedSection = (file: string) => /## TARGETED REVIEW\n([\s\S]*?)\n## /.exec(readFileSync(file, 'utf8'))?.[1] ?? assert.fail('no TARGETED REVIEW section');
 const sorted = (...domains: string[]) => [...domains].sort();
+/** The domains of a full review of the test repo: the factory path rules skip these three for its one plain file. */
+const FULL_DOMAINS = REVIEW_DOMAINS.filter(domain => !['react-ts', 'test-validity', 'devops'].includes(domain));
+/** Reds the first review on `security`, fixes it and goes green on the targeted review: the next review is the full one after a targeted green. */
+async function targetedGreen(setupResult: Awaited<ReturnType<typeof setup>>) {
+  const { call, finish, open, red, ws } = setupResult;
+  await red(finding('security', 'high', 'leak'));
+  commit(ws, 'second.txt', 'a\nb\n');
+  await call('factory_checks', {});
+  const targeted = await open();
+  await finish(targeted.domains, [], []);
+  return targeted;
+}
+
 
 describe('targeted re-review', () => {
   it('opens a targeted review of the failing domains plus bug, scope and testing after a red review, and says so in the data file with the fix diff', async () => {
@@ -155,7 +168,7 @@ describe('targeted re-review', () => {
     await assert.rejects(call('factory_complete_slice', {}), /full review/);
     const before = readRun(ws, 'demo').slices[0]?.checked?.sha;
     const full = await open({ skip: [] });
-    assert.ok(full.domains.length > 4, 'the review after a targeted green is a full one');
+    assert.deepEqual(full.domains, sorted(...FULL_DOMAINS.filter(domain => !['security', 'bug', 'scope', 'testing'].includes(domain))), 'the review after a targeted green runs only the domains the targeted review did not run');
     assert.doesNotMatch(readFileSync(full.dataFile, 'utf8'), /## TARGETED REVIEW/);
     assert.equal(readRun(ws, 'demo').slices[0]?.checked?.sha, before, 'on the same commit, with no new checks');
     await assert.rejects(call('factory_complete_slice', {}), /The slice has no green review yet/);
@@ -203,7 +216,7 @@ describe('targeted re-review', () => {
     assert.match(after, new RegExp(`follows the observation-only fix round after review ${full.reviewId}`));
     assert.match(after, /\(thermo\)/);
     assert.match(after, /Its green completes the slice with no full review\./);
-    assert.doesNotMatch(after, /A full review of this commit follows once this one is green\./);
+    assert.doesNotMatch(after, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
     assert.doesNotMatch(after, /domains that blocked/);
   });
 
@@ -218,7 +231,7 @@ describe('targeted re-review', () => {
     commit(ws, 'tidy.txt');
     await call('factory_checks', {});
     const section = targetedSection((await open()).dataFile);
-    assert.match(section, /A full review of this commit follows once this one is green\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
     assert.doesNotMatch(section, /Its green completes the slice with no full review\./);
   });
 
@@ -230,7 +243,7 @@ describe('targeted re-review', () => {
     await call('factory_checks', {});
     const section = targetedSection((await open()).dataFile);
     assert.match(section, /It runs only the domains that blocked it/);
-    assert.match(section, /A full review of this commit follows once this one is green\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
   });
 
   it('reads a stored targeting without the observation-only field as the targeting of a red review', async () => {
@@ -245,7 +258,7 @@ describe('targeted re-review', () => {
     assert.ok(!('observationOnly' in JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')).slices[0].targeting));
     const section = targetedSection((await open()).dataFile);
     assert.match(section, /It runs only the domains that blocked it/);
-    assert.match(section, /A full review of this commit follows once this one is green\./);
+    assert.match(section, /A full review of this commit follows once this one is green; it runs only the domains this review does not run\./);
   });
 
   it('does not let an earlier full green excuse a targeted green that follows a red review', async () => {
@@ -485,3 +498,62 @@ describe('review of an observation-only round', () => {
 });
 
 const dirOf = (file: string) => file.slice(0, file.lastIndexOf('/'));
+
+describe('full review after a targeted green', () => {
+  it('leaves out the domains the targeted review ran, lists them as skipped with its id, and says so in the data file', async () => {
+    using dir = repo();
+    const env = await setup(dir.root);
+    const targeted = await targetedGreen(env);
+    assert.deepEqual(targeted.domains, sorted('security', 'bug', 'scope', 'testing'));
+    const full = await env.open({ skip: [] });
+    const skipped = readRun(env.ws, 'demo').slices[0]?.review?.skipped ?? [];
+    for (const domain of ['security', 'bug', 'scope', 'testing']) {
+      assert.ok(!full.domains.includes(domain), `${domain} already ran`);
+      assert.ok(skipped.find(item => item.domain === domain)?.reason.includes(targeted.reviewId), `${domain} is skipped naming ${targeted.reviewId}`);
+    }
+    for (const domain of FULL_DOMAINS.filter(item => !['security', 'bug', 'scope', 'testing'].includes(item))) assert.ok(full.domains.includes(domain), `${domain} runs`);
+    assert.match(readFileSync(full.dataFile, 'utf8'), new RegExp(`## LIMITED FULL REVIEW\\n\\nThis full review follows targeted green review ${targeted.reviewId} on this commit\\. It leaves out the domains that review already ran: security, testing, bug, scope\\.`));
+  });
+
+  it('still applies the orchestrator skips to the remaining domains, and refuses a skip of a required domain', async () => {
+    using dir = repo();
+    const env = await setup(dir.root);
+    await targetedGreen(env);
+    await assert.rejects(env.call('factory_review_start', { skip: [{ domain: 'bug', reason: 'nothing' }] }), /These domains always review this slice: bug/);
+    const full = await env.open({ skip: [{ domain: 'performance', reason: 'no hot path' }] });
+    assert.ok(!full.domains.includes('performance'));
+    assert.ok(full.domains.includes('thermo'));
+  });
+
+  it('opens no review when the targeted green ran every domain, and lets the slice complete', async () => {
+    using dir = repo();
+    const { call, finish, open, ws } = await setup(dir.root);
+    const others = FULL_DOMAINS.filter(domain => !['bug', 'scope', 'testing'].includes(domain));
+    const blocking = others.map(domain => finding(domain, 'high', 'x'));
+    const first = await open();
+    await finish(first.domains, blocking, blocking.map(item => item.id));
+    commit(ws, 'second.txt', 'a\nb\n');
+    await call('factory_checks', {});
+    const targeted = await open();
+    assert.deepEqual(targeted.domains, sorted(...FULL_DOMAINS));
+    await finish(targeted.domains, [], []);
+    await assert.rejects(call('factory_complete_slice', {}), /full review/);
+    const reviews = readRun(ws, 'demo').slices[0]?.reviews;
+    const reply = await call('factory_review_start', { skip: [] });
+    assert.match(reply.content[0]?.text ?? '', new RegExp(`No review opened: targeted green review ${targeted.reviewId} already ran every domain.*stands as the slice's full review\\. Next: factory_complete_slice`));
+    const slice = readRun(ws, 'demo').slices[0];
+    assert.equal(slice?.reviews, reviews, 'no review was opened');
+    assert.equal(slice?.fullGreen, true);
+    assert.equal(readRun(ws, 'demo').events.filter(event => event.kind === 'review-green' && event.detail.includes(`${targeted.reviewId} stands as the full review`)).length, 1);
+    assert.match((await call('factory_complete_slice', {})).content[0]?.text ?? '', /Slice 01 is done/);
+    
+  });
+
+  it('runs every domain when a decision was recorded after the targeted green', async () => {
+    using dir = repo();
+    const env = await setup(dir.root);
+    await targetedGreen(env);
+    await env.call('factory_decide', { decisions: ['Keep it as is.'] });
+    assert.deepEqual((await env.open({ skip: [] })).domains, sorted(...FULL_DOMAINS));
+  });
+});

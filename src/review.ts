@@ -319,9 +319,21 @@ function committedContent(root: string, range: string, sha: string) {
 }
 
 /**
+ * The data file section of a full review that follows a targeted green review of the same commit: the review it
+ * follows and the domains it leaves out because that review ran them.
+ */
+function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, skipped: { domain: Domain; reason: string }[]) {
+  if (targetedGreen === undefined) return '';
+  const left = skipped.filter(entry => entry.reason.startsWith(`Ran in targeted green review ${targetedGreen.id} `)).map(entry => entry.domain);
+  return `## LIMITED FULL REVIEW\n\nThis full review follows targeted green review ${targetedGreen.id} on this commit. It leaves out the domains that review already ran: ${left.join(', ') || 'none'}.\n\n`;
+}
+
+/**
  * Opens a review of the slice diff. Domains the changed paths rule out are skipped by the factory unless `keep`
  * names them; `skip` leaves out further domains the diff gives nothing to review, each with a reason. The required
- * domains always run.
+ * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
+ * every domain that review ran, required ones included, and when none is left opens no review (the reply has
+ * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review).
  */
 export async function startReview(ws: Workspace, run: Run, skip: unknown = [], keep: unknown = []) {
   const slice = requireActive(run);
@@ -333,7 +345,7 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   if (!outdated && !fullAfterTargeted && (slice.phase !== 'review' || slice.checked === undefined)) throw new Error('Checks must pass first: call factory_checks.');
   const guarded = await requireOnBranchClean(ws.root, slice, 'Review needs committed work');
   if (outdated) reopenReview(run, slice);
-  else if (fullAfterTargeted) reopenReview(run, slice, 'full review after the targeted green review');
+  const targetedGreen = fullAfterTargeted ? slice.review : undefined;
   const targeting = fullAfterTargeted ? undefined : slice.targeting;
   const checked = slice.checked;
   if (checked === undefined || guarded !== checked.sha) {
@@ -364,18 +376,28 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
       ? 'None.'
       : `The fix rounds since the last recorded review asked the implementer to fix these items, and the implementer has since committed.${targeting?.observationOnly === true ? ' Another domain reports a fix item\'s remaining problem only at critical or high severity; the scope verdict decides the item.' : ''} The scope reviewer gives each item a verdict in fixItems of factory_review_submit: fixed, not-a-defect, waived, or open. Check each item against the diff and the code, not the implementer's claims: not-a-defect needs evidence from the diff or code, waived needs a recorded decision, and an item left open blocks the slice and carries into the next round. Every other domain checks whether the code still has each problem in its domain, and reports one that remains as a finding under the same id.\n\n${UNTRUSTED_NOTE}\n\n${fixItems.join('\n')}`;
   // Light review: a targeted review runs only the blocking domains plus the required ones; a Record deferred items slice runs exactly bug, scope and comments.
-  const light =
+  const lightBase =
     targeting !== undefined
       ? REVIEW_DOMAINS.filter(domain => !required.includes(domain) && !targeting.domains.includes(domain)).map(domain => ({ domain, reason: `Targeted review: ${domain} did not block review ${targeting.from}` }))
       : record
         ? REVIEW_DOMAINS.filter(domain => !required.includes(domain)).map(domain => ({ domain, reason: 'Record deferred items slice: light review (scope and comments)' }))
         : [];
+  // A full review after a targeted green leaves out each domain that review ran on this commit, the required ones included.
+  const afterTargeted = targetedGreen === undefined ? [] : reviewDomains(targetedGreen.skipped).filter(domain => !lightBase.some(entry => entry.domain === domain)).map(domain => ({ domain, reason: `Ran in targeted green review ${targetedGreen.id} on this commit` }));
+  const light = [...lightBase, ...afterTargeted];
   const lightNames = light.map(entry => entry.domain);
   const byPath = (targeting !== undefined ? [] : await pathSkips(files, committedContent(ws.root, range, checked.sha))).filter(
     entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
   );
   const skipped = [...byPath, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
-  const { section: targetedSection, targeted } = targeting === undefined ? { section: '', targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
+  const { section: targetedSection, targeted } = targeting === undefined ? { section: fullAfterTargetedSection(targetedGreen, skipped), targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
+  if (targetedGreen !== undefined && reviewDomains(skipped).length === 0) {
+    // Every domain already ran on this commit in the targeted green review, so it stands as the full review.
+    slice.fullGreen = true;
+    addEvent(run, 'review-green', `${targetedGreen.id} stands as the full review: it ran every domain this full review would`, slice);
+    return { ...reviewPaths(ws, run, targetedGreen.id), domains: [] as Domain[], pathSkipped: byPath, reviewId: targetedGreen.id, standing: true as const };
+  }
+  if (fullAfterTargeted) reopenReview(run, slice, 'full review after the targeted green review');
   slice.reviews += 1;
   const id = `${slice.id}-r${slice.reviews}`;
   rmSync(reviewDir(ws, run.feature, id), { force: true, recursive: true });
