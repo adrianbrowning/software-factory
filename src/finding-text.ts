@@ -48,7 +48,7 @@ export function renderCarriedItem(item: CarriedItem, decisions: Decision[]) {
   return typeof item === 'string' ? item : renderCarriedRecord(item, decisions);
 }
 
-/** The same items as `carriedRecords`, rendered to section strings. Only the end queue (`waiting`) still stores these strings in this slice; a slice's `carried` list gets records, and strings there are the legacy form. */
+/** The same items as `carriedRecords`, rendered to section strings, for the end queue (`waiting`), which stores strings. A slice's `carried` list stores records; a string there is either the legacy form or an end-queue section that factory_follow_up moved into the slice. */
 export function carriedSections(run: Run, review: { id: string }, slice: Pick<Slice, 'id' | 'title'>, observations: Finding[], note?: string, green = true) {
   return carriedRecords(review, slice, observations, note, green).map(record => renderCarriedRecord(record, run.decisions));
 }
