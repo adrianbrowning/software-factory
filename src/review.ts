@@ -6,7 +6,8 @@ import { readFileSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { describeCheck, describeHost, outsideDiffFiles, rerunFailedChecks } from './check-rerun.ts';
+import { describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks } from './check-rerun.ts';
+import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
 import { CARRIED_HERE, renderKnownObservations } from './ledger.ts';
@@ -152,21 +153,6 @@ async function foreignCommits(ws: Workspace, run: Run, slice: Slice, own: string
 /** A check run whose wall clock and monotonic clock disagree by more than this saw a host sleep or clock change. */
 const CLOCK_JUMP_MS = 30_000;
 
-/** The environment error for checks whose deciding run timed out while the host was overloaded, or undefined when none did. */
-function overloadRefusal(results: { command: string; result: CheckRun['result'] }[]): Error | undefined {
-  const overloaded = results.flatMap(({ command, result }) => {
-    const load = Math.max(result.loadStart, result.loadEnd);
-    return result.timedOut && load / result.cpus >= OVERLOAD_LOAD_PER_CPU ? [`- ${command}: 1-minute load average ${load.toFixed(2)} on ${result.cpus} CPUs`] : [];
-  });
-  if (overloaded.length === 0) return undefined;
-  return new Error(
-    `Checks timed out while the host was overloaded:\n${overloaded.join('\n')}\nThis is an environment error from host load, not a code fault. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause.`,
-  );
-}
-
-/** A timed-out check run whose 1-minute load average per CPU, at its start or its end, reached this is treated as an environment error from host load, not as a code fault. */
-const OVERLOAD_LOAD_PER_CPU = 2;
-
 export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const slice = requireActive(run);
   const sha = await requireOnBranchClean(ws.root, slice, 'Checks run on committed work only');
@@ -251,7 +237,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   if (failed.length === 0 && dirty === '') {
     // Written after the porcelain read above, so the log files never count as a change the checks made to the working tree.
     const logs = writeFirstAttemptLogs(ws, run, slice, results);
-    return { commits, report, unaccounted, unchanged, ...(await passChecks(ws, run, slice, sha, summary, false, logs)) };
+    const pass = await passChecks(ws, run, slice, sha, summary, false, logs);
+    return { commits, report, unaccounted: pass.givenBack > 0 ? unaccountedFixItems(ws, run, slice) : unaccounted, unchanged, ...pass };
   }
 
   const changed = new Set((await git(ws.root, 'diff', '--name-only', '-z', `${slice.parentBranch}...HEAD`)).split('\0').filter(Boolean));
@@ -277,19 +264,23 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   );
   const host = failed.map(entry => `- ${entry.command}\n${describeHost(entry)}`).join('\n');
   const outsideText = outside.filter(({ list }) => list !== '').map(({ command, list }) => `- ${command}\n${list}`).join('\n');
-  return { commits, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...requestFix(ws, run, slice, sha, records) };
+  const fix = requestFix(ws, run, slice, sha, records);
+  markRedChecks(slice, sha, fix.stalled);
+  return { commits, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...fix };
 }
 
 /** Moves the slice to review with check `results` passed on `sha`. `reused` marks stored results that stand, when no check ran. */
 async function passChecks(ws: Workspace, run: Run, slice: Slice, sha: string, results: string[], reused: boolean, logs: string[] = []) {
   dropPass(slice, 'review');
+  const givenBack = reused ? 0 : giveBackRounds(run, slice, sha);
+  slice.redChecks = undefined;
   slice.checked = { ...(logs.length === 0 ? {} : { firstAttemptLogs: logs }), results, sha };
   addEvent(run, 'checks-pass', `${reused ? `reused from ${sha}: ` : ''}${results.join('; ')}`, slice);
   // The orchestrator picks the review domains from these changed files and the path skips startReview applies.
   const range = `${slice.parentBranch}...HEAD`;
   const changed = (await git(ws.root, 'diff', '--stat', range)).trimEnd();
   const pathSkipped = await pathSkips(await changedPaths(ws.root, range), committedContent(ws.root, range, sha));
-  return { changed, firstAttemptLogs: logs.map(log => join(runDir(ws, run.feature), log)), passed: true as const, pathSkipped, reused, sha, summary: results };
+  return { changed, firstAttemptLogs: logs.map(log => join(runDir(ws, run.feature), log)), givenBack, passed: true as const, pathSkipped, reused, sha, summary: results };
 }
 
 /**
