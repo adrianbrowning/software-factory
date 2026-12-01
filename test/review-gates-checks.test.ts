@@ -785,6 +785,34 @@ describe('checks that time out while the host is overloaded', () => {
     });
   });
 
+  it('refuses before any rerun and lists each overloaded check', async () => {
+    await withLoads(['sleep 5', 'echo x >> counter.txt; exit 1', 'sleep 6'], [16], async ws => {
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(lines[2] ?? '', /^- sleep 6: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.equal(lines.length, 4);
+          return true;
+        },
+      );
+      assert.equal(readFileSync(join(ws.root, 'counter.txt'), 'utf8'), 'x\n');
+    });
+  });
+
+  it('refuses a rerun that times out under overload, with no fix round', async () => {
+    await withLoads(['if [ -f rerun.flag ]; then sleep 5; else touch rerun.flag; exit 1; fi'], [0, 0, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- .*: 1-minute load average 16\.00 on 8 CPUs\n/);
+      const now = readRun(ws, 'demo').slices[0];
+      assert.equal(now?.fixRounds, before.slices[0]?.fixRounds);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+    });
+  });
+
   it('refuses a missing command with its own message before the overload refusal', async () => {
     await withLoads(['sleep 5', 'factory-no-such-command-xyz'], [40], async ws => {
       await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks could not find a command:/);
