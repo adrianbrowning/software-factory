@@ -56,6 +56,9 @@ type ToolDefinition<S extends z.ZodType, Scope> = {
 export type RunTool = <S extends z.ZodType>(definition: ToolDefinition<S, { feature: string; ws: Workspace }>) => void;
 
 export function toolRegistrar(pi: ExtensionAPI) {
+  /** The tool whose call is in progress for each checkout's repository root, among the tools the main agent calls. In memory, one map per loaded extension. */
+  const inProgress = new Map<string, string>();
+
   /** Registers a tool whose parameters are the JSON Schema of `schema`; `schema` is also the only runtime parse. `scopeOf` builds what `run` receives from the checkout's cache entry. */
   function register<S extends z.ZodType, Scope>(
     definition: Omit<ToolDefinition<S, Scope>, 'run'>,
@@ -74,12 +77,26 @@ export function toolRegistrar(pi: ExtensionAPI) {
         if (caller !== definition.caller) throw new Error(`Only the ${definition.caller} agent may call this tool (caller: ${caller}).`);
         const parsed = definition.schema.safeParse(raw);
         if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
-        const scope = scopeOf(await cachedRoot(ctx.cwd));
+        const entry = await cachedRoot(ctx.cwd);
+        if (definition.caller !== 'main') return await runScoped(parsed.data, scopeOf(entry));
+        const holder = inProgress.get(entry.root);
+        if (holder !== undefined) {
+          throw new Error(`${definition.name} was refused: ${holder} is in progress for this checkout. Wait for the ${holder} reply, then call ${definition.name} again.`);
+        }
+        inProgress.set(entry.root, definition.name);
         try {
-          return await run(parsed.data, scope, ctx, signal);
-        } catch (error) {
-          if (error instanceof z.ZodError) throw new Error(z.prettifyError(error));
-          throw error;
+          return await runScoped(parsed.data, scopeOf(entry));
+        } finally {
+          inProgress.delete(entry.root);
+        }
+
+        async function runScoped(input: z.infer<S>, scope: Scope) {
+          try {
+            return await run(input, scope, ctx, signal);
+          } catch (error) {
+            if (error instanceof z.ZodError) throw new Error(z.prettifyError(error));
+            throw error;
+          }
         }
       },
     });
