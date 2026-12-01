@@ -287,7 +287,7 @@ reviewer submitted, for example one an advisor found) adds the bug to the fix fi
 bug. No new fix file is written, no fix round is counted, and the slice never stalls from it. The next review is a
 full review, and its scope reviewer gives the item a verdict like any fix item; an open verdict blocks. In that state
 `factory_fix` refuses observation ids (with or without a bug), refuses a bug once HEAD is past the commit the fix
-file describes (the implementer has committed), and refuses a bug while the slice is stalled (fix budget used up),
+file describes (the implementer has committed), and refuses a bug while the slice is stalled (fix budget used up, or a headless red checks run kept the last fix round for review findings),
 with the same stall notice the other slice tools give; each refusal comes before any dialog, names its reason and
 changes neither the fix file nor the run. The `factory_review_record` reply for a red review that stalled the slice
 leaves out the `factory_fix` bug hint. Each added bug's section heading is
