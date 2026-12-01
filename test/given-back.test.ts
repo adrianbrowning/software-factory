@@ -124,6 +124,19 @@ describe('factory_checks gives back fix rounds that a pass on the same commit sh
   });
 });
 
+describe('tree fix items', () => {
+  it('leave the pending fix items with the check items when the pass gives their round back', async () => {
+    using ws = await started({ checks: ['if test -f .git/env-ok; then exit 0; else touch dirty.txt; exit 1; fi'] });
+    await checks(ws);
+    assert.deepEqual(first(ws)?.fixItems.map(item => item.id), ['check-f1-1', 'tree-f1']);
+    rmSync(join(ws.root, 'dirty.txt'));
+    envOk(ws, true);
+    assert.ok((await checks(ws)).passed);
+    assert.deepEqual(first(ws)?.fixItems, []);
+    assert.equal(first(ws)?.fixRounds, 0);
+  });
+});
+
 describe('a review round', () => {
   it('is not given back by a passing checks run on the same commit', async () => {
     using ws = await started();
@@ -157,10 +170,11 @@ describe('factory_checks reply for given-back fix rounds', () => {
     const sha = sh(repo.root, 'rev-parse', 'HEAD');
 
     assert.match(await call('factory_checks', {}), /^Checks failed\./);
+    assert.match(await call('factory_checks', {}), /^Checks failed\./);
     envOk(ws, true);
     const passed = await call('factory_checks', {});
     assert.match(passed, /^All checks passed\./);
-    assert.ok(passed.includes(`\nFix rounds given back: 1 (the checks passed on ${sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`));
+    assert.ok(passed.includes(`\nFix rounds given back: 2 (the checks passed on ${sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`));
     assert.doesNotMatch(passed, /No new commits since the fix file\./);
     assert.doesNotMatch(passed, /Fix file items the implementer report does not account for/);
   });
