@@ -676,8 +676,8 @@ export function startFix(run: Run, slice: Slice, sha: string, written: ReturnTyp
 export async function restartSlice(ws: Workspace, run: Run, slice: Slice) {
   const own = await ownCommits(ws, slice);
   slice.status = 'pending';
-  dropPass(slice, own.length === 0 ? 'implement' : 'checks');
   slice.targeting = undefined;
+  dropPass(slice, own.length === 0 ? 'implement' : 'checks');
   slice.fixPath = undefined;
   slice.fixFromSha = undefined;
   slice.redReview = undefined;

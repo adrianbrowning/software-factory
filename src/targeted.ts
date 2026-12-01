@@ -3,8 +3,8 @@ import { evidence } from './evidence.ts';
 import { git } from './exec.ts';
 import type { Slice, Workspace } from './run.ts';
 
-/** The changed lines of the fix commits since `targeting.from` up to `sha`, and the data-file section that lists them. */
-export async function targetedReview(ws: Workspace, targeting: NonNullable<Slice['targeting']>, sha: string) {
+/** The changed lines of the fix commits since `targeting.from` up to `sha`, and the data-file section that lists them. The section says the green completes the slice only for an observation-only round while a full green stands (`fullGreen`); otherwise a full review follows. */
+export async function targetedReview(ws: Workspace, targeting: NonNullable<Slice['targeting']>, sha: string, fullGreen: boolean) {
   const fixRange = `${targeting.base}..${sha}`;
   const fixDiff = await git(ws.root, '-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--unified=0', fixRange);
   const lines = changedLines(fixDiff, await changedPaths(ws.root, fixRange));
@@ -15,7 +15,7 @@ export async function targetedReview(ws: Workspace, targeting: NonNullable<Slice
   const intro = targeting.observationOnly === true
     ? `This review follows the observation-only fix round after review ${targeting.from}. It runs the domains of the items that round fixes (${domains}) and the domains that always run.`
     : `This review follows review ${targeting.from}. It runs only the domains that blocked it (${domains}) and the domains that always run.`;
-  const outro = targeting.observationOnly === true ? 'Its green completes the slice with no full review.' : 'A full review of this commit follows once this one is green.';
+  const outro = targeting.observationOnly === true && fullGreen ? 'Its green completes the slice with no full review.' : 'A full review of this commit follows once this one is green.';
   const section = `## TARGETED REVIEW\n\n${intro} Report an observation only on a line the fix changed, listed below; the validator drops any other observation. Blocking findings anywhere in the slice diff still count. ${outro}\n\nFix diff: the commits since review ${targeting.from} (${targeting.base}):\n\n\`\`\`\n${evidence(commits === '' ? 'none' : commits, 2_000)}\n\`\`\`\n\nChanged lines (new side):\n\n${listedLines.join('\n') || 'None.'}\n\n`;
   return { section, targeted };
 }

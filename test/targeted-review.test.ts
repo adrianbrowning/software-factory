@@ -207,6 +207,21 @@ describe('targeted re-review', () => {
     assert.doesNotMatch(after, /domains that blocked/);
   });
 
+  it('keeps the full-review wording when an observation-only round starts after a targeted green that no full green stands behind', async () => {
+    using dir = repo();
+    const { call, finish, open, red, ws } = await setup(dir.root);
+    await red(finding('security', 'high', 'leak'));
+    commit(ws, 'second.txt', 'a\nb\n');
+    await call('factory_checks', {});
+    await finish((await open()).domains, [{ ...finding('security', 'observation', 'naming'), path: 'second.txt' }], ['security-naming']);
+    await call('factory_fix', { observations: ['security-naming'], reason: 'tidy' });
+    commit(ws, 'tidy.txt');
+    await call('factory_checks', {});
+    const section = targetedSection((await open()).dataFile);
+    assert.match(section, /A full review of this commit follows once this one is green\./);
+    assert.doesNotMatch(section, /Its green completes the slice with no full review\./);
+  });
+
   it('keeps the red-review wording in the data file of a targeted review after a red review', async () => {
     using dir = repo();
     const { call, open, red, ws } = await setup(dir.root);

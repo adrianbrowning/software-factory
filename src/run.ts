@@ -249,7 +249,7 @@ const sliceSchema = sliceInputSchema.extend({
    * so a newer decision needs a new review. A green review from a state file that predates the count has none.
    */
   green: z.object({ decisions: z.number().int().nonnegative().optional(), targeted: z.literal(true).optional() }).optional(),
-  /** Whether the slice's last full green review stands: set by a full green, cleared by a red review and by a fix round that counts. A targeted green completes the slice only while it holds. */
+  /** Whether the slice's last full green review stands: set by a full green and by a full review a headless run accepted unresolved, cleared by a red review and by a fix round that counts. A targeted green completes the slice only while it holds. */
   fullGreen: z.boolean().optional(),
   id: sliceIdSchema,
   /** Decision numbers (1-based) the slice builds; a state file from before ownership owns none. */
@@ -666,11 +666,11 @@ export function standingChecks(slice: Slice, sha: string) {
   return checked?.sha === sha && hasPass(slice) ? checked : undefined;
 }
 
-/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with. */
+/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with, except while an observation-only round is under way (`targeting.observationOnly`): that round does not recheck them, so they stay on record until its targeted review. */
 export function clearGreen(slice: Slice) {
   slice.green = undefined;
   slice.review = undefined;
-  slice.unresolved = undefined;
+  if (slice.targeting?.observationOnly !== true) slice.unresolved = undefined;
 }
 
 /** Drops the slice's full green (set by a full green review and by a full review a headless run accepted unresolved); it leaves `targeting` alone (the red branch replaces it, requestFix callers set it first). Not part of clearGreen: a full green survives an observation-only fix round. Called on a red review and a counted fix round. */

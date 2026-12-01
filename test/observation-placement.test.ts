@@ -486,6 +486,22 @@ describe('batched observation placement', () => {
     assert.equal(started(), before);
   });
 
+  it('keeps the unresolved items its observation-only round did not fix on record after the targeted green', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.equal(before.length, 4);
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
   it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {
     using dir = repo();
     const high = { ...observation('hole', 'missing-test', 'comments'), severity: 'high' as const };

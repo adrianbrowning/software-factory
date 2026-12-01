@@ -375,7 +375,7 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
     entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
   );
   const skipped = [...byPath, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
-  const { section: targetedSection, targeted } = targeting === undefined ? { section: '', targeted: undefined } : await targetedReview(ws, targeting, checked.sha);
+  const { section: targetedSection, targeted } = targeting === undefined ? { section: '', targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
   slice.reviews += 1;
   const id = `${slice.id}-r${slice.reviews}`;
   rmSync(reviewDir(ws, run.feature, id), { force: true, recursive: true });
@@ -704,7 +704,10 @@ export async function recordReview(ws: Workspace, run: Run): Promise<RecordedRev
 
   if (verdict === 'APPROVED') {
     const full = review.targeted === undefined;
-    markGreen(slice, review.decisions, full ? { full } : { targeted: true });
+    // A targeted green rechecks only this round's fix items: the unresolved entries of an earlier accepted-unresolved review that it did not check stay on record.
+    const checked = new Set(gathered.map(item => item.id));
+    const kept = review.targeted === undefined ? [] : (slice.unresolved ?? []).filter(entry => !checked.has(/^(?:blocking finding|open fix item) ([^:\s]+): /.exec(entry)?.[1] ?? ''));
+    markGreen(slice, review.decisions, full ? { full } : { targeted: true, ...(kept.length > 0 ? { unresolved: kept } : {}) });
     addEvent(run, 'review-green', `${full ? '' : 'targeted '}${detail}`, slice);
     return { final: !needsFullReview(slice), kind: 'green', observations: observations.map(finding => renderFinding(finding, run.decisions)) };
   }
