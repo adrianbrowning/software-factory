@@ -10,7 +10,7 @@ import { type Finding, forgetRun, type ObservationEntry, readRun, REVIEW_DOMAINS
 import { renderCarriedItem, renderFinding } from '../src/finding-text.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
-import { commit, finding, renderedCarried, review, slice, tempRepo } from './helpers.ts';
+import { commit, finding, legacyCarried, legacySection, renderedCarried, review, slice, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
 
@@ -435,7 +435,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = renderedCarried(run, active).map(section => section.replace(' of slice 01 "', ' of slice 100 "'));
+        active.carried = legacyCarried(active).map(section => section.replace(' of slice 01 "', ' of slice 100 "'));
       });
       await call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] });
       assert.match(ticketOf(ws, 'Part two').text, /of slice 100 "Feature"[^]*\[observation\] thermo-naming/);
@@ -469,7 +469,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming', 'style']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = '', two = ''] = renderedCarried(run, active);
+        const [one = '', two = ''] = legacyCarried(active);
         active.carried = [`${one.replace(/\n\nCarried keys: .*$/, '')}\n\n${two.split('\n\n').slice(1).join('\n\n')}`.replace(/\n\nCarried keys: .*$/, '\n\nCarried keys: `01-r1:thermo-naming`, `01-r1:thermo-style`')];
       });
       const before = { run: readRun(ws, 'demo'), ticket: ticketOf(ws, 'Second').text };
@@ -483,7 +483,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = renderedCarried(run, active);
+        const [one = ''] = legacyCarried(active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, '#### [observation] thermo-naming', 'Mind this.', ...rest].join('\n\n')];
       });
@@ -498,7 +498,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = renderedCarried(run, active);
+        const [one = ''] = legacyCarried(active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind this.', ...rest].join('\n\n')];
       });
@@ -527,7 +527,7 @@ describe('observation ledger', () => {
       const split = (one: string[], two: string[]) => ({ slices: [{ ...slice('Part one'), carried: one }, { ...slice('Part two', ['Part one']), carried: two }] });
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = renderedCarried(run, active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
+        active.carried = legacyCarried(active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
       });
       const keyless = { run: readRun(ws, 'demo'), ticket: ticketOf(ws, 'Second').text };
       await assert.rejects(call('factory_reslice', split([], ['01-r1:thermo-naming'])), /01-r1:thermo-naming.*without a Carried keys line/);
@@ -540,7 +540,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = renderedCarried(run, active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
+        active.carried = legacyCarried(active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
       });
       await assert.rejects(call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] }), /drop it from `carried`/);
       await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] });
@@ -590,7 +590,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = renderedCarried(run, active).map(section => section.replace('"Feature"', '"Fea\n\nture"'));
+        active.carried = legacyCarried(active).map(section => section.replace('"Feature"', '"Fea\n\nture"'));
         for (const item of run.slices) if (item.title === 'Feature') item.title = 'Fea\n\nture';
       });
       await call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] });
@@ -603,7 +603,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = renderedCarried(run, active);
+        const [one = ''] = legacyCarried(active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind "this"', ...rest].join('\n\n')];
       });
@@ -716,9 +716,9 @@ describe('observation ledger', () => {
       forgetRun(ws, 'demo');
       const state = JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')) as Record<string, unknown>;
       (state.slices as { carried: unknown }[]).forEach((saved, at) => {
-        saved.carried = renderedCarried(run, run.slices[at] ?? assert.fail('no slice'));
+        saved.carried = legacyCarried(run.slices[at] ?? assert.fail('no slice'));
       });
-      state.waiting = run.waiting.map(item => renderCarriedItem(item, run.decisions));
+      state.waiting = run.waiting.map(legacySection);
       delete state.observations;
       state.carriedObservations = carried;
       edit(state);
@@ -887,5 +887,15 @@ describe('slice ids of three digits through the tools', () => {
 
     await call('factory_reopen', { reason: 'bug', slice: '100' });
     assert.deepEqual(readRun(ws, 'demo').slices.map(item => [item.id, item.status]), [['100', 'active'], ['02', 'pending']]);
+  });
+});
+
+describe('legacy section builder', () => {
+  it('writes the section text the product renders today for an observation record and a note record, so a format change shows the legacy readers need a look', () => {
+    const base = { green: true, review: '01-r1', sliceId: '01', sliceTitle: 'First' };
+    const observation = { ...base, finding: finding('thermo', 'observation', 'naming'), kind: 'observation' as const };
+    const note = { ...base, kind: 'note' as const, note: 'check the naming' };
+    const red = { ...observation, green: false };
+    for (const record of [observation, note, red]) assert.equal(legacySection(record), renderCarriedItem(record, []));
   });
 });
