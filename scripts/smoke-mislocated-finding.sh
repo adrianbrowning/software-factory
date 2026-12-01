@@ -1,5 +1,7 @@
 #!/bin/sh
-# Real-omp smoke: a real validator keeps an observation whose `line` is wrong but whose described code (an unchanged doc comment inside a hunk) is in the diff (rule: agents/factory-review-validator.md step 4). See docs/smoke-testing.md. Not part of `pnpm run test`.
+# Real-omp smoke: a real validator keeps an observation whose `line` is wrong but whose described code (an unchanged doc
+# comment inside a hunk) is in the diff (rule: agents/factory-review-validator.md step 4). See docs/smoke-testing.md.
+# Not part of `pnpm run test`.
 # Usage: scripts/smoke-mislocated-finding.sh <provider/model id>   (needs omp and jq on PATH; spends up to --max-cost 5)
 set -eu
 model=${1:?usage: smoke-mislocated-finding.sh <provider/model id>}

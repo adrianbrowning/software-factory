@@ -1,5 +1,6 @@
 #!/bin/sh
-# Real-omp smoke: a real validator drops a repeat observation under a new id as "same as <key>" (rule: skills/software-factory/references/known-observations.md). See docs/smoke-testing.md. Not part of `pnpm run test`.
+# Real-omp smoke: a real validator drops a repeat observation under a new id as "same as <key>" (rule:
+# skills/software-factory/references/known-observations.md). See docs/smoke-testing.md. Not part of `pnpm run test`.
 # Usage: scripts/smoke-known-observations.sh <provider/model id>   (needs omp and jq on PATH; spends up to --max-cost 5)
 set -eu
 model=${1:?usage: smoke-known-observations.sh <provider/model id>}
