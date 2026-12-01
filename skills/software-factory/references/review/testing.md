@@ -50,6 +50,8 @@ Apart from rules 7 and 8 and tautological tests, your job is missing coverage. T
 
 **Prose criteria** — an acceptance criterion about prose (docs, READMEs, agent prompts, skills, comments) is checked by reading the diff. A missing test for it is not a finding. A test that only matches prose text is not wanted: report it as an Observation. See the validator's step 5 (`agents/factory-review-validator.md`).
 
+**Smoke script for an omp event hook** — when the diff changes the registration or the body of an omp event hook handler (`pi.on('<event>', ...)`), or a function that handler calls, directly or through other functions, search the repository's tracked Markdown files for the event name. When a match names a script as the real-omp smoke for that event, report one observation, category `missing-test`, whose title or problem names the event and the script, and whose `fix` and `fix_prompt` ask the implementer to run that script once with a provider model id and list it in the report's Behaviors with its final output line. Example: the `session_stop` handler in `src/index.ts` and the functions it calls, such as `describeStop` or `stopDecision`, have `scripts/smoke-stop-gate.sh` (`docs/smoke-testing.md`, section Stop gate). Report nothing for this rule in only two cases: no tracked Markdown file names a smoke script for the event, or the data file's `## IMPLEMENTER BEHAVIORS` section lists a behavior whose test names that script. The observation is never `critical` or `high`, because you cannot run a real-omp smoke.
+
 ---
 
 ## Report Format
