@@ -28,6 +28,7 @@ import {
   sliceInputSchema,
   statePath,
   ticketPath,
+  stalledOnRedChecks,
   stallNotice,
   withRun,
   type Workspace,
@@ -259,7 +260,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const current = readRun(ws, feature);
       requireOrchestratorSession(current.models, ctx, 'resume');
       const slice = activeSlice(current);
-      if (slice?.stalled) {
+      if (slice?.stalled && (current.mode !== 'headless' || !stalledOnRedChecks(slice))) {
         if (current.mode === 'headless') {
           throw new Error(`The headless fix budget is fixed at ${slice.roundLimit} rounds so resume does not raise it. "${feature}" stays stalled. ${stallNotice(current, slice)}`);
         }
@@ -324,7 +325,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
   startTool({
     caller: 'main',
     description:
-      'Start a software-factory run for a loaded issue (feature + source), or resume one (resume). Resuming a stalled run asks the user whether to raise the used-up fix budget by maxRounds. Read skill://software-factory first.',
+      'Start a software-factory run for a loaded issue (feature + source), or resume one (resume). Resuming a stalled interactive run asks the user whether to raise the used-up fix budget by maxRounds; a headless run stalled on red checks resumes without raising it and reruns the checks on the same commit, and any other headless stall refuses resume. Read skill://software-factory first.',
     essential: true,
     label: 'Factory: start',
     name: 'factory_start',

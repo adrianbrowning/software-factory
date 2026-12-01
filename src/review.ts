@@ -238,7 +238,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
     // Written after the porcelain read above, so the log files never count as a change the checks made to the working tree.
     const logs = writeFirstAttemptLogs(ws, run, slice, results);
     const pass = await passChecks(ws, run, slice, sha, summary, false, logs);
-    return { commits, report, unaccounted: pass.givenBack > 0 ? unaccountedFixItems(ws, run, slice) : unaccounted, unchanged, ...pass };
+    return { commits, report, unaccounted: unaccountedFixItems(ws, run, slice), unchanged, ...pass };
   }
 
   const changed = new Set((await git(ws.root, 'diff', '--name-only', '-z', `${slice.parentBranch}...HEAD`)).split('\0').filter(Boolean));
