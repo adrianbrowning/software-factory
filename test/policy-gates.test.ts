@@ -246,6 +246,29 @@ describe('headless gates', () => {
       assert.deepEqual(slice?.fixItems.filter(item => /^(check|tree)-f/.test(item.id)), []);
     });
 
+    it('a pass on a new commit whose only red run was stalled removes its check items and keeps the earlier rounds', async () => {
+      using repo = tempRepo('factory-gate-', CHECKS_OK);
+      const flag = join(repo.root, '.git', 'flag');
+      const { call, ws } = await headlessRun(repo.root, 'active', { resume: 'auto' }, ['Feature'], { checks: [`test -f ${flag}`] });
+      for (let round = 0; round < 3; round++) await call('factory_checks', {}).catch(() => {});
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 3);
+      commit(ws, 'later.txt');
+      await call('factory_checks', {}).catch(() => {});
+      assert.equal(readRun(ws, 'demo').slices[0]?.redChecks?.rounds, 0);
+      assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
+      await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
+      resetModuleState();
+      const caller = headlessRunCaller(repo.root);
+      await caller.call('factory_start', { resume: 'demo' });
+      writeFileSync(flag, '');
+      const reply = (await caller.call('factory_checks', {})) as Reply;
+      const slice = readRun(ws, 'demo').slices[0];
+      assert.equal(slice?.phase, 'review');
+      assert.equal(slice?.fixRounds, 3);
+      assert.deepEqual(slice?.fixItems.filter(item => /^(check|tree)-f4/.test(item.id)), []);
+      assert.doesNotMatch(reply.content[0]?.text ?? '', /does not account for/);
+    });
+
     it('a red factory_checks then stalls the slice again and pauses the run', async () => {
       using repo = tempRepo('factory-gate-', CHECKS_OK);
       await stalledOnChecks(repo.root).then(async ({ ws }) => {
