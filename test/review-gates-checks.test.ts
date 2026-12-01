@@ -705,3 +705,53 @@ describe('checks and host load evidence', () => {
     });
   });
 });
+
+describe('checks list failed test files the slice diff does not change', { concurrency: 4 }, () => {
+  const HEADING = 'Failed test files the slice diff does not change:';
+  const failing = (...files: string[]) => `printf '${files.map(file => `FAIL ${file}\\n`).join('')}'; exit 1`;
+
+  async function redRun(checks: string[], overrides: { rerunFiles?: Record<string, string> } = {}) {
+    using ws = workspace({ checks, ...overrides });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    return { fix: readFileSync(result.fixPath, 'utf8'), result, rounds: readRun(ws, 'demo').slices[0]?.fixRounds };
+  }
+
+  it('lists only the failed file the diff does not change, in the fix file and the reply text', async () => {
+    const { fix, result, rounds } = await redRun([failing('work.txt', 'other.test.ts')]);
+    assert.match(fix, new RegExp(`${HEADING}\\n- other\\.test\\.ts\\n`));
+    assert.doesNotMatch(fix, /- work\.txt/);
+    assert.equal(result.outside, `- ${failing('work.txt', 'other.test.ts')}\n${HEADING}\n- other.test.ts`);
+    assert.equal(rounds, 1);
+  });
+
+  it('compares an absolute path under the repository root after making it relative, and other paths as printed', async () => {
+    // The check runs in the repository root, so $PWD/work.txt is the absolute path of a changed file.
+    const { fix } = await redRun(["printf 'FAIL %s/work.txt\\nFAIL /elsewhere/x.test.ts\\n' \"$PWD\"; exit 1"]);
+    assert.ok(fix.includes(`${HEADING}\n- /elsewhere/x.test.ts\n`), fix);
+  });
+
+  it('lists them for a check with no rerunFiles template', async () => {
+    const { fix } = await redRun([failing('other.test.ts')], { rerunFiles: {} });
+    assert.ok(fix.includes(`${HEADING}\n- other.test.ts`));
+  });
+
+  it('caps the list at 20 files with an "and N more" line', async () => {
+    const files = Array.from({ length: 21 }, (_, index) => `t${String(index).padStart(2, '0')}.test.ts`);
+    const { fix } = await redRun([failing(...files)]);
+    assert.ok(fix.includes(`- ${files[19]}\n- and 1 more`));
+    assert.ok(!fix.includes(`- ${files[20]}`));
+  });
+
+  it('has no such line when no file is parsed or every parsed file is changed', async () => {
+    const none = await redRun(['exit 1']);
+    assert.doesNotMatch(none.fix, new RegExp(HEADING));
+    assert.equal(none.result.outside, '');
+    const changed = await redRun([failing('work.txt')]);
+    assert.doesNotMatch(changed.fix, new RegExp(HEADING));
+    assert.equal(changed.result.outside, '');
+  });
+});

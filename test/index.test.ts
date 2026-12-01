@@ -559,6 +559,19 @@ describe('implementer sessions', () => {
     });
   });
 
+  describe('failed test files outside the diff in the factory_checks reply', () => {
+    it('lists them under the failed command in the Checks failed reply', async () => {
+      using repo = emptyRepo();
+      const { call, main } = await startedRun(repo.root, "printf 'FAIL work.txt\\nFAIL other.test.ts\\n'; exit 1");
+      writeFileSync(join(repo.root, 'work.txt'), 'x\n');
+      git(repo.root, 'add', '.');
+      git(repo.root, 'commit', '-qm', 'work');
+      const failed = await call('factory_checks', {}, main);
+      assert.match(failed, /Failed test files the slice diff does not change:\\n- other\.test\.ts\\n/);
+      assert.doesNotMatch(failed, /- work\.txt/);
+    });
+  });
+
   describe('host load in the factory_checks reply', () => {
     it('lists the Host lines of a failed check under its command, after the summary, and none on a passing reply', async () => {
       using repo = emptyRepo();
