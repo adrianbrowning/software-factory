@@ -502,6 +502,26 @@ describe('batched observation placement', () => {
     );
   });
 
+  it('keeps an accepted blocker on record when an older observation of another review fixed in the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('wrong', 'misleading-doc'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.deepEqual(before.map(entry => entry.split(':')[0]), ['blocking finding thermo-wrong', 'blocking finding thermo-bare', 'blocking finding comments-stale', 'open fix item bug-f1']);
+    await call('factory_complete_slice', {});
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.fixItems.map(item => item.id), ['thermo-note', 'thermo-wrong', 'comments-stale'], 'the older observation is a fix item of the round');
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
   it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {
     using dir = repo();
     const high = { ...observation('hole', 'missing-test', 'comments'), severity: 'high' as const };

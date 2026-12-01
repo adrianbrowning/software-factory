@@ -705,8 +705,9 @@ export async function recordReview(ws: Workspace, run: Run): Promise<RecordedRev
   if (verdict === 'APPROVED') {
     const full = review.targeted === undefined;
     // A targeted green rechecks only this round's fix items: the unresolved entries of an earlier accepted-unresolved review that it did not check stay on record.
-    const checked = new Set(gathered.map(item => item.id));
-    const kept = review.targeted === undefined ? [] : (slice.unresolved ?? []).filter(entry => !checked.has(/^(?:blocking finding|open fix item) ([^:\s]+): /.exec(entry)?.[1] ?? ''));
+    // Finding ids are unique per review only, so an entry goes only when its id is one of the accepted findings that joined the round, never for a fix item of another review that shares the id.
+    const rechecked = new Set(slice.targeting?.accepted ?? []);
+    const kept = review.targeted === undefined ? [] : (slice.unresolved ?? []).filter(entry => !rechecked.has(/^blocking finding ([^:\s]+): /.exec(entry)?.[1] ?? ''));
     markGreen(slice, review.decisions, full ? { full } : { targeted: true, ...(kept.length > 0 ? { unresolved: kept } : {}) });
     addEvent(run, 'review-green', `${full ? '' : 'targeted '}${detail}`, slice);
     return { final: !needsFullReview(slice), kind: 'green', observations: observations.map(finding => renderFinding(finding, run.decisions)) };

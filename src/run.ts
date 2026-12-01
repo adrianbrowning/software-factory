@@ -270,8 +270,8 @@ const sliceSchema = sliceInputSchema.extend({
   stalled: z.boolean(),
   /** Kept observations of the slice's reviews, red ones too, that no placement has handled yet; factory_place and factory_complete_slice drain it. Each placement removes its observation (placeObservations). restartSlice keeps them: the slice's commits stay and the ledger keeps its entries too, so they still wait for the slice's batch placement. */
   unplaced: z.array(unplacedSchema).default([]),
-  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. `observationOnly` marks the round of an observation-only fix round (no bug); a stored targeting without it is the targeting of a red review. */
-  targeting: z.object({ base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text, observationOnly: z.boolean().optional() }).optional(),
+  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. `observationOnly` marks the round of an observation-only fix round (no bug); a stored targeting without it is the targeting of a red review. `accepted` lists the ids of the review `from`'s accepted-unresolved blocking findings that joined the round: only its targeted green clears their `slice.unresolved` entries. */
+  targeting: z.object({ accepted: z.array(text).optional(), base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text, observationOnly: z.boolean().optional() }).optional(),
   status: z.enum(['active', 'done', 'pending']),
   /** Exit code of the last unfiltered run of each typecheck command the factory saw in the current implementer session (see ./typecheck.ts); a new implementer session clears it. */
   typecheckRuns: z.record(z.string(), z.number().int()).optional(),
