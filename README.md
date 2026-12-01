@@ -596,6 +596,7 @@ references all come from the loaded checkout, not from the code the run changes.
 
 The factory only warns and does not reload the code. When it detects another loaded checkout, or loaded `src/` or
 `agents/` files that differ from the files it compares them with, the `factory_start` and `factory_review_start`
-replies carry a `Warning:` line and the run records a `warning` event; each warning text is shown and recorded once
-per run. An interactive run can start a new omp session to load the
+replies carry a `Warning:` line and the run records a `warning` event; an identical warning is not shown or recorded
+again once an earlier `warning` event holds the list of slices not done yet (or when no slice is left to name). A
+warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
