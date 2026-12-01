@@ -896,6 +896,8 @@ describe('legacy section builder', () => {
     const observation = { ...base, finding: finding('thermo', 'observation', 'naming'), kind: 'observation' as const };
     const note = { ...base, kind: 'note' as const, note: 'check the naming' };
     const red = { ...observation, green: false };
-    for (const record of [observation, note, red]) assert.equal(legacySection(record), renderCarriedItem(record, []));
+    const symbol = { ...observation, finding: { ...finding('thermo', 'observation', 'naming'), symbol: 'doIt' } };
+    const noLine = { ...observation, finding: { ...finding('thermo', 'observation', 'naming'), line: undefined } };
+    for (const record of [observation, note, red, symbol, noLine]) assert.equal(legacySection(record), renderCarriedItem(record, []));
   });
 });
