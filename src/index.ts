@@ -9,7 +9,7 @@ import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
 import { followUpOverlap } from './follow-up-overlap.ts';
-import { carriedKeys } from './legacy-observations.ts';
+import { carriedItemKeys } from './legacy-observations.ts';
 import { deferItems } from './deferred.ts';
 import { evidenceLine, redact } from './evidence.ts';
 import { chooseChecks, ensureChecks, GATE_BODY_LIMIT, gate, loadSource } from './gates.ts';
@@ -178,8 +178,8 @@ async function runForCwd(cwd: string) {
 function planSummary(slices: Run['slices']) {
   return slices
     .map(slice => {
-      const keys = slice.carried.flatMap(section => carriedKeys(section) ?? []);
-      const other = slice.carried.filter(section => (carriedKeys(section) ?? []).length === 0).length;
+      const keys = slice.carried.flatMap(item => carriedItemKeys(item) ?? []);
+      const other = slice.carried.filter(item => (carriedItemKeys(item) ?? []).length === 0).length;
       const carried = [...keys, ...(other > 0 ? [`${other} note/other`] : [])];
       return `${slice.id}. ${slice.title}\n   blocked by: ${slice.blockedBy.join('; ') || 'none'}\n   seams: ${slice.seams.join('; ') || `none (${slice.noTestReason})`}\n${slice.ownsDecisions.length > 0 ? `   builds decisions: ${slice.ownsDecisions.join(', ')}\n` : ''}${carried.length > 0 ? `   carried: ${carried.join(', ')}\n` : ''}   ~${slice.estimateTokens} tokens`;
     })

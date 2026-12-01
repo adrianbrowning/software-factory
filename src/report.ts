@@ -7,7 +7,7 @@ import { ownCommits, sliceBranchExists } from './repo.ts';
 import { TEST_PATH } from './test-paths.ts';
 import { changedPaths } from './targeted.ts';
 import { findingRecord } from './review-record.ts';
-import { carriedKeys } from './legacy-observations.ts';
+import { carriedItemKeys } from './legacy-observations.ts';
 import { observedTypecheck } from './typecheck.ts';
 import { activeSlice, needsFullReview, addEvent, greenCommit, reportPath, reviewIsOpen, requireActive, type Run, type Slice, type Workspace, writeAtomic } from './run.ts';
 
@@ -159,7 +159,7 @@ export async function submitImplementerReport(ws: Workspace, run: Run, report: I
   }
   const own = await ownCommits(ws, slice);
   if (!fixMode && report.fixItems !== undefined) {
-    const keys = slice.carried.flatMap(section => carriedKeys(section) ?? []);
+    const keys = slice.carried.flatMap(item => carriedItemKeys(item) ?? []);
     if (keys.length === 0) throw new Error(`Slice ${slice.id} is not in fix mode: leave fixItems out of the report.`);
     const bad = report.fixItems.filter(line => {
       const match = FIXED_LINE.exec(line);

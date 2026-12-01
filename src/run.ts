@@ -159,6 +159,19 @@ const phaseSchema = z.enum(['checks', 'fix', 'implement', 'ready', 'review']);
 /** SHA-1 or SHA-256 object name. */
 const sha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
 
+const carriedBase = { green: z.boolean(), review: text, sliceId: text, sliceTitle: text };
+/**
+ * One item carried into a slice: an observation (the finding, with the review, the slice and green flag of the review that kept it)
+ * or a note (the redacted note text with the same fields). Its ledger key is `itemKey(review, finding.id)`, never read from rendered text; `renderCarriedRecord` writes the ticket section.
+ */
+export const carriedRecordSchema = z.discriminatedUnion('kind', [
+  z.object({ ...carriedBase, finding: findingSchema, kind: z.literal('observation') }),
+  z.object({ ...carriedBase, kind: z.literal('note'), note: text }),
+]);
+export type CarriedRecord = z.infer<typeof carriedRecordSchema>;
+/** An item of a slice's `carried` list: a record, or a rendered section string (the legacy form). */
+export type CarriedItem = string | CarriedRecord;
+
 /** An observation waiting for placement: the finding, the category that sets its default, the review it came from, and that review's commit. */
 const unplacedSchema = z.object({
   category: z.enum(OBSERVATION_CATEGORIES),
@@ -208,8 +221,8 @@ export type FixItem = z.infer<typeof fixItemSchema>;
 
 const sliceSchema = sliceInputSchema.extend({
   branch: text,
-  /** Work carried in from earlier slices' green reviews (factory_carry), as ticket sections; renderTicket lists them. */
-  carried: z.array(text).default([]),
+  /** Work carried in from earlier slices' green reviews (factory_carry, factory_place), as records that renderTicket renders as sections. A string is the legacy form: a rendered section from a state file saved before records, or an end-queue section factory_follow_up moved in; it is rendered verbatim. */
+  carried: z.array(z.union([text, carriedRecordSchema])).default([]),
   /**
    * The checks the slice passed: the commit, and the result of each of the run's checks, in order. A done slice read
    * from an older state file may hold no results (see legacySlice); a legacy pass is trusted to match the run's
@@ -441,7 +454,8 @@ const runSchema = z.object({
   /** The factory version that last saved the file. Absent in version 1 files. */
   factoryVersion: z.string().optional(),
 }).transform(({ carriedObservations, slices, version: _version, ...run }) => {
-  const sections = [...run.waiting.map(section => ({ text: section, to: 'end' })), ...slices.flatMap(slice => slice.carried.map(section => ({ text: section, to: slice.id })))];
+  // LEGACY-STATE(carried-sections): only string sections hold rendered text for legacyObservations to read; records carry their own fields.
+  const sections = [...run.waiting.map(section => ({ text: section, to: 'end' })), ...slices.flatMap(slice => slice.carried.flatMap(item => (typeof item === 'string' ? [{ text: item, to: slice.id }] : [])))];
   // A state file with an `observations` list is current: its deferred items are not read as observations.
   const observations = run.observations ?? legacyObservations(carriedObservations, run.deferred, sections);
   // LEGACY-STATE(version-1): a version 1 file loads as the current version; the next save writes version 2.

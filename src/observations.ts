@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { evidence, evidenceLine, redact } from './evidence.ts';
 import { draftOf, isRecordSlice, itemKey, requireSink } from './deferred.ts';
 import { findingTitle, findUnplaced, placeObservations, requireUnplaced } from './ledger.ts';
-import { carriedSections, renderFinding } from './finding-text.ts';
+import { carriedRecords, carriedSections, renderFinding } from './finding-text.ts';
 import { findingRecord, keptFindings, readRecorded, recordedFindings, type Review, targetingAfter, validationFile, validationSchema } from './review-record.ts';
 import { addEvent, needsFullReview, greenCommit, requireActive, requireNotStalled, writeAtomic, type Finding, type Run, type Slice, type Workspace } from './run.ts';
 import { type FixRecord, startFix, UNTRUSTED_NOTE, writeFixFile, writeTicket } from './workflow.ts';
@@ -108,15 +108,14 @@ export function carryTargetId(destination: CarryDestination): string {
 export function carryObservations(ws: Workspace, run: Run, request: CarryRequest) {
   const planned = planCarry(ws, run, request);
   const { labels, note, observations, review, slice, destination } = planned;
-  const sections = carriedSections(run, review, slice, observations, note);
   const target = carryTargetId(destination);
   placeObservations(run, review, slice, observations, 'carried', target);
   let where: string;
   if (destination.kind === 'end') {
-    run.waiting.push(...sections);
+    run.waiting.push(...carriedSections(run, review, slice, observations, note));
     where = 'the end of the run';
   } else {
-    destination.slice.carried.push(...sections);
+    destination.slice.carried.push(...carriedRecords(review, slice, observations, note));
     writeTicket(ws, run, destination.slice);
     where = `slice ${destination.slice.id}`;
   }
