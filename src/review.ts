@@ -164,7 +164,7 @@ function overloadRefusal(results: { command: string; result: CheckRun['result'] 
   );
 }
 
-/** A timed-out check run whose 1-minute load average per CPU, at its start or its end, is at least this was killed by host overload, not by the code. */
+/** A timed-out check run whose 1-minute load average per CPU, at its start or its end, reached this is treated as an environment error from host load, not as a code fault. */
 const OVERLOAD_LOAD_PER_CPU = 2;
 
 export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
@@ -228,7 +228,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
       `Checks could not find a command:\n${listed}\nPATH used: ${checkPath}\nThis is an environment error, not a code fault. When the command is a tool installed on the user's machine, add the directory that holds it (find it with \`command -v ${tool}\` in the user's terminal) to "checkPath" in .omp/factory.json.${dependency} Then call factory_checks again.`,
     );
   }
-  // A check that timed out on an overloaded host timed out for a reason a code fix cannot change. Checked before any rerun runs.
+  // A check that timed out on a host at or above the overload threshold is treated as an environment error and refused with no fix round. Checked before any rerun runs.
   const earlyOverload = overloadRefusal(results);
   if (earlyOverload) throw earlyOverload;
   // Each failed check (not a timeout: a rerun could cost another full timeout) runs once more as a whole command, and that run decides it. A check with a `rerunFiles` template whose output names failed test files first reruns only those files (up to `rerunFilesTries` times); when one of those runs passes, the whole-command run follows and is the only further run. When none passes, or no template or file applies, one whole-command rerun decides.
