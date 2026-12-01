@@ -5,11 +5,12 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type FactoryConfig, parseConfig, loadConfig } from '../src/config.ts';
-import { activeSlice, type Finding, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
+import { activeSlice, type Finding, type Run, type Slice, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
 import { recordReview, runChecks, startReview, submitDomain, submitValidation, completeSlice } from '../src/review.ts';
 import { placeObservationBatch, planPlace } from '../src/place.ts';
 import { approvePlan, nextSlice, planSlices, startRun } from '../src/workflow.ts';
 import { type Command, ctx, load } from './extension.ts';
+import { renderCarriedItem } from '../src/finding-text.ts';
 import { parseRetro, recordRetro } from '../src/retro.ts';
 import type { submitHeadless } from '../src/headless-submit.ts';
 
@@ -488,4 +489,8 @@ export async function submitGreenWithObservation(ws: Workspace) {
   const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
   await review(ws, reviewId, [finding('thermo', 'observation', 'naming')]);
   await withRun(ws, 'demo', run => recordReview(ws, run));
+}
+/** The carried items of `slice` as the ticket section text each renders to: what a state file saved before carried items were records held as strings. */
+export function renderedCarried(run: Run, slice: Slice) {
+  return slice.carried.map(item => renderCarriedItem(item, run.decisions));
 }

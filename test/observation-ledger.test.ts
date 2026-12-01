@@ -10,7 +10,7 @@ import { type Finding, forgetRun, type ObservationEntry, readRun, REVIEW_DOMAINS
 import { renderFinding } from '../src/finding-text.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
-import { commit, finding, review, slice, tempRepo } from './helpers.ts';
+import { commit, finding, renderedCarried, review, slice, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
 
@@ -296,6 +296,18 @@ describe('observation ledger', () => {
     assert.match(known, /- `01-r1:thermo-order` \(carried\): /);
   });
 
+  it('stores a carried observation and a carried note as records holding their fields, not rendered text', async () => {
+    using dir = repo();
+    const { call, ws } = await ledgerRun(dir.root, ['naming']);
+    const green = readRun(ws, 'demo').slices[0]?.unplaced.find(entry => entry.finding.id === 'thermo-naming')?.finding ?? assert.fail('no finding');
+    await call('factory_carry', { note: `Mind this. ghp_${'a'.repeat(30)}`, observations: ['thermo-naming'], to: '02' });
+    const base = { green: true, review: '01-r1', sliceId: '01', sliceTitle: 'Feature' };
+    assert.deepEqual(readRun(ws, 'demo').slices[1]?.carried, [
+      { ...base, kind: 'note', note: 'Mind this. <REDACTED>' },
+      { ...base, finding: green, kind: 'observation' },
+    ]);
+  });
+
   /** Builds the active slice to a green review and completes it, then starts the next one. */
   const finishActive = async (ws: Workspace, file: string) => {
     commit(ws, file);
@@ -348,7 +360,7 @@ describe('observation ledger', () => {
     await call('factory_reslice', { slices: [slice('Late one'), { ...slice('Late two', ['Late one']), carried: ['01-r1:thermo-naming'] }] });
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.slices.find(item => item.title === 'Late one')?.carried, []);
-    assert.match(run.slices.find(item => item.title === 'Late two')?.carried.join('\n') ?? '', /\[observation\] thermo-naming/);
+    assert.match(renderedCarried(run, run.slices.find(item => item.title === 'Late two') ?? assert.fail('no slice')).join('\n'), /\[observation\] thermo-naming/);
   });
 
   describe('factory_reslice with carried keys', () => {
@@ -423,7 +435,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = active.carried.map(section => section.replace(' of slice 01 "', ' of slice 100 "'));
+        active.carried = renderedCarried(run, active).map(section => section.replace(' of slice 01 "', ' of slice 100 "'));
       });
       await call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] });
       assert.match(ticketOf(ws, 'Part two').text, /of slice 100 "Feature"[^]*\[observation\] thermo-naming/);
@@ -457,7 +469,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming', 'style']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = '', two = ''] = active.carried;
+        const [one = '', two = ''] = renderedCarried(run, active);
         active.carried = [`${one.replace(/\n\nCarried keys: .*$/, '')}\n\n${two.split('\n\n').slice(1).join('\n\n')}`.replace(/\n\nCarried keys: .*$/, '\n\nCarried keys: `01-r1:thermo-naming`, `01-r1:thermo-style`')];
       });
       const before = { run: readRun(ws, 'demo'), ticket: ticketOf(ws, 'Second').text };
@@ -471,7 +483,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = active.carried;
+        const [one = ''] = renderedCarried(run, active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, '#### [observation] thermo-naming', 'Mind this.', ...rest].join('\n\n')];
       });
@@ -486,7 +498,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = active.carried;
+        const [one = ''] = renderedCarried(run, active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind this.', ...rest].join('\n\n')];
       });
@@ -515,7 +527,7 @@ describe('observation ledger', () => {
       const split = (one: string[], two: string[]) => ({ slices: [{ ...slice('Part one'), carried: one }, { ...slice('Part two', ['Part one']), carried: two }] });
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = active.carried.map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
+        active.carried = renderedCarried(run, active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
       });
       const keyless = { run: readRun(ws, 'demo'), ticket: ticketOf(ws, 'Second').text };
       await assert.rejects(call('factory_reslice', split([], ['01-r1:thermo-naming'])), /01-r1:thermo-naming.*without a Carried keys line/);
@@ -528,7 +540,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = active.carried.map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
+        active.carried = renderedCarried(run, active).map(section => section.split('\n').filter(line => !line.startsWith('Carried keys: ')).join('\n'));
       });
       await assert.rejects(call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] }), /drop it from `carried`/);
       await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] });
@@ -564,12 +576,21 @@ describe('observation ledger', () => {
       assert.match(bodies[0] ?? '', /Part one\n[^]*carried: 01-r1:thermo-naming\n[^]*Part two\n[^]*carried: 01-r1:thermo-style\n/);
     });
 
+    it('counts a carried note record as note/other in the approval dialog, next to the observation record key', async () => {
+      using dir = repo();
+      const { call } = await carriedToActive(dir.root, ['naming'], 'Mind the rules.');
+      const bodies: string[] = [];
+      await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] }, { confirm: async (_title, body) => (bodies.push(body), true) });
+      assert.equal(bodies.length, 1);
+      assert.match(bodies[0] ?? '', /Part one\n[^]*carried: 01-r1:thermo-naming, 1 note\/other\n/);
+    });
+
     it('moves a section whose carried-from slice title holds a blank line to the child that names it', async () => {
       using dir = repo();
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        active.carried = active.carried.map(section => section.replace('"Feature"', '"Fea\n\nture"'));
+        active.carried = renderedCarried(run, active).map(section => section.replace('"Feature"', '"Fea\n\nture"'));
         for (const item of run.slices) if (item.title === 'Feature') item.title = 'Fea\n\nture';
       });
       await call('factory_reslice', { slices: [slice('Part one'), { ...slice('Part two', ['Part one']), carried: ['01-r1:thermo-naming'] }] });
@@ -582,7 +603,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = active.carried;
+        const [one = ''] = renderedCarried(run, active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind "this"', ...rest].join('\n\n')];
       });
@@ -596,7 +617,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = active.carried;
+        const [one = ''] = renderedCarried(run, active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind "this"', ...rest].join('\n\n')];
       });
@@ -691,8 +712,12 @@ describe('observation ledger', () => {
 
     /** Saves the state of `ws` as a file from before the ledger wrote it: no `observations`, the carried keys in `carriedObservations`, and `edit` applied. */
     function saveAsLegacy(ws: Workspace, carried: string[], edit: (state: Record<string, unknown>) => void = () => {}) {
+      const run = readRun(ws, 'demo');
       forgetRun(ws, 'demo');
       const state = JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')) as Record<string, unknown>;
+      (state.slices as { carried: unknown }[]).forEach((saved, at) => {
+        saved.carried = renderedCarried(run, run.slices[at] ?? assert.fail('no slice'));
+      });
       delete state.observations;
       state.carriedObservations = carried;
       edit(state);

@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import { carriedKeysLine } from '../src/legacy-observations.ts';
 import { submitImplementerReport } from '../src/report.ts';
-import { readRun, reportPath, type Workspace } from '../src/run.ts';
+import { type CarriedItem, readRun, reportPath, type Workspace } from '../src/run.ts';
 import { runChecks } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
 import { commit, finding, newRun, sh, slice, step, workspace } from './helpers.ts';
@@ -12,7 +12,7 @@ import { commit, finding, newRun, sh, slice, step, workspace } from './helpers.t
 const KEYS = ['01-r1:thermo-naming', '01-r1:other-gap'];
 
 /** A started slice that carries `sections` (carried-in sections) and has one commit; returns that commit's short sha. */
-async function carrying(ws: Workspace, sections: string[]) {
+async function carrying(ws: Workspace, sections: CarriedItem[]) {
   await newRun(ws, [slice('Feature')]);
   await step(ws, run => nextSlice(ws, run));
   await step(ws, run => void (run.slices[0]!.carried = sections));
@@ -60,5 +60,24 @@ describe('build-mode report with carried keys', () => {
     using ws = workspace();
     const sha = await carrying(ws, [section([])]);
     await assert.rejects(submit(ws, sha, [`${KEYS[0]} fixed in ${sha}`]), /not in fix mode: leave fixItems out/);
+  });
+});
+
+describe('build-mode report with carried records', () => {
+  const record = (id: string): CarriedItem => ({ finding: { ...finding('thermo', 'observation', 'naming'), id }, green: true, kind: 'observation', review: '01-r1', sliceId: '01', sliceTitle: 'Feature' });
+
+  it('accepts a fixed-in line for a record key', async () => {
+    using ws = workspace();
+    const sha = await carrying(ws, [record('thermo-naming')]);
+    await submit(ws, sha, [`${KEYS[0]} fixed in ${sha}`]);
+    assert.match(readFileSync(reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!), 'utf8'), /Carried items/);
+  });
+
+  it('refuses a key the records do not carry, stores nothing, and lists the keys of the records', async () => {
+    using ws = workspace();
+    const sha = await carrying(ws, [record('thermo-naming'), record('other-gap')]);
+    const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!);
+    await assert.rejects(submit(ws, sha, [`01-r1:thermo-missing fixed in ${sha}`]), (error: Error) => error.message.includes('01-r1:thermo-missing fixed in') && KEYS.every(key => error.message.includes(key)));
+    assert.ok(!existsSync(path));
   });
 });

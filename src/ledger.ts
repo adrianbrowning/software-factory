@@ -66,9 +66,13 @@ export function placeObservations(run: Run, review: { id: string }, slice: Slice
   }
 }
 
-/** Whether the carried-in sections of `slice` carry `entry`: a section whose carried keys line lists its key, whatever its header says. A section from before they had one is read by its header and rendered observation. Read from where the text sits, so a renumbered or follow-up slice needs no rewrite. */
+/** Whether the carried items of `slice` carry `entry`: an observation record whose key is the entry's, from its fields. A legacy string section is read by its carried keys line, whatever its header says; one from before they had one by its header and rendered observation. Read from where the item sits, so a renumbered or follow-up slice needs no rewrite. */
 function isCarriedTo(entry: ObservationEntry, slice: Pick<Slice, 'carried'>) {
-  return slice.carried.some(section => carriesKey(section, entry.key) ?? (isCarriedSectionOf(section, entry.review) && renderedObservation(section, entry.id) !== undefined));
+  return slice.carried.some(item => {
+    if (typeof item !== 'string') return item.kind === 'observation' && itemKey(item.review, item.finding.id) === entry.key;
+    // LEGACY-STATE(carried-sections): a string item is a rendered section; its keys line, else its header and rendered observation, say what it carries.
+    return carriesKey(item, entry.key) ?? (isCarriedSectionOf(item, entry.review) && renderedObservation(item, entry.id) !== undefined);
+  });
 }
 
 /** The mark after the placement of an entry in the list of a review data file, `(carried; carried to this slice: check it)`, for work carried to the slice under review, which that slice builds and its reviewers check. */

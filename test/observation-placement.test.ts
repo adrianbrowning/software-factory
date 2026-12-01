@@ -13,7 +13,7 @@ import { keptFindings, validationSchema } from '../src/review-record.ts';
 import { fixAfterGreen } from '../src/observations.ts';
 import { completeSlice, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
 import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices } from '../src/workflow.ts';
-import { CHECKS_OK, commit, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
+import { CHECKS_OK, commit, renderedCarried, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
 
@@ -250,7 +250,8 @@ describe('batched observation placement', () => {
     await full([]);
     await full([]);
     await call('factory_place', { placements: [{ id: 'thermo-naming', placement: 'carry', to: '02' }] });
-    assert.match(readRun(ws, 'demo').slices[1]?.carried.join('\n') ?? '', /From review 01-r1 of slice 01/);
+    const [target] = readRun(ws, 'demo').slices.filter(item => item.id === '02');
+    assert.match(renderedCarried(readRun(ws, 'demo'), target ?? assert.fail('no slice 02')).join('\n'), /From review 01-r1 of slice 01/);
     await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] });
     for (const file of ['one.txt', 'two.txt']) {
       commit(ws, file);
@@ -264,7 +265,7 @@ describe('batched observation placement', () => {
     await call('factory_reslice', { slices: [slice('Late one'), { ...slice('Late two', ['Late one']), carried: ['01-r1:thermo-naming'] }] });
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.slices.find(item => item.title === 'Late one')?.carried, []);
-    assert.match(run.slices.find(item => item.title === 'Late two')?.carried.join('\n') ?? '', /\[observation\] thermo-naming/);
+    assert.match(renderedCarried(run, run.slices.find(item => item.title === 'Late two') ?? assert.fail('no slice')).join('\n'), /\[observation\] thermo-naming/);
   });
 
   it('factory_place with a failing deferred sink keeps the placements made before the failure, leaves the rest unplaced and starts no fix round', async () => {
@@ -615,6 +616,26 @@ describe('batched observation placement', () => {
     assert.deepEqual(run, before);
   });
 
+  it('stores a red review\'s carried observation with green false and the last green review\'s with green true, and renders each header', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    await full([finding('security', 'high', 'leak'), observation('gap', 'correctness')]);
+    commit(ws, 'more.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await full([]);
+    await full([observation('late', 'correctness')]);
+    await call('factory_place', { placements: [{ id: 'thermo-gap', placement: 'carry', to: '02' }, { id: 'thermo-late', placement: 'carry', to: '02' }] });
+    const run = readRun(ws, 'demo');
+    const carried = run.slices[1]?.carried ?? [];
+    assert.deepEqual(carried.map(item => (typeof item === 'string' ? item : [item.kind, item.review, item.green, item.kind === 'observation' ? item.finding.id : ''])), [
+      ['observation', '01-r1', false, 'thermo-gap'],
+      ['observation', '01-r3', true, 'thermo-late'],
+    ]);
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[1] ?? assert.fail('no slice 02')), 'utf8');
+    assert.match(ticket, /### From review 01-r1 of slice 01 "Feature"\n[^]*Carried keys: `01-r1:thermo-gap`/);
+    assert.match(ticket, /### From green review 01-r3 of slice 01 "Feature"\n[^]*Carried keys: `01-r3:thermo-late`/);
+  });
+
   it('a carried red-review observation is marked as carried to the receiving slice', async () => {
     using dir = repo();
     const { call, full, ws } = await interactive(dir.root);
@@ -624,7 +645,8 @@ describe('batched observation placement', () => {
     await full([]);
     await full([]);
     await call('factory_place', { placements: [{ id: 'thermo-gap', placement: 'carry', to: '02' }] });
-    const section = readRun(ws, 'demo').slices[1]?.carried[0] ?? '';
+    const placed = readRun(ws, 'demo');
+    const section = renderedCarried(placed, placed.slices[1] ?? assert.fail('no slice 02'))[0] ?? '';
     assert.match(section, /^### From review 01-r1 of slice 01/, 'a red review header is not the green one');
     assert.match(section, /Carried keys: `01-r1:thermo-gap`$/);
     await call('factory_complete_slice', {});

@@ -2,11 +2,19 @@
  * Reads the observation ledger of a state file saved before it was kept. It imports only types from run.ts, which calls it
  * while loading state, so no runtime cycle forms.
  */
-import type { ObservationEntry } from './run.ts';
+import { itemKey } from './deferred.ts';
+import type { CarriedItem, ObservationEntry } from './run.ts';
 
-type CarriedSlice = { carried: string[]; id: string; title: string };
+type CarriedSlice = { carried: CarriedItem[]; id: string; title: string };
 
 type LegacyDeferred = { body: string; id?: string | undefined; key: string; kind: string; review: string; slice: string };
+
+/** The ledger keys a carried item carries: an observation record's one key, none for a note record, and for a legacy string section the keys of its keys line (`undefined` for a section without one). */
+export function carriedItemKeys(item: CarriedItem) {
+  // LEGACY-STATE(carried-sections): a string item is a rendered section (from a state file saved before records, or an end-queue section factory_follow_up moved in); its keys are read from its keys line.
+  if (typeof item === 'string') return carriedKeys(item);
+  return item.kind === 'observation' ? [itemKey(item.review, item.finding.id)] : [];
+}
 
 /** The header of a carried-in section made from the observations of review `reviewId` of `slice`; a green review's carries say so. The only place the header is written. */
 export function carriedHeader(reviewId: string, slice: { id: string; title: string }, green = true) {
@@ -90,7 +98,7 @@ export function legacyObservations(carried: string[], deferred: LegacyDeferred[]
 }
 
 /**
- * Moves the carried sections each child of a re-slice names (`carried` keys) from the first child to that child, whole.
+ * Moves the carried items (records, or legacy string sections) each child of a re-slice names (`carried` keys) from the first child to that child, whole.
  * Everything unnamed (sections, notes, sections without keys) stays with the first child. Throws, naming the key, for a
  * key the split slice does not carry, a key named by two different children (a key one child lists twice is taken once), a key in a section without a keys line, or a key in a section
  * that lists several keys or also holds a note (from an older state file; it is not split); the children are built before it is called, so nothing is saved.
@@ -106,12 +114,14 @@ export function moveCarried(active: CarriedSlice, inputs: { carried?: string[] |
     }
   });
   if (first === undefined || named.size === 0) return;
-  const destination = (section: string) => {
-    const keys = carriedKeys(section) ?? [];
+  const destination = (item: CarriedItem) => {
+    const keys = carriedItemKeys(item) ?? [];
     return keys.length === 1 ? (named.get(keys[0] ?? '') ?? 0) : 0;
   };
   for (const key of named.keys()) {
-    const holder = active.carried.find(section => carriesKey(section, key) === true);
+    const holder = active.carried.find(item => carriedItemKeys(item)?.includes(key) === true);
+    if (typeof holder !== 'string' && holder !== undefined) continue;
+    // LEGACY-STATE(carried-sections): the refusals below read a string section (a record always moves whole).
     if (holder !== undefined) {
       if ((carriedKeys(holder)?.length ?? 0) > 1) throw new Error(`Carried key ${key} is in a section that lists several keys (from an older state file), so it cannot move; drop it from \`carried\` and call again, the section stays with the first child.`);
       // The section must start with an exact carried header (any slice of the run, green or not, any numeric id of two or more digits), a blank line, then the key's item heading; a note between them is refused.
@@ -128,11 +138,11 @@ export function moveCarried(active: CarriedSlice, inputs: { carried?: string[] |
       if (!wellFormed) throw new Error(`Carried key ${key} is in a section that also holds a note (from an older state file), so it cannot move; drop it from \`carried\` and call again, the section stays with the first child.`);
       continue;
     }
-    const keyless = active.carried.some(section => carriesKey(section, key) === undefined && isCarriedSectionOf(section, key.slice(0, Math.max(key.indexOf(':'), 0))) && renderedObservation(section, key.slice(key.indexOf(':') + 1)) !== undefined);
+    const keyless = active.carried.some(section => typeof section === 'string' && carriesKey(section, key) === undefined && isCarriedSectionOf(section, key.slice(0, Math.max(key.indexOf(':'), 0))) && renderedObservation(section, key.slice(key.indexOf(':') + 1)) !== undefined);
     throw new Error(keyless ? `Carried key ${key} is in a section without a Carried keys line, so it cannot move; drop it from \`carried\` and call again, the section stays with the first child.` : `Slice ${active.id} does not carry ${key}.`);
   }
-  first.carried = active.carried.filter(section => destination(section) === 0);
+  first.carried = active.carried.filter(item => destination(item) === 0);
   children.forEach((child, at) => {
-    if (at > 0) child.carried = active.carried.filter(section => destination(section) === at);
+    if (at > 0) child.carried = active.carried.filter(item => destination(item) === at);
   });
 }
