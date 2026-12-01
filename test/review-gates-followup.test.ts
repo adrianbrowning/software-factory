@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { forgetRun, readRun, statePath, ticketPath, type Workspace } from '../src/run.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { carryObservations } from '../src/observations.ts';
-import { addFollowUp, applyReslice, nextAction, nextSlice, pauseRun, planReslice, resolveStall } from '../src/workflow.ts';
+import { addFollowUp, summarize, applyReslice, nextAction, nextSlice, pauseRun, planReslice, resolveStall } from '../src/workflow.ts';
 import { parseRetro, recordRetro } from '../src/retro.ts';
 import { commit, finding, green, newRun, review, sh, slice, step, workspace } from './helpers.ts';
 
@@ -70,6 +70,7 @@ describe('slice loop gates: queued follow-up work', { concurrency: 4 }, () => {
     writeFileSync(path, JSON.stringify(state));
     forgetRun(ws, 'demo');
     assert.deepEqual(readRun(ws, 'demo').waiting, [legacy]);
+    assert.deepEqual(summarize(ws, readRun(ws, 'demo')).waiting, [legacy], 'factory_status shows it verbatim');
     const added = await step(ws, run => addFollowUp(ws, run, followUp));
     assert.deepEqual(readRun(ws, 'demo').slices[1]?.carried, [legacy]);
     assert.ok(readFileSync(ticketPath(ws, 'demo', added), 'utf8').includes(`${legacy}\n`));

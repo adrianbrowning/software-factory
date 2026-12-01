@@ -114,6 +114,8 @@ describe('batched observation placement', () => {
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.observations.map(entry => [entry.id, entry.placement, entry.to]), [['thermo-naming', 'carried', '02'], ['thermo-gap', 'carried', 'end']]);
     assert.equal(run.slices[0]?.unplaced.length, 0);
+    const [gap] = run.waiting;
+    assert.ok(typeof gap === 'object' && gap.kind === 'observation' && gap.finding.id === 'thermo-gap' && gap.review === '01-r1', 'factory_place stored the end observation as a record');
     assert.equal(run.waiting.length, 1);
     await call('factory_complete_slice', {});
     assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
