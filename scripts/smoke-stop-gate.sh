@@ -5,7 +5,8 @@ set -eu
 model=${1:?usage: smoke-stop-gate.sh <provider/model id>}
 plugin=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(mktemp -d /tmp/factory-smoke-XXXX)
-trap 'rm -rf "$repo"' EXIT
+cleanup() { cd /; rm -rf "$repo" 2>/dev/null || { sleep 1; rm -rf "$repo"; }; }
+trap cleanup EXIT
 
 echo "omp $(omp --version)"
 command -v jq >/dev/null || { echo 'jq is required'; exit 1; }
