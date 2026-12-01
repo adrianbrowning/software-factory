@@ -759,6 +759,8 @@ describe('longLines', () => {
   it('counts code points', () => {
     assert.deepEqual(md('…'.repeat(120)), []);
     assert.deepEqual(md('…'.repeat(121)), [over(121, 1)]);
+    assert.deepEqual(md('😀'.repeat(120)), []);
+    assert.deepEqual(md('😀'.repeat(121)), [over(121, 1)]);
   });
 
   it('ignores other names and keeps input then line order', () => {
