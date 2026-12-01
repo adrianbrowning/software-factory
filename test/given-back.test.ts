@@ -94,7 +94,7 @@ describe('factory_checks gives back fix rounds that a pass on the same commit sh
     const stalled = await checks(ws);
     assert.ok(!stalled.passed && stalled.stalled);
     assert.deepEqual(first(ws)?.redChecks?.rounds, 0);
-    assert.ok(first(ws)?.fixItems.some(item => item.id.startsWith('check-f2')));
+    assert.deepEqual(first(ws)?.fixItems.map(item => item.id).filter(id => id.startsWith('check-f2')), ['check-f2-1']);
     await step(ws, run => {
       const [current] = run.slices;
       if (current !== undefined) {
