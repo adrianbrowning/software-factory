@@ -33,7 +33,7 @@ describe('headless submit', () => {
       sh(repo.root, 'commit', '-qm', 'break the check');
       using gh = fakeGh({ stack: undefined, submitted: withPrs(branches.slice(0, 1)) });
       let text = '';
-      for (let round = 0; round < 4; round++) text = (await call('factory_checks', {})).content[0]?.text ?? '';
+      for (let round = 0; round < 3; round++) text = (await call('factory_checks', {})).content[0]?.text ?? '';
       assert.equal(readRun(ws, 'demo').status, 'paused');
       assert.match(text, /No done slice is below slice 01, so no PRs were opened/);
       assert.deepEqual(gh.calls(), []);
@@ -107,7 +107,7 @@ describe('headless submit', () => {
     sh(repo.root, 'commit', '-qm', 'break the check');
     using gh = fakeGh({ stack: undefined, submitted: withPrs(branches.slice(0, 1)) });
     let text = '';
-    for (let round = 0; round < 4; round++) text = (await call('factory_checks', {})).content[0]?.text ?? '';
+    for (let round = 0; round < 3; round++) text = (await call('factory_checks', {})).content[0]?.text ?? '';
     assert.equal(readRun(ws, 'demo').status, 'paused');
     assert.deepEqual(gh.calls(), []);
     assert.match(text, /submission to stop[\s\S]*After \/factory resume finishes the stack/);

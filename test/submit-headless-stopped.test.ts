@@ -17,14 +17,14 @@ describe('headless submit: stopped stacks and gh failures', () => {
     sh(repo.root, 'rm', '-q', 'ok');
     sh(repo.root, 'commit', '-qm', 'break the check');
     using gh = fakeGh({ stack: undefined, submitted: withPrs(branches.slice(0, 1)) });
-    for (let round = 0; round < 3; round++) await call('factory_checks', {});
+    for (let round = 0; round < 2; round++) await call('factory_checks', {});
     assert.deepEqual(gh.calls(), [], 'nothing is submitted before the last fix round');
     const text = (await call('factory_checks', {})).content[0]?.text ?? '';
     const run = readRun(ws, 'demo');
     assert.equal(run.status, 'paused');
     assert.deepEqual(gh.calls(), [`stack checkout ${branches[0]}`, `stack init --base main ${branches[0]}`, 'stack submit --auto', 'stack view --json', ...prCalls(1)]);
     assert.match(text, /https:\/\/example\.test\/pull\/101/);
-    assert.match(gh.bodies().get(101) ?? '', /stack stopped at slice 02 "S2".*still red after 3 fix rounds/);
+    assert.match(gh.bodies().get(101) ?? '', /stack stopped at slice 02 "S2".*last fix round is kept for review findings/);
     assert.deepEqual(run.events.filter(event => event.kind === 'autonomous').map(event => event.detail), ['gate submission (auto): opening or updating draft PRs for the slices below slice 02']);
     assert.equal(sh(repo.root, 'branch', '--show-current'), branches[1], 'the run is back on the red slice');
   });
@@ -38,7 +38,7 @@ describe('headless submit: stopped stacks and gh failures', () => {
     sh(repo.root, 'rm', '-q', 'ok');
     sh(repo.root, 'commit', '-qm', 'break the check');
     using gh = fakeGh({ fail: 'api -X', stack: undefined, submitted: withPrs(branches.slice(0, 1)) });
-    for (let round = 0; round < 4; round++) await call('factory_checks', {});
+    for (let round = 0; round < 3; round++) await call('factory_checks', {});
     assert.deepEqual(gh.calls().slice(0, 4), [`stack checkout ${branches[0]}`, `stack init --base main ${branches[0]}`, 'stack submit --auto', 'stack view --json']);
     assert.ok(gh.calls().at(-1)?.startsWith('api -X PATCH'), gh.calls().join('\n'));
     assert.equal(readRun(ws, 'demo').status, 'paused');
@@ -57,7 +57,7 @@ describe('headless submit: stopped stacks and gh failures', () => {
     sh(repo.root, 'commit', '-qm', 'break the check');
     // `ok` is deleted on slice 02 and tracked on slice 01; a local change to it blocks the switch back.
     using _gh = fakeGh({ onSubmit: 'echo changed > ok', stack: undefined, submitted: withPrs(branches.slice(0, 1)) });
-    for (let round = 0; round < 4; round++) await call('factory_checks', {});
+    for (let round = 0; round < 3; round++) await call('factory_checks', {});
     const events = readRun(ws, 'demo').events;
     const kinds = events.map(event => event.kind);
     assert.ok(kinds.includes('submit') && kinds.includes('submit-failed'), kinds.join());
