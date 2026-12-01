@@ -617,7 +617,7 @@ describe('observation ledger', () => {
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
       await withRun(ws, 'demo', run => {
         const active = run.slices.find(item => item.status === 'active') ?? assert.fail('no active slice');
-        const [one = ''] = renderedCarried(run, active);
+        const [one = ''] = legacyCarried(active);
         const [header = '', ...rest] = one.split('\n\n');
         active.carried = [[header, 'Mind "this"', ...rest].join('\n\n')];
       });
