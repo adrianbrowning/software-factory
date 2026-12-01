@@ -237,6 +237,8 @@ const sliceSchema = sliceInputSchema.extend({
   fixPath: text.optional(),
   /** Commit the current fix file describes; checks on the same commit mean the fix round changed nothing. */
   fixFromSha: sha.optional(),
+  /** The red factory_checks runs on one commit since the slice last passed checks or ran them on another commit: the commit and the fix rounds those runs counted. A pass on the same commit gives them back (giveBackRounds). `stalled` marks a red run that stalled the slice without counting its round; a stall continue counts it. */
+  redChecks: z.object({ rounds: z.number().int().nonnegative(), sha, stalled: z.literal(true).optional() }).optional(),
   /** Id of the red review whose fix file is the slice's current one (`fixPath`); set by a red review, cleared by every other fix file and by restartSlice. factory_fix adds a bug to that fix file only while this is set. */
   redReview: text.optional(),
   /** Fix items from every fix round since the slice's last recorded review; recording a review clears them, and its fix file asks again for the blocking findings and open items. */

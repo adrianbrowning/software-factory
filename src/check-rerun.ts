@@ -156,3 +156,18 @@ export function outsideDiffFiles({ first, result }: CheckRun, changed: ReadonlyS
   const rest = outside.length - MAX_OUTSIDE;
   return `Failed test files the slice diff does not change:\n${outside.slice(0, MAX_OUTSIDE).map(file => `- ${redact(file)}`).join('\n')}${rest > 0 ? `\n- and ${rest} more` : ''}`;
 }
+
+/** The environment error for checks whose deciding run timed out while the host was overloaded, or undefined when none did. */
+export function overloadRefusal(results: CheckRun[]): Error | undefined {
+  const overloaded = results.flatMap(({ command, result }) => {
+    const load = Math.max(result.loadStart, result.loadEnd);
+    return result.timedOut && load / result.cpus >= OVERLOAD_LOAD_PER_CPU ? [`- ${command}: 1-minute load average ${load.toFixed(2)} on ${result.cpus} CPUs`] : [];
+  });
+  if (overloaded.length === 0) return undefined;
+  return new Error(
+    `Checks timed out while the host was overloaded:\n${overloaded.join('\n')}\nThis is an environment error from host load, not a code fault. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause.`,
+  );
+}
+
+/** A timed-out check run whose 1-minute load average per CPU, at its start or its end, reached this is treated as an environment error from host load, not as a code fault. */
+const OVERLOAD_LOAD_PER_CPU = 2;
