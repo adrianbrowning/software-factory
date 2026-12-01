@@ -478,7 +478,7 @@ describe('review of an observation-only round', () => {
     const { targeted } = await observationRound(dir.root);
     const data = readFileSync(targeted.dataFile, 'utf8');
     const section = targetedSection(targeted.dataFile);
-    assert.match(section, /Report no observations, only blocking findings anywhere in the slice diff; the scope reviewer gives a verdict for each fix item; the validator drops every observation with the reason `observation-only round`\./);
+    assert.match(section, /Report no observations, only blocking findings anywhere in the slice diff; the scope reviewer gives a verdict for each fix item; the validator escalates an observation that breaks a decision or criterion, and drops every other with the reason `observation-only round`\./);
     assert.doesNotMatch(section, /Report an observation only on a line the fix changed/);
     assert.match(data, /Another domain reports a fix item's remaining problem only at critical or high severity; the scope verdict decides the item\./);
   });

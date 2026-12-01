@@ -17,7 +17,7 @@ export async function targetedReview(ws: Workspace, targeting: NonNullable<Slice
     : `This review follows review ${targeting.from}. It runs only the domains that blocked it (${domains}) and the domains that always run.`;
   const outro = targeting.observationOnly === true && fullGreen ? 'Its green completes the slice with no full review.' : 'A full review of this commit follows once this one is green.';
   const rule = targeting.observationOnly === true
-    ? 'Report no observations, only blocking findings anywhere in the slice diff; the scope reviewer gives a verdict for each fix item; the validator drops every observation with the reason `observation-only round`.'
+    ? 'Report no observations, only blocking findings anywhere in the slice diff; the scope reviewer gives a verdict for each fix item; the validator escalates an observation that breaks a decision or criterion, and drops every other with the reason `observation-only round`.'
     : 'Report an observation only on a line the fix changed, listed below; the validator drops any other observation. Blocking findings anywhere in the slice diff still count.';
   const section = `## TARGETED REVIEW\n\n${intro} ${rule} ${outro}\n\nFix diff: the commits since review ${targeting.from} (${targeting.base}):\n\n\`\`\`\n${evidence(commits === '' ? 'none' : commits, 2_000)}\n\`\`\`\n\nChanged lines (new side):\n\n${listedLines.join('\n') || 'None.'}\n\n`;
   return { section, targeted };
