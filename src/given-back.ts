@@ -16,19 +16,20 @@ export function markRedChecks(slice: Slice, sha: string, stalled: boolean) {
 }
 
 /**
- * Called when checks pass on `sha`: when red checks runs on `sha` counted rounds, gives them back (fixRounds goes down
- * by their count, a `fix-rounds-given-back` event records it) and removes the check and tree fix items of every red checks run on `sha` (also an uncounted stalled one), which the
- * pass resolves. fixFiles does not go down. Returns the count given back, 0 when none.
+ * Called when checks pass on `sha`: removes the check and tree fix items of every red checks run on `sha` (also an
+ * uncounted stalled one), which the pass resolves; when those runs counted rounds, gives them back too (fixRounds goes
+ * down by their count, a `fix-rounds-given-back` event records it). fixFiles does not go down. Returns the count of
+ * rounds given back, 0 when none.
  */
 export function giveBackRounds(run: Run, slice: Slice, sha: string) {
   const red = slice.redChecks?.sha === sha ? slice.redChecks : undefined;
-  const rounds = red?.rounds ?? 0;
-  if (rounds === 0) return 0;
-  slice.fixRounds = Math.max(0, slice.fixRounds - rounds);
+  if (red === undefined) return 0;
   const files = redChecksFiles(red);
   slice.fixItems = slice.fixItems.filter(item => !(item.round > slice.fixFiles - files && /^(check|tree)-f\d/.test(item.id)));
-  addEvent(run, 'fix-rounds-given-back', `${rounds} on ${sha.slice(0, 12)}`, slice);
-  return rounds;
+  if (red.rounds === 0) return 0;
+  slice.fixRounds = Math.max(0, slice.fixRounds - red.rounds);
+  addEvent(run, 'fix-rounds-given-back', `${red.rounds} on ${sha.slice(0, 12)}`, slice);
+  return red.rounds;
 }
 
 /**

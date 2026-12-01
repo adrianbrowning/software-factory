@@ -87,6 +87,29 @@ describe('factory_checks gives back fix rounds that a pass on the same commit sh
     assert.equal(first(ws)?.fixRounds, 0);
   });
 
+  it('removes the check items of a stalled red run that counted no round, and keeps the rounds of earlier commits', async () => {
+    using ws = await started({ maxRounds: 1 });
+    await checks(ws);
+    commit(ws, 'more.txt');
+    const stalled = await checks(ws);
+    assert.ok(!stalled.passed && stalled.stalled);
+    assert.deepEqual(first(ws)?.redChecks?.rounds, 0);
+    assert.ok(first(ws)?.fixItems.some(item => item.id.startsWith('check-f2')));
+    await step(ws, run => {
+      const [current] = run.slices;
+      if (current !== undefined) {
+        current.stalled = false;
+        current.phase = 'checks';
+      }
+    });
+    envOk(ws, true);
+    const pass = await checks(ws);
+    assert.ok(pass.passed);
+    assert.equal(first(ws)?.fixRounds, 1);
+    assert.deepEqual(first(ws)?.fixItems.map(item => item.id), ['check-f1-1']);
+    assert.deepEqual(pass.unaccounted, []);
+  });
+
   it('gives nothing back for a slice saved without the field', async () => {
     using ws = await started();
     await checks(ws);
