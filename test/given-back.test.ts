@@ -156,7 +156,7 @@ describe('a review round', () => {
 });
 
 /** Runs red checks `reds` times through the factory_checks tool, then a pass on the same commit; returns the passed reply and the commit. */
-async function replyAfter(reds: number) {
+async function replyAfter(reds: number, redReview = false) {
   using repo = tempRepo('factory-given-back-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: [ENV_CHECK], maxRounds: 3 }) });
   const tools = load();
   const call = async (name: string, params: unknown) => {
@@ -172,7 +172,13 @@ async function replyAfter(reds: number) {
   const sha = sh(repo.root, 'rev-parse', 'HEAD');
   for (let i = 0; i < reds; i += 1) assert.match(await call('factory_checks', {}), /^Checks failed\./);
   envOk(ws, true);
-  return { passed: await call('factory_checks', {}), sha };
+  const passed = await call('factory_checks', {});
+  if (redReview) {
+    const { reviewId } = await step(ws, run => startReview(ws, run));
+    await review(ws, reviewId, [{ ...finding('bug', 'high', 'null-crash'), path: 'work.txt' }]);
+    await step(ws, run => recordReview(ws, run));
+  }
+  return { again: await call('factory_checks', {}), passed, sha };
 }
 
 describe('factory_checks reply for given-back fix rounds', () => {
@@ -185,4 +191,14 @@ describe('factory_checks reply for given-back fix rounds', () => {
       assert.doesNotMatch(passed, /Fix file items the implementer report does not account for/);
     });
   }
+});
+
+describe('factory_checks reply when nothing is given back', () => {
+  it('keeps the unchanged note and leaves out the given-back line', async () => {
+    const { again, passed } = await replyAfter(0, true);
+    assert.doesNotMatch(passed, /Fix rounds given back/);
+    assert.match(again, /^All checks (already )?passed/);
+    assert.doesNotMatch(again, /Fix rounds given back/);
+    assert.match(again, /No new commits since the fix file\./);
+  });
 });
