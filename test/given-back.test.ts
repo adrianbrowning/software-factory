@@ -134,6 +134,8 @@ describe('tree fix items', () => {
     assert.ok((await checks(ws)).passed);
     assert.deepEqual(first(ws)?.fixItems, []);
     assert.equal(first(ws)?.fixRounds, 0);
+    const listed = fixItems((await step(ws, run => startReview(ws, run))).dataFile);
+    assert.doesNotMatch(listed, /check-f1-1|tree-f1/);
   });
 });
 
@@ -153,29 +155,34 @@ describe('a review round', () => {
   });
 });
 
-describe('factory_checks reply for given-back fix rounds', () => {
-  it('says how many rounds were given back, and leaves out the unchanged and unaccounted notes', async () => {
-    using repo = tempRepo('factory-given-back-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: [ENV_CHECK], maxRounds: 3 }) });
-    const tools = load();
-    const call = async (name: string, params: unknown) => {
-      const caller = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { notify() {} } };
-      const result = (await tools.get(name)?.execute('id', params, undefined, undefined, caller)) as { content: { text: string }[] };
-      return result.content[0]?.text ?? '';
-    };
-    await call('factory_start', { feature: 'demo', source: { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' } });
-    const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
-    await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, [slice('Feature')])));
-    await withRun(ws, 'demo', run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    const sha = sh(repo.root, 'rev-parse', 'HEAD');
+/** Runs red checks `reds` times through the factory_checks tool, then a pass on the same commit; returns the passed reply and the commit. */
+async function replyAfter(reds: number) {
+  using repo = tempRepo('factory-given-back-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: [ENV_CHECK], maxRounds: 3 }) });
+  const tools = load();
+  const call = async (name: string, params: unknown) => {
+    const caller = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { notify() {} } };
+    const result = (await tools.get(name)?.execute('id', params, undefined, undefined, caller)) as { content: { text: string }[] };
+    return result.content[0]?.text ?? '';
+  };
+  await call('factory_start', { feature: 'demo', source: { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' } });
+  const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
+  await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, [slice('Feature')])));
+  await withRun(ws, 'demo', run => nextSlice(ws, run));
+  commit(ws, 'work.txt');
+  const sha = sh(repo.root, 'rev-parse', 'HEAD');
+  for (let i = 0; i < reds; i += 1) assert.match(await call('factory_checks', {}), /^Checks failed\./);
+  envOk(ws, true);
+  return { passed: await call('factory_checks', {}), sha };
+}
 
-    assert.match(await call('factory_checks', {}), /^Checks failed\./);
-    assert.match(await call('factory_checks', {}), /^Checks failed\./);
-    envOk(ws, true);
-    const passed = await call('factory_checks', {});
-    assert.match(passed, /^All checks passed\./);
-    assert.ok(passed.includes(`\nFix rounds given back: 2 (the checks passed on ${sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`));
-    assert.doesNotMatch(passed, /No new commits since the fix file\./);
-    assert.doesNotMatch(passed, /Fix file items the implementer report does not account for/);
-  });
+describe('factory_checks reply for given-back fix rounds', () => {
+  for (const rounds of [1, 2]) {
+    it(`says ${rounds} round${rounds === 1 ? ' was' : 's were'} given back, and leaves out the unchanged and unaccounted notes`, async () => {
+      const { passed, sha } = await replyAfter(rounds);
+      assert.match(passed, /^All checks passed\./);
+      assert.ok(passed.includes(`\nFix rounds given back: ${rounds} (the checks passed on ${sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`));
+      assert.doesNotMatch(passed, /No new commits since the fix file\./);
+      assert.doesNotMatch(passed, /Fix file items the implementer report does not account for/);
+    });
+  }
 });
