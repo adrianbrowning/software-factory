@@ -570,14 +570,14 @@ describe('full review after a targeted green', () => {
 
   it('lists the unplaced observations with their defaults in an interactive run, and sends the orchestrator to factory_place', async () => {
     using dir = repo();
-    const { call, targeted } = await standingWithObservation(dir.root, false);
+    const { call, targeted, ws } = await standingWithObservation(dir.root, false);
     const text = (await call('factory_review_start', { skip: [] })).content[0]?.text ?? '';
     assert.match(text, new RegExp(`^No review opened: targeted green review ${targeted.reviewId} left no domain.*stands as the slice's full review\\.\n`));
     assert.match(text, /thermo-tidy/);
     assert.match(text, /- Category: misleading-doc\n- Review: \S+\n- Default placement: fix in this slice/);
     assert.match(text, /Show the user one ask with these defaults preselected, then call factory_place/);
     assert.doesNotMatch(text, /Next: factory_complete_slice\.$/);
-    assert.match(text, /\nNext: .+/);
+    assert.ok(text.endsWith(`\nNext: ${nextAction(readRun(ws, 'demo'))}`), text);
   });
 
   it('lists the unplaced observations with their defaults in a headless run, and ends with the next action', async () => {
