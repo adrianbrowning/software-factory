@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { draftOf, deferItems, isRecordSlice, itemKey, requireSink } from './deferred.ts';
 import { evidenceLine } from './evidence.ts';
 import { findingPlace, findingTitle, findUnplaced, placeObservations } from './ledger.ts';
-import { carriedRecords, carriedSections, renderFinding } from './finding-text.ts';
+import { carriedRecords, renderFinding } from './finding-text.ts';
 import { addEvent, needsFullReview, sliceIdSchema, DEFAULT_PLACEMENT, fixesOnceInSlice, greenCommit, Invalidated, requireActive, type Finding, type Run, type Slice, type Unplaced, type Workspace } from './run.ts';
 import { writeTicket } from './workflow.ts';
 
@@ -93,7 +93,7 @@ export function describePlan(items: Planned[]) {
 const byReview = (items: Planned[]) => [...new Set(items.map(item => item.entry.review))].map(review => ({ findings: items.filter(item => item.entry.review === review).map(item => item.entry.finding), review: { id: review } }));
 
 /**
- * Applies a `planPlace` result to the run: carried and end-queued observations go into ticket sections or the waiting queue,
+ * Applies a `planPlace` result to the run: carried and end-queued observations go into the carried records of a ticket or the waiting queue,
  * left ones into the ledger, and deferred ones to the sink; each is then in the ledger and off the slice's unplaced list.
  * Returns the sink failure, if any, and `fixes`, the qualified ids chosen to fix (empty after a failure): the caller
  * sends them to factory_fix's observation round, which this module cannot, as review.ts imports it.
@@ -106,7 +106,7 @@ export async function placeObservationBatch(ws: Workspace, run: Run, { items, sl
     for (const group of byReview(carried.filter(item => item.target === target))) {
       const green = group.review.id === lastReview;
       placeObservations(run, group.review, slice, group.findings, 'carried', target?.id ?? 'end');
-      if (target === undefined) run.waiting.push(...carriedSections(run, group.review, slice, group.findings, undefined, green));
+      if (target === undefined) run.waiting.push(...carriedRecords(group.review, slice, group.findings, undefined, green));
       else {
         target.carried.push(...carriedRecords(group.review, slice, group.findings, undefined, green));
         targets.add(target);

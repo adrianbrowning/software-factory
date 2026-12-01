@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { evidence, evidenceLine, redact } from './evidence.ts';
 import { draftOf, isRecordSlice, itemKey, requireSink } from './deferred.ts';
 import { findingTitle, findUnplaced, placeObservations, requireUnplaced } from './ledger.ts';
-import { carriedRecords, carriedSections, renderFinding } from './finding-text.ts';
+import { carriedRecords, renderFinding } from './finding-text.ts';
 import { findingRecord, keptFindings, readRecorded, recordedFindings, type Review, targetingAfter, validationFile, validationSchema } from './review-record.ts';
 import { addEvent, needsFullReview, greenCommit, requireActive, requireNotStalled, writeAtomic, type Finding, type Run, type Slice, type Workspace } from './run.ts';
 import { type FixRecord, startFix, UNTRUSTED_NOTE, writeFixFile, writeTicket } from './workflow.ts';
@@ -112,7 +112,7 @@ export function carryObservations(ws: Workspace, run: Run, request: CarryRequest
   placeObservations(run, review, slice, observations, 'carried', target);
   let where: string;
   if (destination.kind === 'end') {
-    run.waiting.push(...carriedSections(run, review, slice, observations, note));
+    run.waiting.push(...carriedRecords(review, slice, observations, note));
     where = 'the end of the run';
   } else {
     destination.slice.carried.push(...carriedRecords(review, slice, observations, note));

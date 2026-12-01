@@ -3,7 +3,7 @@ import { evidence, redact } from './evidence.ts';
 import { itemKey } from './deferred.ts';
 import { findingLocation, findingSymbol, findingTitle } from './ledger.ts';
 import { carriedHeader, carriedKeysLine, noteText } from './legacy-observations.ts';
-import type { CarriedItem, CarriedRecord, Decision, Finding, Run, Slice } from './run.ts';
+import type { CarriedItem, CarriedRecord, Decision, Finding, Slice } from './run.ts';
 
 /**
  * A finding as a markdown section under a `heading` of the given level (`##` by default). `filed` is for a deferred item: the symbol
@@ -46,9 +46,4 @@ export function renderCarriedRecord(record: CarriedRecord, decisions: Decision[]
 export function renderCarriedItem(item: CarriedItem, decisions: Decision[]) {
   // LEGACY-STATE(carried-sections): a string item is a rendered section (from a state file saved before records, or an end-queue section factory_follow_up moved in), shown verbatim.
   return typeof item === 'string' ? item : renderCarriedRecord(item, decisions);
-}
-
-/** The same items as `carriedRecords`, rendered to section strings, for the end queue (`waiting`), which stores strings. A slice's `carried` list stores records; a string there is either the legacy form or an end-queue section that factory_follow_up moved into the slice. */
-export function carriedSections(run: Run, review: { id: string }, slice: Pick<Slice, 'id' | 'title'>, observations: Finding[], note?: string, green = true) {
-  return carriedRecords(review, slice, observations, note, green).map(record => renderCarriedRecord(record, run.decisions));
 }

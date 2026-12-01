@@ -446,16 +446,17 @@ const runSchema = z.object({
   status: z.enum(['done', 'intake', 'paused', 'running', 'stalled']),
   trunk: text,
   /**
-   * Work carried with factory_carry `to: "end"`, as ticket sections: it waits on the run until the next
-   * factory_follow_up takes all of it into its slice's ticket. The retro waits for an empty queue.
+   * Work carried with factory_carry `to: "end"` or factory_place's end placement, as records: it waits on the run until the next
+   * factory_follow_up moves all of it, unchanged, into its slice's `carried` list. The retro waits for an empty queue.
+   * A string is the legacy form: a rendered section from a state file saved before records, shown verbatim.
    */
-  waiting: z.array(text).default([]),
+  waiting: z.array(z.union([text, carriedRecordSchema])).default([]),
   version: z.union([z.literal(1), z.literal(2)]),
   /** The factory version that last saved the file. Absent in version 1 files. */
   factoryVersion: z.string().optional(),
 }).transform(({ carriedObservations, slices, version: _version, ...run }) => {
   // LEGACY-STATE(carried-sections): only string sections hold rendered text for legacyObservations to read; records carry their own fields.
-  const sections = [...run.waiting.map(section => ({ text: section, to: 'end' })), ...slices.flatMap(slice => slice.carried.flatMap(item => (typeof item === 'string' ? [{ text: item, to: slice.id }] : [])))];
+  const sections = [...run.waiting.flatMap(item => (typeof item === 'string' ? [{ text: item, to: 'end' }] : [])), ...slices.flatMap(slice => slice.carried.flatMap(item => (typeof item === 'string' ? [{ text: item, to: slice.id }] : [])))];
   // A state file with an `observations` list is current: its deferred items are not read as observations.
   const observations = run.observations ?? legacyObservations(carriedObservations, run.deferred, sections);
   // LEGACY-STATE(version-1): a version 1 file loads as the current version; the next save writes version 2.

@@ -4,7 +4,7 @@
  * follow-up slice restacks onto it.
  */
 import { git } from './exec.ts';
-import { carriedKeys } from './legacy-observations.ts';
+import { carriedItemKeys } from './legacy-observations.ts';
 import type { Run } from './run.ts';
 
 /** Whether `place` is `path`, or `path:<line>`. Line numbers are not compared. */
@@ -23,15 +23,15 @@ function pointsAt(location: string, path: string) {
 }
 
 /**
- * The block `Overlap with done slices (file-level):` with one line per waiting carried item whose ledger observation
+ * The block `Overlap with done slices (file-level):` with one line per waiting carried item (a record; a string is the legacy rendered section) whose ledger observation
  * points at a file that the observation's own done slice changed in its own commits (`git diff --name-only
  * <parentBranch>..<branch>`); `''` when no item overlaps. Items without keys (notes) and keys not in the ledger never overlap.
  */
 export async function followUpOverlap(root: string, run: Run) {
   const changed = new Map<string, string[]>();
   const lines: string[] = [];
-  for (const section of run.waiting) {
-    for (const key of carriedKeys(section) ?? []) {
+  for (const item of run.waiting) {
+    for (const key of carriedItemKeys(item) ?? []) {
       const entry = run.observations.find(candidate => candidate.key === key);
       const slice = run.slices.find(candidate => candidate.id === entry?.slice && candidate.status === 'done');
       if (entry === undefined || slice === undefined) continue;
