@@ -616,6 +616,26 @@ describe('batched observation placement', () => {
     assert.deepEqual(run, before);
   });
 
+  it('stores a red review\'s carried observation with green false and the last green review\'s with green true, and renders each header', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    await full([finding('security', 'high', 'leak'), observation('gap', 'correctness')]);
+    commit(ws, 'more.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await full([]);
+    await full([observation('late', 'correctness')]);
+    await call('factory_place', { placements: [{ id: 'thermo-gap', placement: 'carry', to: '02' }, { id: 'thermo-late', placement: 'carry', to: '02' }] });
+    const run = readRun(ws, 'demo');
+    const carried = run.slices[1]?.carried ?? [];
+    assert.deepEqual(carried.map(item => (typeof item === 'string' ? item : [item.kind, item.review, item.green, item.kind === 'observation' ? item.finding.id : ''])), [
+      ['observation', '01-r1', false, 'thermo-gap'],
+      ['observation', '01-r3', true, 'thermo-late'],
+    ]);
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[1] ?? assert.fail('no slice 02')), 'utf8');
+    assert.match(ticket, /### From review 01-r1 of slice 01 "Feature"\n[^]*Carried keys: `01-r1:thermo-gap`/);
+    assert.match(ticket, /### From green review 01-r3 of slice 01 "Feature"\n[^]*Carried keys: `01-r3:thermo-late`/);
+  });
+
   it('a carried red-review observation is marked as carried to the receiving slice', async () => {
     using dir = repo();
     const { call, full, ws } = await interactive(dir.root);

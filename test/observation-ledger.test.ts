@@ -576,6 +576,15 @@ describe('observation ledger', () => {
       assert.match(bodies[0] ?? '', /Part one\n[^]*carried: 01-r1:thermo-naming\n[^]*Part two\n[^]*carried: 01-r1:thermo-style\n/);
     });
 
+    it('counts a carried note record as note/other in the approval dialog, next to the observation record key', async () => {
+      using dir = repo();
+      const { call } = await carriedToActive(dir.root, ['naming'], 'Mind the rules.');
+      const bodies: string[] = [];
+      await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] }, { confirm: async (_title, body) => (bodies.push(body), true) });
+      assert.equal(bodies.length, 1);
+      assert.match(bodies[0] ?? '', /Part one\n[^]*carried: 01-r1:thermo-naming, 1 note\/other\n/);
+    });
+
     it('moves a section whose carried-from slice title holds a blank line to the child that names it', async () => {
       using dir = repo();
       const { call, ws } = await carriedToActive(dir.root, ['naming']);
