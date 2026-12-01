@@ -227,6 +227,24 @@ describe('headless gates', () => {
       const slice = readRun(ws, 'demo').slices[0];
       assert.equal(slice?.phase, 'review');
       assert.equal(slice?.fixRounds, 0);
+      assert.deepEqual(slice?.fixItems.filter(item => /^(check|tree)-f/.test(item.id)), []);
+    });
+
+    it('after two stall and resume cycles a pass gives back every round and removes every check item', async () => {
+      using repo = tempRepo('factory-gate-', CHECKS_OK);
+      const { flag, ws } = await stalledOnChecks(repo.root);
+      const caller = headlessRunCaller(repo.root);
+      resetModuleState();
+      await caller.call('factory_start', { resume: 'demo' });
+      await caller.call('factory_checks', {}).catch(() => {});
+      assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
+      resetModuleState();
+      await caller.call('factory_start', { resume: 'demo' });
+      writeFileSync(flag, '');
+      await caller.call('factory_checks', {});
+      const slice = readRun(ws, 'demo').slices[0];
+      assert.equal(slice?.fixRounds, 0);
+      assert.deepEqual(slice?.fixItems.filter(item => /^(check|tree)-f/.test(item.id)), []);
     });
 
     it('a red factory_checks then stalls the slice again and pauses the run', async () => {

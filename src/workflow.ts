@@ -736,7 +736,7 @@ export function resolveStall(ws: Workspace, run: Run, choice: 'continue' | 'paus
   slice.stalled = false;
   slice.roundLimit += ws.config.maxRounds;
   slice.fixRounds += 1;
-  if (slice.redChecks?.stalled) slice.redChecks = { rounds: slice.redChecks.rounds + 1, sha: slice.redChecks.sha };
+  if (slice.redChecks?.stalled) slice.redChecks = { files: slice.redChecks.files, rounds: slice.redChecks.rounds + 1, sha: slice.redChecks.sha };
   run.status = 'running';
   addEvent(run, 'stall-continue', `round limit raised to ${slice.roundLimit}`, slice);
 }

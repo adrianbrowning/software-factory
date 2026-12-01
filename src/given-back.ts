@@ -2,22 +2,31 @@
 import type { Slice, Run } from './run.ts';
 import { activeSlice, addEvent } from './run.ts';
 
+/** The fix files that red checks runs on one commit wrote: counted rounds, plus each stalled one (a state saved before `files` has at most one stalled file). */
+function redChecksFiles(red: Slice['redChecks']) {
+  return red === undefined ? 0 : (red.files ?? red.rounds + (red.stalled ? 1 : 0));
+}
+
 /** Records a red checks run on `sha`: the slice's redChecks counts it, or marks it `stalled` when the round was not counted. A run on another commit starts the count over. */
 export function markRedChecks(slice: Slice, sha: string, stalled: boolean) {
-  const before = slice.redChecks?.sha === sha ? slice.redChecks.rounds : 0;
-  slice.redChecks = stalled ? { rounds: before, sha, stalled: true } : { rounds: before + 1, sha };
+  const same = slice.redChecks?.sha === sha ? slice.redChecks : undefined;
+  const before = same?.rounds ?? 0;
+  const files = redChecksFiles(same) + 1;
+  slice.redChecks = stalled ? { files, rounds: before, sha, stalled: true } : { files, rounds: before + 1, sha };
 }
 
 /**
  * Called when checks pass on `sha`: when red checks runs on `sha` counted rounds, gives them back (fixRounds goes down
- * by their count, a `fix-rounds-given-back` event records it) and removes their check and tree fix items, which the
+ * by their count, a `fix-rounds-given-back` event records it) and removes the check and tree fix items of every red checks run on `sha` (also an uncounted stalled one), which the
  * pass resolves. fixFiles does not go down. Returns the count given back, 0 when none.
  */
 export function giveBackRounds(run: Run, slice: Slice, sha: string) {
-  const rounds = slice.redChecks?.sha === sha ? slice.redChecks.rounds : 0;
+  const red = slice.redChecks?.sha === sha ? slice.redChecks : undefined;
+  const rounds = red?.rounds ?? 0;
   if (rounds === 0) return 0;
   slice.fixRounds = Math.max(0, slice.fixRounds - rounds);
-  slice.fixItems = slice.fixItems.filter(item => !(item.round > slice.fixFiles - rounds && /^(check|tree)-f\d/.test(item.id)));
+  const files = redChecksFiles(red);
+  slice.fixItems = slice.fixItems.filter(item => !(item.round > slice.fixFiles - files && /^(check|tree)-f\d/.test(item.id)));
   addEvent(run, 'fix-rounds-given-back', `${rounds} on ${sha.slice(0, 12)}`, slice);
   return rounds;
 }
