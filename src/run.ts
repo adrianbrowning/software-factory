@@ -205,7 +205,7 @@ const reviewSchema = z.object({
   snapshot: text,
   /** Domains the orchestrator left out for this diff; every other domain must submit. */
   skipped: skippedDomainsSchema.default([]),
-  /** Set on a targeted review (see `Slice.targeting`): the review it follows and the new-side lines of the fix diff. Only observations are limited to these lines; blocking findings may be anywhere in the slice diff. `observationOnly` marks the review of an observation-only round (`Slice.targeting.observationOnly`), which keeps no observation at all. */
+  /** Set on a targeted review (see `Slice.targeting`): the review it follows and the new-side lines of the fix diff. Only observations are limited to these lines (or, with no line, to a changed file that has no hunk lines, for example a deleted file); blocking findings may be anywhere in the slice diff. `observationOnly` marks the review of an observation-only round (`Slice.targeting.observationOnly`), which keeps no observation at all. */
   targeted: z.object({ from: text, observationOnly: z.literal(true).optional(), lines: z.record(text, z.array(z.tuple([z.number().int().positive(), z.number().int().positive()]))) }).optional(),
   submissions: z.partialRecord(z.enum(REVIEW_DOMAINS), submissionSchema),
   validation: submissionSchema.optional(),
