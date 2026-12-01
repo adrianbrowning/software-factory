@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import os from 'node:os';
 import { join } from 'node:path';
 import { describe, it, mock } from 'node:test';
+import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
@@ -635,6 +637,71 @@ describe('checks and a host clock jump', () => {
     using jumps = tempDir('factory-jumps-');
     await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$`], async ws => {
       assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+    });
+  });
+});
+
+// os.loadavg and os.cpus are mocked process-wide, so these tests run alone, outside the concurrent suite above.
+describe('checks and host load evidence', () => {
+  const HOST = (label: string) =>
+    new RegExp(`^Host \\(${label}\\): 1-minute load average (\\d+\\.\\d\\d) at start, (\\d+\\.\\d\\d) at end, 8 CPUs; host CPU busy 50% over \\d+ms wall time$`, 'm');
+
+  /** loadavg grows by 0.25 per call from 1.00; each os.cpus() sample adds 50 busy and 50 idle ms, so every run is 50% busy. */
+  async function withHost(checks: string[], body: (ws: Workspace) => Promise<void>) {
+    let loads = 0;
+    let samples = 0;
+    const load = mock.method(os, 'loadavg', () => [1 + 0.25 * loads++, 0, 0]);
+    const cpus = mock.method(os, 'cpus', () => {
+      samples++;
+      return [{ model: 'x', speed: 1, times: { idle: 50 * samples, irq: 0, nice: 0, sys: 0, user: 50 * samples } }];
+    });
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      using ws = workspace({ checks });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      await body(ws);
+    } finally {
+      load.mock.restore();
+      cpus.mock.restore();
+      parallel.mock.restore();
+    }
+  }
+
+  it('puts a first-run and a deciding-run Host line in the fix file and the host text of a failed check that ran again', async () => {
+    await withHost(['exit 1'], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      const fix = readFileSync(result.fixPath, 'utf8');
+      const first = fix.match(HOST('first run'));
+      const deciding = fix.match(HOST('deciding run'));
+      assert.ok(first && deciding, fix);
+      assert.deepEqual(first.slice(1), ['1.00', '1.25']);
+      assert.deepEqual(deciding.slice(1), ['1.50', '1.75']);
+      assert.ok(fix.indexOf('Host (first run)') < fix.indexOf('Host (deciding run)') && fix.indexOf('Host (deciding run)') < fix.indexOf('### stdout'));
+      assert.equal(result.host, `- exit 1\n${first[0]}\n${deciding[0]}`);
+    });
+  });
+
+  it('gives a timed-out check, which ran once, only the deciding-run Host line', async () => {
+    await withHost(['sleep 5'], async ws => {
+      ws.config.checkTimeoutMs = 100;
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      const fix = readFileSync(result.fixPath, 'utf8');
+      assert.match(fix, HOST('deciding run'));
+      assert.doesNotMatch(fix, /Host \(first run\)/);
+      assert.match(result.host, /^- sleep 5\nHost \(deciding run\): /);
+    });
+  });
+
+  it('adds no Host text to a passing run', async () => {
+    await withHost(['true'], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(result.passed);
+      assert.doesNotMatch(result.summary.join('\n'), /Host/);
+      assert.doesNotMatch(readRun(ws, 'demo').events.map(event => event.detail).join('\n'), /Host/);
     });
   });
 });

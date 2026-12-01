@@ -1,7 +1,31 @@
 import { execFile, spawn } from 'node:child_process';
+import os from 'node:os';
 import { promisify } from 'node:util';
 
-export type CommandResult = { clockJumpMs: number; durationMs: number; exitCode: number; lastStream: 'stderr' | 'stdout' | undefined; stderr: string; stdout: string; timedOut: boolean };
+export type CommandResult = {
+  clockJumpMs: number;
+  cpuBusyPercent: number;
+  cpus: number;
+  durationMs: number;
+  exitCode: number;
+  lastStream: 'stderr' | 'stdout' | undefined;
+  loadEnd: number;
+  loadStart: number;
+  stderr: string;
+  stdout: string;
+  timedOut: boolean;
+};
+
+/** Busy (user + nice + sys + irq) and total CPU time, in ms, summed over all CPUs. */
+function cpuTimes() {
+  let busy = 0;
+  let total = 0;
+  for (const { times } of os.cpus()) {
+    busy += times.user + times.nice + times.sys + times.irq;
+    total += times.user + times.nice + times.sys + times.irq + times.idle;
+  }
+  return { busy, total };
+}
 
 /** Bytes kept per stream. The tail is kept because failure summaries print last. */
 const MAX_CAPTURE_BYTES = 1_000_000;
@@ -40,11 +64,14 @@ function hasNonWhitespaceByte(chunk: Buffer) {
 /**
  * Runs `command` through `sh -c` (with `env`, default the process environment) in its own process group, so a timeout or `signal` abort kills the whole tree.
  * `clockJumpMs` is the absolute difference between the command's wall-clock and monotonic elapsed times: a host sleep or clock change while it ran.
+ * `loadStart` and `loadEnd` are the host's 1-minute load average when the command started and ended, `cpus` the host CPU count, and `cpuBusyPercent` the whole-number share of host CPU time spent busy while it ran (all processes, not only the command).
  * `onStdout`, when given, is called synchronously with each stdout chunk after the chunk is recorded and lastStream is updated.
  */
 export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv, onStdout?: (chunk: Buffer) => void): Promise<CommandResult> {
   const started = Date.now();
   const startedMonotonic = performance.now();
+  const loadStart = os.loadavg()[0] ?? 0;
+  const cpuStart = cpuTimes();
   const { promise, resolve } = Promise.withResolvers<CommandResult>();
   const stdout = new Tail();
   const stderr = new Tail();
@@ -88,7 +115,22 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     clearTimeout(drain);
     signal?.removeEventListener('abort', stop);
     const wallMs = Date.now() - started;
-    resolve({ clockJumpMs: Math.round(Math.abs(wallMs - (performance.now() - startedMonotonic))), durationMs: wallMs, exitCode, lastStream, stderr: stderr.text() + extraError, stdout: stdout.text(), timedOut });
+    const cpuEnd = cpuTimes();
+    const totalDelta = cpuEnd.total - cpuStart.total;
+    const cpuBusyPercent = totalDelta > 0 ? Math.min(100, Math.max(0, Math.round(((cpuEnd.busy - cpuStart.busy) / totalDelta) * 100))) : 0;
+    resolve({
+      clockJumpMs: Math.round(Math.abs(wallMs - (performance.now() - startedMonotonic))),
+      cpuBusyPercent,
+      cpus: Math.max(1, os.availableParallelism()),
+      durationMs: wallMs,
+      exitCode,
+      lastStream,
+      loadEnd: os.loadavg()[0] ?? 0,
+      loadStart,
+      stderr: stderr.text() + extraError,
+      stdout: stdout.text(),
+      timedOut,
+    });
   };
   child.on('error', error => finish(127, error.message));
   child.on('exit', () => {
