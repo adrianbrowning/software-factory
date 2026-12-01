@@ -164,6 +164,25 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning'), /src\/x\.ts/);
     });
 
+    it('compares a run-edited file with the run base by compare hash: a comment-only difference is silent, a token change is listed', () => {
+      using repo = tree();
+      write(repo.root, 'src/x.ts', 'export const a = 1;\n');
+      const loaded = readPlugin(repo.root);
+      write(repo.root, 'src/x.ts', '/** doc */\nexport const a = 1; // note\n');
+      sh(repo.root, 'add', '-A');
+      sh(repo.root, 'commit', '-qm', 'base');
+      const base = sh(repo.root, 'rev-parse', 'HEAD');
+      write(repo.root, 'src/x.ts', 'export const a = 3;\n');
+      sh(repo.root, 'commit', '-qam', 'slice');
+      assert.equal(selfHostWarning(repo.root, loaded, base), undefined);
+      write(repo.root, 'src/x.ts', 'export const a = 2;\n');
+      sh(repo.root, 'commit', '-qam', 'base token');
+      const tokenBase = sh(repo.root, 'rev-parse', 'HEAD');
+      write(repo.root, 'src/x.ts', 'export const a = 4;\n');
+      sh(repo.root, 'commit', '-qam', 'slice 2');
+      assert.ok((selfHostWarning(repo.root, loaded, tokenBase) ?? assert.fail('no warning')).includes(`loaded copy differs from the run base ${tokenBase.slice(0, 7)}: src/x.ts`));
+    });
+
     it('gives no warning for a file the run edited when the loaded content equals the run base', () => {
       using repo = tree();
       write(repo.root, 'src/x.ts', 'A');
@@ -358,6 +377,15 @@ describe('self-host warning', () => {
     assert.doesNotMatch(await call('factory_start', { resume: 'demo' }), /Warning:/);
     assert.equal(warningsOf(repo.root, 'demo').length, 3);
     assert.equal(readRun(ws, 'demo').status, 'running');
+  });
+
+  it('factory_start gives no warning and records no event after a committed comment-only change to a src/ .ts file', async () => {
+    using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'src/index.ts': 'export const a = 1;\n' });
+    setLoadedPlugin(readPlugin(repo.root));
+    writeFileSync(join(repo.root, 'src/index.ts'), '// reworded\n/** doc */\nexport const a = 1;\n');
+    sh(repo.root, 'commit', '-qam', 'comment only');
+    assert.doesNotMatch(await session(repo.root, false).call('factory_start', { feature: 'demo', source: SOURCE }), /Warning:/);
+    assert.equal(warningsOf(repo.root, 'demo').length, 0);
   });
 
   it('factory_start in the loaded plugin checkout gives no warning while src/ and agents/ are unchanged, even when skills/ changed', async () => {
