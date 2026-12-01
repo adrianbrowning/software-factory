@@ -715,12 +715,12 @@ describe('checks and host load evidence', () => {
 // os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suites.
 describe('checks that time out while the host is overloaded', () => {
   /** os.loadavg answers `loads` in call order (a run reads it at its start and at its end), then repeats the last; the host has 8 CPUs. */
-  async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>) {
+  async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>, checkTimeoutMs = 100) {
     let calls = 0;
     const load = mock.method(os, 'loadavg', () => [loads[Math.min(calls++, loads.length - 1)] ?? 0, 0, 0]);
     const parallel = mock.method(os, 'availableParallelism', () => 8);
     try {
-      using ws = workspace({ checks, checkTimeoutMs: 100 });
+      using ws = workspace({ checks, checkTimeoutMs });
       await newRun(ws, [slice('Feature')]);
       await step(ws, run => nextSlice(ws, run));
       commit(ws, 'work.txt');
@@ -782,7 +782,7 @@ describe('checks that time out while the host is overloaded', () => {
       assert.ok(!result.passed);
       assert.ok(existsSync(result.fixPath));
       assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
-    });
+    }, 30_000);
   });
 
   it('refuses before any rerun and lists each overloaded check', async () => {

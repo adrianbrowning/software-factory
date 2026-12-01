@@ -211,7 +211,7 @@ describe('headless gates', () => {
       for (let round = 0; round < 3; round++) await call('factory_checks', {}).then(result => { last = JSON.stringify(result); }, error => { last = (error as Error).message; });
       assert.match(last, /Only a stall by red checks resumes: \/factory resume demo reruns the checks/);
       assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
-      await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
+      assert.equal(readRun(ws, 'demo').status, 'paused');
       return { call, flag, ws };
     }
 
@@ -372,6 +372,19 @@ describe('headless red checks keep the last fix round for review findings', () =
     assert.equal(run.slices[0]?.roundLimit, 1);
     assert.equal(run.slices[0]?.fixRounds, 1);
     assert.equal(run.slices[0]?.stalled, false);
+  });
+
+  it('with a roundLimit of 2 counts the first red checks run and keeps the last round on the second', async () => {
+    using repo = tempRepo('factory-gate-', CHECKS_OK);
+    const { call, ws } = await flagRun(repo.root, ' --max-rounds 2');
+    await redChecks(call, 1);
+    assert.equal(readRun(ws, 'demo').slices[0]?.roundLimit, 2);
+    assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+    await redChecks(call, 1);
+    const run = readRun(ws, 'demo');
+    assert.equal(run.slices[0]?.fixRounds, 1);
+    assert.equal(run.slices[0]?.stalled, true);
+    assert.match(run.events.filter(event => event.kind === 'pause').at(-1)?.detail ?? '', /the last fix round is kept for review findings/);
   });
 });
 
