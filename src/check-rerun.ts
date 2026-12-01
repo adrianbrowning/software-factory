@@ -1,6 +1,7 @@
 /** The rerun of a failed check: the targeted run of its failed test files, the whole-command run that decides, and the summary lines that describe them. */
 import type { CheckRun } from './check-log.ts';
-import { evidenceLine } from './evidence.ts';
+import { isAbsolute, relative, sep } from 'node:path';
+import { evidenceLine, redact } from './evidence.ts';
 import { type CommandResult, runShell } from './exec.ts';
 import type { Workspace } from './run.ts';
 
@@ -136,4 +137,22 @@ function hostLine(label: string, { cpuBusyPercent, cpus, durationMs, loadEnd, lo
 /** The Host lines of a failed check: its first run (when the check ran again) and the deciding run, as evidence of a load failure. */
 export function describeHost({ first, result }: CheckRun) {
   return [...(first === undefined ? [] : [hostLine('first run', first)]), hostLine('deciding run', result)].join('\n');
+}
+
+const MAX_OUTSIDE = 20;
+
+/**
+ * The `Failed test files the slice diff does not change:` list of a failed check, or '' when it is empty: the failed test
+ * files (failedTestFiles) of the check's first failed run that are not in `changed`, the slice diff's file names. A
+ * printed path that is absolute and lies under `root` is compared relative to `root`; any other path as printed. At most
+ * 20 files are listed, then a `- and <N> more` line.
+ */
+export function outsideDiffFiles({ first, result }: CheckRun, changed: ReadonlySet<string>, root: string) {
+  const outside = failedTestFiles(first ?? result).filter(file => {
+    const rel = isAbsolute(file) ? relative(root, file) : file;
+    return !changed.has(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? file : rel);
+  });
+  if (outside.length === 0) return '';
+  const rest = outside.length - MAX_OUTSIDE;
+  return `Failed test files the slice diff does not change:\n${outside.slice(0, MAX_OUTSIDE).map(file => `- ${redact(file)}`).join('\n')}${rest > 0 ? `\n- and ${rest} more` : ''}`;
 }

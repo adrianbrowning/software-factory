@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
@@ -703,5 +703,83 @@ describe('checks and host load evidence', () => {
       assert.doesNotMatch(result.summary.join('\n'), /Host/);
       assert.doesNotMatch(readRun(ws, 'demo').events.map(event => event.detail).join('\n'), /Host/);
     });
+  });
+});
+
+describe('checks list failed test files the slice diff does not change', { concurrency: 4 }, () => {
+  const HEADING = 'Failed test files the slice diff does not change:';
+  const failing = (...files: string[]) => `printf '${files.map(file => `FAIL ${file}\\n`).join('')}'; exit 1`;
+
+  async function redRun(checks: string[], overrides: { rerunFiles?: Record<string, string> } = {}) {
+    using ws = workspace({ checks, ...overrides });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    return { fix: readFileSync(result.fixPath, 'utf8'), result, rounds: readRun(ws, 'demo').slices[0]?.fixRounds };
+  }
+
+  it('lists only the failed file the diff does not change, in the fix file and the reply text', async () => {
+    const { fix, result, rounds } = await redRun([failing('work.txt', 'other.test.ts')]);
+    assert.match(fix, new RegExp(`${HEADING}\\n- other\\.test\\.ts\\n`));
+    assert.doesNotMatch(fix, /- work\.txt/);
+    assert.equal(result.outside, `- ${failing('work.txt', 'other.test.ts')}\n${HEADING}\n- other.test.ts`);
+    assert.equal(rounds, 1);
+  });
+
+  it('compares an absolute path under the repository root after making it relative, and other paths as printed', async () => {
+    // The check runs in the repository root, so $PWD/work.txt is the absolute path of a changed file.
+    const { fix } = await redRun(["printf 'FAIL %s/work.txt\\nFAIL /elsewhere/x.test.ts\\n' \"$PWD\"; exit 1"]);
+    assert.ok(fix.includes(`${HEADING}\n- /elsewhere/x.test.ts\n`), fix);
+  });
+
+  it('does not list a changed file whose name is non-ASCII or starts with two dots, and redacts a listed token', async () => {
+    using ws = workspace({ checks: ["printf 'FAIL %s/..fx/t.test.ts\\nFAIL ünï.test.ts\\nFAIL ghp_abcdefghijklmnopqrstuvwxyz0123456789\\n' \"$PWD\"; exit 1"] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    mkdirSync(join(ws.root, '..fx'));
+    commit(ws, '..fx/t.test.ts');
+    commit(ws, 'ünï.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    const fix = readFileSync(result.fixPath, 'utf8');
+    assert.ok(fix.includes(`${HEADING}\n- `), fix);
+    const list = fix.slice(fix.indexOf(HEADING), fix.indexOf('### stdout'));
+    assert.doesNotMatch(list, /fx\/t\.test|ünï/);
+    assert.doesNotMatch(list, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/);
+  });
+
+  it('lists them for a check with no rerunFiles template', async () => {
+    const { fix } = await redRun([failing('other.test.ts')], { rerunFiles: {} });
+    assert.ok(fix.includes(`${HEADING}\n- other.test.ts`));
+  });
+
+  it('lists the first run files, not the deciding rerun files, for a check with a rerunFiles template', async () => {
+    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran');
+    try {
+      const command = `if [ -e '${marker}' ]; then printf 'FAIL second.test.ts\\n'; else touch '${marker}'; printf 'FAIL first.test.ts\\n'; fi; exit 1`;
+      const { fix } = await redRun([command], { rerunFiles: { [command]: 'exit 1 # {files}' } });
+      assert.ok(fix.includes(`${HEADING}\n- first.test.ts\n`), fix);
+      assert.ok(!fix.includes('- second.test.ts'), fix);
+    } finally {
+      rmSync(dirname(marker), { recursive: true, force: true });
+    }
+  });
+
+  it('caps the list at 20 files with an "and N more" line', async () => {
+    const files = Array.from({ length: 21 }, (_, index) => `t${String(index).padStart(2, '0')}.test.ts`);
+    const { fix } = await redRun([failing(...files)]);
+    assert.ok(fix.includes(`- ${files[19]}\n- and 1 more`));
+    assert.ok(!fix.includes(`- ${files[20]}`));
+  });
+
+  it('has no such line when no file is parsed or every parsed file is changed', async () => {
+    const none = await redRun(['exit 1']);
+    assert.doesNotMatch(none.fix, new RegExp(HEADING));
+    assert.equal(none.result.outside, '');
+    const changed = await redRun([failing('work.txt')]);
+    assert.doesNotMatch(changed.fix, new RegExp(HEADING));
+    assert.equal(changed.result.outside, '');
   });
 });

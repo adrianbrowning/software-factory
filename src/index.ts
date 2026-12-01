@@ -490,7 +490,8 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       }
       const stall = result.stalled ? await decideStall(ctx, ws, feature, 'checks') : '';
       const host = result.host === '' ? '' : `\nHost load of each failed check:\n${result.host}`;
-      return reply(`Checks failed.\n${summary}${host}\n${work}${unchanged}${flagged}${newChecks}\nFix file: ${result.fixPath}${stall}\nNext: ${nextAction(readRun(ws, feature))}`);
+      const outside = result.outside === '' ? '' : `\n${result.outside}`;
+      return reply(`Checks failed.\n${summary}${host}${outside}\n${work}${unchanged}${flagged}${newChecks}\nFix file: ${result.fixPath}${stall}\nNext: ${nextAction(readRun(ws, feature))}`);
     },
   });
 

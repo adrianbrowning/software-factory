@@ -6,7 +6,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { describeCheck, describeHost, rerunFailedChecks } from './check-rerun.ts';
+import { describeCheck, describeHost, outsideDiffFiles, rerunFailedChecks } from './check-rerun.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
 import { CARRIED_HERE, renderKnownObservations } from './ledger.ts';
@@ -233,10 +233,13 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
     return { commits, report, unaccounted, unchanged, ...(await passChecks(ws, run, slice, sha, summary, false, logs)) };
   }
 
-  const records: FixRecord[] = failed.map(entry => {
+  const changed = new Set((await git(ws.root, 'diff', '--name-only', '-z', `${slice.parentBranch}...HEAD`)).split('\0').filter(Boolean));
+  const outside = failed.map(entry => ({ command: entry.command, list: outsideDiffFiles(entry, changed, ws.root) }));
+  const records: FixRecord[] = failed.map((entry, index) => {
     const { result } = entry;
     const described = describeCheck(entry);
-    const section = `## ${described}\n\n${describeHost(entry)}\n\n### stdout\n\n\`\`\`\n${evidence(result.stdout)}\n\`\`\`\n\n### stderr\n\n\`\`\`\n${evidence(result.stderr)}\n\`\`\``;
+    const list = outside[index]?.list ?? '';
+    const section = `## ${described}\n\n${describeHost(entry)}\n\n${list === '' ? '' : `${list}\n\n`}### stdout\n\n\`\`\`\n${evidence(result.stdout)}\n\`\`\`\n\n### stderr\n\n\`\`\`\n${evidence(result.stderr)}\n\`\`\``;
     return { item: { kind: 'check', summary: described }, section };
   });
   if (dirty !== '') {
@@ -252,7 +255,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
     slice,
   );
   const host = failed.map(entry => `- ${entry.command}\n${describeHost(entry)}`).join('\n');
-  return { commits, host, passed: false as const, report, sha, summary, unaccounted, unchanged, ...requestFix(ws, run, slice, sha, records) };
+  const outsideText = outside.filter(({ list }) => list !== '').map(({ command, list }) => `- ${command}\n${list}`).join('\n');
+  return { commits, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...requestFix(ws, run, slice, sha, records) };
 }
 
 /** Moves the slice to review with check `results` passed on `sha`. `reused` marks stored results that stand, when no check ran. */
