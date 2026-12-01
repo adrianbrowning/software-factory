@@ -615,10 +615,23 @@ export function activeSlice(run: Run) {
   return run.slices.find(slice => slice.status === 'active');
 }
 
+/**
+ * True when every fix item of the slice's latest fix round (the items whose round equals `fixFiles`) is a check or
+ * tree item, so a red factory_checks run stalled it. A headless resume reruns the checks of such a stall.
+ */
+export function stalledOnRedChecks(slice: Slice) {
+  const latest = slice.fixItems.filter(item => item.round === slice.fixFiles);
+  return latest.length > 0 && latest.every(item => /^(check|tree)-f\d/.test(item.id));
+}
+
 /** The one explanation every reply gives for a slice that used up its fix budget. */
 export function stallNotice(run: Run, slice: Slice) {
-  if (run.mode === 'headless') return `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds. A headless run cannot raise it, so the run does not continue past this slice. Only a stall by red checks resumes: /factory resume ${run.feature} reruns the checks on the same commit without raising the budget.`;
-  return `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds. Tell the user that /factory resume ${run.feature} asks whether to raise it and resume.`;
+  const base = `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds.`;
+  if (run.mode === 'headless') {
+    const resume = stalledOnRedChecks(slice) ? ` Only a stall by red checks resumes: /factory resume ${run.feature} reruns the checks on the same commit without raising the budget.` : '';
+    return `${base} A headless run cannot raise it, so the run does not continue past this slice.${resume}`;
+  }
+  return `${base} Tell the user that /factory resume ${run.feature} asks whether to raise it and resume.`;
 }
 
 /** Throws the stall notice when the active slice used up its fix budget. */

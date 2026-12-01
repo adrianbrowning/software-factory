@@ -1,6 +1,6 @@
 /** Fix rounds that red factory_checks runs counted and a pass on the same commit gives back. */
 import type { Slice, Run } from './run.ts';
-import { activeSlice, addEvent } from './run.ts';
+import { activeSlice, addEvent, stalledOnRedChecks } from './run.ts';
 
 /** The fix files that red checks runs on one commit wrote: counted rounds, plus each stalled one (a state saved before `files` has at most one stalled file). */
 function redChecksFiles(red: Slice['redChecks']) {
@@ -30,15 +30,6 @@ export function giveBackRounds(run: Run, slice: Slice, sha: string) {
   slice.fixRounds = Math.max(0, slice.fixRounds - red.rounds);
   addEvent(run, 'fix-rounds-given-back', `${red.rounds} on ${sha.slice(0, 12)}`, slice);
   return red.rounds;
-}
-
-/**
- * True when every fix item of the slice's latest fix round (the items whose round equals `fixFiles`) is a check or
- * tree item, so a red factory_checks run stalled it. A headless resume reruns the checks of such a stall.
- */
-export function stalledOnRedChecks(slice: Slice) {
-  const latest = slice.fixItems.filter(item => item.round === slice.fixFiles);
-  return latest.length > 0 && latest.every(item => /^(check|tree)-f\d/.test(item.id));
 }
 
 /**

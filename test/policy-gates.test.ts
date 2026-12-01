@@ -188,6 +188,20 @@ describe('headless gates', () => {
     assert.equal(run.status, 'paused');
   });
 
+  it('resume: auto on a headless run stalled by factory_reopen refuses, since the headless fix budget is fixed', async () => {
+    using repo = tempRepo('factory-gate-', CHECKS_OK);
+    const { call, ws } = await headlessRun(repo.root, 'done', { resume: 'auto' });
+    await withRun(ws, 'demo', run => {
+      const first = run.slices[0] ?? assert.fail('no slice');
+      first.fixRounds = first.roundLimit;
+    });
+    await call('factory_reopen', { reason: 'bug', slice: '01' });
+    assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
+    resetModuleState();
+    await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), /fixed at 3 rounds/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
+  });
+
   describe('resume of a headless run stalled on red checks', () => {
     /** A headless run whose only check needs a flag file, stalled by four red checks runs and paused; `flag` is created by the test to turn the check green on the same commit. */
     async function stalledOnChecks(root: string) {

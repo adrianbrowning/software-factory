@@ -28,6 +28,7 @@ import {
   sliceInputSchema,
   statePath,
   ticketPath,
+  stalledOnRedChecks,
   stallNotice,
   withRun,
   type Workspace,
@@ -68,7 +69,6 @@ import {
   startRun,
   summarize,
 } from './workflow.ts';
-import { stalledOnRedChecks } from './given-back.ts';
 import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
 import { sourceInputSchema } from './source.ts';
 
