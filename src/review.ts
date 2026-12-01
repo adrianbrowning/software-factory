@@ -333,7 +333,8 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
  * names them; `skip` leaves out further domains the diff gives nothing to review, each with a reason. The required
  * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
  * every domain that review ran, required ones included, and when none is left opens no review (the reply has
- * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review).
+ * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review). That limit holds
+ * only while the slice has no unresolved items and no pending fix items; otherwise every domain runs.
  */
 export async function startReview(ws: Workspace, run: Run, skip: unknown = [], keep: unknown = []) {
   const slice = requireActive(run);
@@ -345,8 +346,8 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   if (!outdated && !fullAfterTargeted && (slice.phase !== 'review' || slice.checked === undefined)) throw new Error('Checks must pass first: call factory_checks.');
   const guarded = await requireOnBranchClean(ws.root, slice, 'Review needs committed work');
   if (outdated) reopenReview(run, slice);
-  // A targeted review accepted unresolved keeps blocking findings on record (slice.unresolved) that only a full review of every domain can re-check, so it limits nothing.
-  const targetedGreen = fullAfterTargeted && (slice.unresolved ?? []).length === 0 ? slice.review : undefined;
+  // A targeted review accepted unresolved keeps blocking findings on record (slice.unresolved) that only a full review of every domain can re-check, so it limits nothing. A pending fix item (slice.fixItems) needs the scope reviewer's verdict, which a limited review would skip when the targeted green ran scope, so that review runs every domain too.
+  const targetedGreen = fullAfterTargeted && (slice.unresolved ?? []).length === 0 && slice.fixItems.length === 0 ? slice.review : undefined;
   const targeting = fullAfterTargeted ? undefined : slice.targeting;
   const checked = slice.checked;
   if (checked === undefined || guarded !== checked.sha) {

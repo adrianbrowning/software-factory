@@ -154,6 +154,8 @@ describe('implementer report records fixed observations', { concurrency: 4 }, ()
     assert.deepEqual(state(ws).slice.fixItems.map(item => item.id), [OBSERVATION]);
     const opened = await step(ws, run => startReview(ws, run));
     assert.match(fixItems(opened.dataFile), /thermo-naming/);
+    assert.doesNotMatch(readFileSync(opened.dataFile, 'utf8'), /LIMITED FULL REVIEW/);
+    assert.ok(opened.domains.includes('scope') && opened.domains.includes('bug'));
   });
 
   it('adds the fix item when the branch moved past the green commit, and the next review lists it', async () => {
