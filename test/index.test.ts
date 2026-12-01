@@ -1573,7 +1573,7 @@ describe('used-up fix budget', () => {
     const shown = noteText(redact(note));
     assert.ok((asked[0] ?? '').includes(`- Note: ${shown}\n`));
     assert.doesNotMatch(asked[0] ?? '', /\.\.\.\[truncated\]|ghp_/);
-    assert.ok((readRun(ws, 'demo').waiting[0] ?? '').includes(shown));
+    assert.deepEqual(readRun(ws, 'demo').waiting.map(item => (typeof item === 'object' && item.kind === 'note' ? item.note : undefined)), [redact(note)]);
   });
 
   it('ends the factory_carry dialog with the file holding the whole note, and its line and character counts', async () => {

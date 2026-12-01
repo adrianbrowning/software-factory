@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { readRun, ticketPath, type Workspace } from '../src/run.ts';
+import { forgetRun, readRun, statePath, ticketPath, type Workspace } from '../src/run.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { carryObservations } from '../src/observations.ts';
-import { addFollowUp, applyReslice, nextAction, nextSlice, pauseRun, planReslice, resolveStall } from '../src/workflow.ts';
+import { addFollowUp, summarize, applyReslice, nextAction, nextSlice, pauseRun, planReslice, resolveStall } from '../src/workflow.ts';
 import { parseRetro, recordRetro } from '../src/retro.ts';
 import { commit, finding, green, newRun, review, sh, slice, step, workspace } from './helpers.ts';
 
@@ -24,8 +24,9 @@ describe('slice loop gates: queued follow-up work', { concurrency: 4 }, () => {
     const after = readRun(ws, 'demo');
     assert.deepEqual(after.slices.map(item => ({ ...item, unplaced: [] })), before.slices.map(item => ({ ...item, unplaced: [] })), 'no slice changes');
     assert.equal(after.waiting.length, 2);
-    assert.equal(after.waiting[0], '### From green review 01-r1 of slice 01 "Feature"\n\nAlso log the parse time.\n\nCarried keys: (none)');
-    assert.match(after.waiting[1] ?? '', /^### From green review 01-r1 of slice 01 "Feature"\n\n#### \[observation\] thermo-naming/);
+    assert.deepEqual(after.waiting[0], { green: true, kind: 'note', note: 'Also log the parse time.', review: '01-r1', sliceId: '01', sliceTitle: 'Feature' });
+    const second = after.waiting[1];
+    assert.ok(typeof second === 'object' && second.kind === 'observation' && second.finding.id === 'thermo-naming');
     await step(ws, run => completeSlice(ws, run));
     assert.equal(nextAction(readRun(ws, 'demo')), 'Call factory_next to start the next slice.', 'a pending slice comes before the follow-up');
   });
@@ -49,12 +50,30 @@ describe('slice loop gates: queued follow-up work', { concurrency: 4 }, () => {
     using ws = workspace({ maxRounds: 2 });
     await queuedRun(ws);
     await step(ws, run => completeSlice(ws, run));
+    const queued = readRun(ws, 'demo').waiting;
     const added = await step(ws, run => addFollowUp(ws, run, followUp));
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.waiting, []);
-    assert.equal(run.slices[1]?.carried.length, 2);
+    assert.deepEqual(run.slices[1]?.carried, queued, 'the records move unchanged');
     const ticket = readFileSync(ticketPath(ws, 'demo', added), 'utf8');
     assert.match(ticket, /## Carried-in work[\s\S]*Also log the parse time\.[\s\S]*#### \[observation\] thermo-naming/);
+  });
+
+  it('moves a legacy waiting string into the follow-up ticket verbatim', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await queuedRun(ws);
+    await step(ws, run => completeSlice(ws, run));
+    const legacy = '### From green review 01-r1 of slice 01 "Feature"\n\nOld text.\n\nCarried keys: (none)';
+    const path = statePath(ws, 'demo');
+    const state = JSON.parse(readFileSync(path, 'utf8'));
+    state.waiting = [legacy];
+    writeFileSync(path, JSON.stringify(state));
+    forgetRun(ws, 'demo');
+    assert.deepEqual(readRun(ws, 'demo').waiting, [legacy]);
+    assert.deepEqual(summarize(ws, readRun(ws, 'demo')).waiting, [legacy], 'factory_status shows it verbatim');
+    const added = await step(ws, run => addFollowUp(ws, run, followUp));
+    assert.deepEqual(readRun(ws, 'demo').slices[1]?.carried, [legacy]);
+    assert.ok(readFileSync(ticketPath(ws, 'demo', added), 'utf8').includes(`${legacy}\n`));
   });
 
   it('points nextAction to factory_follow_up only while items wait and no slice is pending', async () => {

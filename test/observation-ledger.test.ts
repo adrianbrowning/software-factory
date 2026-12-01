@@ -7,7 +7,7 @@ import { resetModuleState } from '../src/index.ts';
 import { findingLocation, renderKnownObservations } from '../src/ledger.ts';
 import { renderedObservation } from '../src/legacy-observations.ts';
 import { type Finding, forgetRun, type ObservationEntry, readRun, REVIEW_DOMAINS, statePath, ticketPath, withRun, type Workspace } from '../src/run.ts';
-import { renderFinding } from '../src/finding-text.ts';
+import { renderCarriedItem, renderFinding } from '../src/finding-text.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
 import { commit, finding, renderedCarried, review, slice, tempRepo } from './helpers.ts';
@@ -718,6 +718,7 @@ describe('observation ledger', () => {
       (state.slices as { carried: unknown }[]).forEach((saved, at) => {
         saved.carried = renderedCarried(run, run.slices[at] ?? assert.fail('no slice'));
       });
+      state.waiting = run.waiting.map(item => renderCarriedItem(item, run.decisions));
       delete state.observations;
       state.carriedObservations = carried;
       edit(state);

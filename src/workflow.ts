@@ -559,7 +559,7 @@ export function planFollowUp(ws: Workspace, run: Run, proposed: AppendInput) {
 /**
  * Adds one slice on top of the stack, blocked by every existing slice, for work the user wants after the earlier
  * slices are done (for example a non-blocking review observation). Every item waiting on the run (factory_carry
- * `to: "end"`) goes into its ticket as carried-in work, and the queue empties. The done slices and their PRs stay as
+ * `to: "end"`, factory_place's end placement) moves, unchanged, into the slice's `carried` list (records; a string is the legacy form) and shows in its ticket as carried-in work, and the queue empties. The done slices and their PRs stay as
  * reviewed. A done run runs again and needs a new retro before submit.
  */
 export function addFollowUp(ws: Workspace, run: Run, proposed: AppendInput) {
@@ -994,6 +994,6 @@ export function summarize(ws: Workspace, run: Run) {
     source: { kind: run.source.kind, ref: run.source.ref, related: run.source.related, title: run.source.title },
     status: run.status,
     /** Carried items waiting for the next factory_follow_up slice (factory_carry `to: "end"`). */
-    waiting: run.waiting,
+    waiting: run.waiting.map(item => renderCarriedItem(item, run.decisions)),
   };
 }
