@@ -369,3 +369,119 @@ describe('targeted re-review in other flows', () => {
     assert.doesNotMatch(readFileSync(next.details?.dataFile ?? assert.fail('no data file'), 'utf8'), /## TARGETED REVIEW/);
   });
 });
+
+describe('review of an observation-only round', () => {
+  /** A full green review that kept the thermo-naming observation, a fix round for it, and the opened targeted review. */
+  async function observationRound(root: string, decide = false) {
+    const parts = await setup(root);
+    const { call, finish, open, ws } = parts;
+    if (decide) await call('factory_decide', { decisions: ['Keep it tidy.'] });
+    const full = await open({ skip: [] });
+    await finish(full.domains, [finding('thermo', 'observation', 'naming')], ['thermo-naming']);
+    await call('factory_fix', { observations: ['thermo-naming'], reason: 'tidy' });
+    commit(ws, 'tidy.txt', 'a\nb\n');
+    await call('factory_checks', {});
+    return { ...parts, full, targeted: await open() };
+  }
+  /** Every domain of the review submits `findings` of its own; scope's verdict for each fix item is `status`. */
+  async function submitAll(parts: Awaited<ReturnType<typeof observationRound>>, findings: Finding[], status = 'fixed') {
+    const { call, targeted, ws } = parts;
+    for (const domain of targeted.domains) {
+      const fixItems = readRun(ws, 'demo').slices[0]?.fixItems.map(item => ({ id: item.id, reason: 'checked against the diff', status }));
+      await call('factory_review_submit', { domain, findings: findings.filter(item => item.domain === domain), reviewId: targeted.reviewId, ...(domain === 'scope' ? { fixItems } : {}) }, 'factory-reviewer');
+    }
+  }
+  const validate = (parts: Awaited<ReturnType<typeof observationRound>>, input: Record<string, unknown>) =>
+    parts.call('factory_review_validate', { dropped: [], keep: [], reviewId: parts.targeted.reviewId, ...input }, 'factory-review-validator');
+  const KEEPS_NONE = /observation-only round's review keeps no observations/;
+
+  it('refuses keeping an observation on a fix diff line or outside it, and downgrading a high finding, each naming its id', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root);
+    const inside = { ...finding('bug', 'observation', 'inside'), path: 'tidy.txt' };
+    const outside = finding('bug', 'observation', 'outside');
+    const high = finding('bug', 'high', 'old');
+    await submitAll(parts, [inside, outside, high]);
+    await assert.rejects(validate(parts, { dropped: [{ id: outside.id, reason: 'x' }, { id: high.id, reason: 'x' }], keep: [inside.id] }), new RegExp(`${KEEPS_NONE.source}[\\s\\S]*bug-inside`));
+    await assert.rejects(validate(parts, { dropped: [{ id: inside.id, reason: 'x' }, { id: high.id, reason: 'x' }], keep: [outside.id] }), new RegExp(`${KEEPS_NONE.source}[\\s\\S]*bug-outside`));
+    await assert.rejects(
+      validate(parts, { downgrade: [{ id: high.id, reason: 'minor' }], dropped: [{ id: inside.id, reason: 'x' }, { id: outside.id, reason: 'x' }] }),
+      new RegExp(`${KEEPS_NONE.source}[\\s\\S]*bug-old`),
+    );
+  });
+
+  it('accepts dropping every observation as `observation-only round`, records green, and places none of them', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root);
+    const { call, targeted, ws } = parts;
+    const inside = { ...finding('bug', 'observation', 'inside'), path: 'tidy.txt' };
+    const outside = finding('bug', 'observation', 'outside');
+    await submitAll(parts, [inside, outside]);
+    const dropped = [inside, outside].map(item => ({ id: item.id, reason: 'observation-only round' }));
+    await validate(parts, { dropped });
+    assert.match((await call('factory_review_record', {})).content[0]?.text ?? '', /Review is green/);
+    const run = readRun(ws, 'demo');
+    assert.deepEqual(run.slices[0]?.unplaced.map(item => item.finding.id), []);
+    assert.ok(!JSON.stringify(run.observations ?? []).includes('bug-inside') && !JSON.stringify(run.observations ?? []).includes('bug-outside'));
+    const recorded = JSON.parse(readFileSync(`${dirOf(targeted.dataFile)}/review.json`, 'utf8')) as { dropped: unknown };
+    assert.deepEqual(recorded.dropped, dropped);
+  });
+
+  it('accepts an observation escalated to high, which blocks, and keeps a high finding outside the fix diff blocking', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root, true);
+    const { call, ws } = parts;
+    const escalated = { ...finding('bug', 'observation', 'esc'), path: 'tidy.txt' };
+    await submitAll(parts, [escalated]);
+    await validate(parts, { escalate: [{ decision: 1, id: escalated.id, reason: 'breaks decision 1' }] });
+    assert.match((await call('factory_review_record', {})).content[0]?.text ?? '', /1 blocking findings/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.phase, 'fix');
+  });
+
+  it('blocks on a high finding outside the fix diff', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root);
+    const { call, ws } = parts;
+    const high = finding('bug', 'high', 'old');
+    await submitAll(parts, [high]);
+    await validate(parts, { keep: [high.id] });
+    assert.match((await call('factory_review_record', {})).content[0]?.text ?? '', /1 blocking findings/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.phase, 'fix');
+  });
+
+  it('lets the scope verdict decide each fix item: an item left open blocks and is in the fix file', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root);
+    const { call, ws } = parts;
+    await submitAll(parts, [], 'open');
+    await validate(parts, {});
+    const text = (await call('factory_review_record', {})).content[0]?.text ?? '';
+    assert.match(text, /1 open fix items/);
+    assert.match(readFileSync(readRun(ws, 'demo').slices[0]?.fixPath ?? assert.fail('no fix file'), 'utf8'), /thermo-naming/);
+  });
+
+  it('validates a review whose stored targeted record has no observation-only marker under the fix-diff-line rule', async () => {
+    using dir = repo();
+    const parts = await observationRound(dir.root);
+    const { call, ws } = parts;
+    await withRun(ws, 'demo', run => {
+      delete run.slices[0]!.review!.targeted!.observationOnly;
+    });
+    const inside = { ...finding('bug', 'observation', 'inside'), path: 'tidy.txt' };
+    await submitAll(parts, [inside]);
+    await validate(parts, { keep: [inside.id] });
+    assert.match((await call('factory_review_record', {})).content[0]?.text ?? '', /Review is green/);
+  });
+
+  it('words the data file: no observations, a scope verdict per fix item, and the fix item text for other domains', async () => {
+    using dir = repo();
+    const { targeted } = await observationRound(dir.root);
+    const data = readFileSync(targeted.dataFile, 'utf8');
+    const section = targetedSection(targeted.dataFile);
+    assert.match(section, /Report no observations, only blocking findings anywhere in the slice diff; the scope reviewer gives a verdict for each fix item; the validator drops every observation with the reason `observation-only round`\./);
+    assert.doesNotMatch(section, /Report an observation only on a line the fix changed/);
+    assert.match(data, /Another domain reports a fix item's remaining problem only at critical or high severity; the scope verdict decides the item\./);
+  });
+});
+
+const dirOf = (file: string) => file.slice(0, file.lastIndexOf('/'));

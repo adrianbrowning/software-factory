@@ -54,7 +54,7 @@ import { domainFile, escalatedDecision, findingRecord, keptFindings, readRecorde
 import { fixAfterGreen } from './observations.ts';
 import { collectObservations, placeDefaults } from './place.ts';
 import { TEST_PATH } from './test-paths.ts';
-import { changedLines, changedPaths, renderChangedLines, targetedReview } from './targeted.ts';
+import { changedLines, changedPaths, refusedObservations, renderChangedLines, targetedReview } from './targeted.ts';
 import { clearReport, remapReportShas, reportListsCommit, storedBehaviors, storedReport, unaccountedFixItems } from './report.ts';
 import { head, ownCommits, porcelain, requireOnBranchClean, snapshot } from './repo.ts';
 import {
@@ -362,7 +362,7 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const listed =
     fixItems.length === 0
       ? 'None.'
-      : `The fix rounds since the last recorded review asked the implementer to fix these items, and the implementer has since committed. The scope reviewer gives each item a verdict in fixItems of factory_review_submit: fixed, not-a-defect, waived, or open. Check each item against the diff and the code, not the implementer's claims: not-a-defect needs evidence from the diff or code, waived needs a recorded decision, and an item left open blocks the slice and carries into the next round. Every other domain checks whether the code still has each problem in its domain, and reports one that remains as a finding under the same id.\n\n${UNTRUSTED_NOTE}\n\n${fixItems.join('\n')}`;
+      : `The fix rounds since the last recorded review asked the implementer to fix these items, and the implementer has since committed.${targeting?.observationOnly === true ? ' Another domain reports a fix item\'s remaining problem only at critical or high severity; the scope verdict decides the item.' : ''} The scope reviewer gives each item a verdict in fixItems of factory_review_submit: fixed, not-a-defect, waived, or open. Check each item against the diff and the code, not the implementer's claims: not-a-defect needs evidence from the diff or code, waived needs a recorded decision, and an item left open blocks the slice and carries into the next round. Every other domain checks whether the code still has each problem in its domain, and reports one that remains as a finding under the same id.\n\n${UNTRUSTED_NOTE}\n\n${fixItems.join('\n')}`;
   // Light review: a targeted review runs only the blocking domains plus the required ones; a Record deferred items slice runs exactly bug, scope and comments.
   const light =
     targeting !== undefined
@@ -523,7 +523,7 @@ export function readDomainFindings(ws: Workspace, run: Run, reviewId: string) {
  * except that an escalated finding counts as high). A finding whose `decision` field is set can be downgraded only when its downgrade entry gives `decisionMatch`. A blocking finding that cites an autonomous decision may be dropped only as a
  * duplicate of a finding that stays blocking (kept at critical or high, or escalated) and cites the same decision.
  */
-function checkCoverage(findings: Finding[], validation: Validation, decisionCount: number, decisions: Decision[], fixLines?: Record<string, [number, number][]>) {
+function checkCoverage(findings: Finding[], validation: Validation, decisionCount: number, decisions: Decision[], targeted?: NonNullable<Slice['review']>['targeted']) {
   const downgraded = validation.downgrade.map(entry => entry.id);
   const escalated = validation.escalate.map(entry => entry.id);
   const retained = [...validation.keep, ...downgraded, ...escalated];
@@ -534,18 +534,8 @@ function checkCoverage(findings: Finding[], validation: Validation, decisionCoun
   if (new Set(decided).size !== decided.length) throw new Error('A finding id appears twice across keep, downgrade, escalate, and dropped.');
   const undecided = [...byId.keys()].filter(id => !decided.includes(id));
   if (undecided.length > 0) throw new Error(`Keep, downgrade, escalate, or drop every finding. Undecided: ${undecided.join(', ')}`);
-  if (fixLines !== undefined) {
-    // A targeted review keeps observations only on the lines the fix changed; a downgraded finding becomes one.
-    const outside = [...validation.keep, ...downgraded].filter(id => {
-      const finding = byId.get(id);
-      if (finding === undefined || (finding.severity !== 'observation' && !downgraded.includes(id))) return false;
-      const { line } = finding;
-      const ranges = Object.hasOwn(fixLines, finding.path) ? fixLines[finding.path] : undefined;
-      if (line === undefined) return ranges === undefined || ranges.length > 0;
-      return !(ranges ?? []).some(([start, end]) => line >= start && line <= end);
-    });
-    if (outside.length > 0) throw new Error(`Observations outside the fix diff are dropped in a targeted review (blocking findings stay): ${outside.join(', ')}`);
-  }
+  const refusal = targeted === undefined ? undefined : refusedObservations(byId, validation.keep, downgraded, targeted);
+  if (refusal !== undefined) throw new Error(refusal);
   const uncategorised = validation.downgrade.filter(entry => entry.category === undefined && byId.get(entry.id)?.category === undefined).map(entry => entry.id);
   if (uncategorised.length > 0) {
     throw new Error(`A downgraded finding becomes an observation, which needs a category: set \`category\` on the downgrade entry of ${uncategorised.join(', ')}.`);
@@ -620,7 +610,7 @@ export function submitValidation(
   const { findings, missing } = readDomainFindings(ws, run, input.reviewId);
   if (missing.length > 0) throw new Error(`Domains not submitted yet: ${missing.join(', ')}`);
   const validation = validationSchema.parse({ downgrade: input.downgrade, dropped: input.dropped, escalate: input.escalate, fixWarnings: input.fixWarnings, keep: input.keep });
-  checkCoverage(findings, validation, review.decisions, run.decisions, review.targeted?.lines);
+  checkCoverage(findings, validation, review.decisions, run.decisions, review.targeted);
   const content = `${JSON.stringify(validation, null, 2)}\n`;
   writeAtomic(validationFile(ws, run, input.reviewId), content);
   review.validation = { agentId: input.agentId, ...(previous === undefined ? {} : { amended: true }), hash: sha256(content) };
@@ -669,7 +659,7 @@ export async function recordReview(ws: Workspace, run: Run): Promise<RecordedRev
   const raw = readRecorded(validationFile(ws, run, review.id), review.validation);
   if (raw === undefined) throw new Error('The validator has not submitted. Spawn factory-review-validator.');
   const validation = validationSchema.parse(raw);
-  checkCoverage(findings, validation, review.decisions, run.decisions, review.targeted?.lines);
+  checkCoverage(findings, validation, review.decisions, run.decisions, review.targeted);
   if ((await snapshot(ws.root)) !== review.snapshot) {
     dropPass(slice, 'checks');
     addEvent(run, 'review-invalidated', `${review.id}: repository changed during review`, slice);
