@@ -666,7 +666,7 @@ export function standingChecks(slice: Slice, sha: string) {
   return checked?.sha === sha && hasPass(slice) ? checked : undefined;
 }
 
-/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with, except while an observation-only round is under way (`targeting.observationOnly`): that round does not recheck them, so they stay on record until its targeted review. */
+/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with, except while an observation-only round is under way (`targeting.observationOnly`): the round rechecks only the accepted findings that joined it (`targeting.accepted`), so the other unresolved items stay on record; its targeted green removes the rechecked ones (recordReview). */
 export function clearGreen(slice: Slice) {
   slice.green = undefined;
   slice.review = undefined;
