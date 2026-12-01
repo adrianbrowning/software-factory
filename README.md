@@ -710,6 +710,9 @@ pnpm run test test/units.test.ts   # only the named test files
 `factory_review_submit`. When the upstream references change, copy them again and re-apply that adaptation
 (the "Your role" reporting step and the "Report Format" section).
 
+README.md prose lines and `scripts/*.sh` comment lines stay at most 120 characters; fenced code blocks and table rows
+are exempt, and `test/structure.test.ts` fails for a longer line.
+
 ### Running the factory on this repository
 
 omp loads `src/` (the factory tools and gates) and `agents/` (the agent definitions) once, when the omp session

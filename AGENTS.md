@@ -33,6 +33,8 @@ Lint with `pnpm run lint`, which runs shellcheck on `scripts/*.sh`; no ESLint co
 
 When a change makes a `src/` file longer, adds a `src/` file, or moves code between `src/` modules, run `sh scripts/test.sh test/structure.test.ts` before committing. It enforces the 1000-line limit per `src/` file, no ticket decision citations in comments, no runtime import cycles, and no re-export shims between `src/` modules. It also checks that the backticked `src/` paths and camelCase names of CODING_STANDARDS.md still exist; paragraphs marked "past history" are exempt.
 
+README.md prose lines and `scripts/*.sh` comment lines stay at most 120 characters. Fenced code blocks and table rows are exempt, and `test/structure.test.ts` fails for a longer line.
+
 `test/structure.test.ts` also checks the implementer test-scope wording places: each file listed above must hold "test files that assert on output", and no other git-tracked file outside `test/` and `AGENTS.md` may. When you add or remove a place, edit the list above; the test reads it.
 
 `test/structure.test.ts` also checks that each file in the submit list above holds the key phrase its bullet gives, so a wording change that drops a phrase in one place fails the test.
