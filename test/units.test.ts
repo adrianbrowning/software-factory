@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import os, { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { describe, it, mock } from 'node:test';
@@ -357,5 +357,32 @@ describe('runShell clock jump', () => {
     }
     const ordinary = await runShell('true', temp.root, 10_000);
     assert.ok(ordinary.clockJumpMs <= 30_000, `clockJumpMs ${ordinary.clockJumpMs}`);
+  });
+});
+
+describe('runShell host load and CPU', () => {
+  it('records the load average at start and end, the CPU count, and the whole-number CPU busy share over the run', async () => {
+    using temp = dir();
+    let loads = 0;
+    let samples = 0;
+    const load = mock.method(os, 'loadavg', () => [[0.5, 2.75][loads++] ?? 9, 0, 0]);
+    // Sample 1: 100 busy of 400 total. Sample 2: 250 busy of 600 total. Over the run: 150 of 200 = 75%.
+    const cpus = mock.method(os, 'cpus', () => {
+      samples++;
+      const times = samples === 1 ? { idle: 300, irq: 10, nice: 20, sys: 30, user: 40 } : { idle: 350, irq: 20, nice: 40, sys: 60, user: 130 };
+      return [{ model: 'x', speed: 1, times }];
+    });
+    const parallel = mock.method(os, 'availableParallelism', () => 6);
+    try {
+      const result = await runShell('true', temp.root, 10_000);
+      assert.equal(result.loadStart, 0.5);
+      assert.equal(result.loadEnd, 2.75);
+      assert.equal(result.cpus, 6);
+      assert.equal(result.cpuBusyPercent, 75);
+    } finally {
+      load.mock.restore();
+      cpus.mock.restore();
+      parallel.mock.restore();
+    }
   });
 });

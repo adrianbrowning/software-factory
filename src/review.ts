@@ -6,7 +6,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { describeCheck, rerunFailedChecks } from './check-rerun.ts';
+import { describeCheck, describeHost, rerunFailedChecks } from './check-rerun.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
 import { CARRIED_HERE, renderKnownObservations } from './ledger.ts';
@@ -236,7 +236,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const records: FixRecord[] = failed.map(entry => {
     const { result } = entry;
     const described = describeCheck(entry);
-    const section = `## ${described}\n\n### stdout\n\n\`\`\`\n${evidence(result.stdout)}\n\`\`\`\n\n### stderr\n\n\`\`\`\n${evidence(result.stderr)}\n\`\`\``;
+    const section = `## ${described}\n\n${describeHost(entry)}\n\n### stdout\n\n\`\`\`\n${evidence(result.stdout)}\n\`\`\`\n\n### stderr\n\n\`\`\`\n${evidence(result.stderr)}\n\`\`\``;
     return { item: { kind: 'check', summary: described }, section };
   });
   if (dirty !== '') {
@@ -251,7 +251,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
     [...failed.map(({ command }) => command), ...(dirty === '' ? [] : ['working tree changed'])].join('; '),
     slice,
   );
-  return { commits, passed: false as const, report, sha, summary, unaccounted, unchanged, ...requestFix(ws, run, slice, sha, records) };
+  const host = failed.map(entry => `- ${entry.command}\n${describeHost(entry)}`).join('\n');
+  return { commits, host, passed: false as const, report, sha, summary, unaccounted, unchanged, ...requestFix(ws, run, slice, sha, records) };
 }
 
 /** Moves the slice to review with check `results` passed on `sha`. `reused` marks stored results that stand, when no check ran. */

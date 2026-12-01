@@ -128,3 +128,12 @@ export function describeCheck({ command, first, result, targeted }: CheckRun) {
   if (result.exitCode === 0 && !result.timedOut) return `${command}: passed on rerun, flaky (${firstRun}${firstFailureNames(first)}${targetedPart})`;
   return `${describeRun(command, result)} on rerun (${firstRun}${targetedPart})`;
 }
+
+function hostLine(label: string, { cpuBusyPercent, cpus, durationMs, loadEnd, loadStart }: CommandResult) {
+  return `Host (${label}): 1-minute load average ${loadStart.toFixed(2)} at start, ${loadEnd.toFixed(2)} at end, ${cpus} CPUs; host CPU busy ${cpuBusyPercent}% over ${durationMs}ms wall time`;
+}
+
+/** The Host lines of a failed check: its first run (when the check ran again) and the deciding run, as evidence of a load failure. */
+export function describeHost({ first, result }: CheckRun) {
+  return [...(first === undefined ? [] : [hostLine('first run', first)]), hostLine('deciding run', result)].join('\n');
+}

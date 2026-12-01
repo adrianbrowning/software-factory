@@ -146,7 +146,7 @@ describe('factory_checks targeted rerun of failed test files', () => {
   });
 
   describe('with an injected shell runner', () => {
-    const failed = { clockJumpMs: 0, durationMs: 1, exitCode: 1, lastStream: 'stdout' as const, stderr: '', stdout: 'FAIL test/a.test.ts\n', timedOut: false };
+    const failed = { clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode: 1, lastStream: 'stdout' as const, loadEnd: 0, loadStart: 0, stderr: '', stdout: 'FAIL test/a.test.ts\n', timedOut: false };
     const passed = { ...failed, exitCode: 0, stdout: '' };
     const prepare = async () => {
       const ws = workspace({ checks: [CHECK], rerunFiles: { [CHECK]: 'run {files}' }, rerunFilesTries: 3 });

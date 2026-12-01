@@ -559,6 +559,26 @@ describe('implementer sessions', () => {
     });
   });
 
+  describe('host load in the factory_checks reply', () => {
+    it('lists the Host lines of a failed check under its command, after the summary, and none on a passing reply', async () => {
+      using repo = emptyRepo();
+      const { call, main } = await startedRun(repo.root, 'false');
+      writeFileSync(join(repo.root, 'work.txt'), 'x\n');
+      git(repo.root, 'add', '.');
+      git(repo.root, 'commit', '-qm', 'work');
+      const failed = await call('factory_checks', {}, main);
+      const host = (label: string) => `Host \\(${label} run\\): 1-minute load average \\d+\\.\\d\\d at start, \\d+\\.\\d\\d at end, \\d+ CPUs; host CPU busy \\d+% over \\d+ms wall time`;
+      assert.match(failed, new RegExp(`Checks failed\\.\\\\nfalse: failed \\(exit 1\\) in \\d+ms on rerun[^\\\\]*\\\\nHost load of each failed check:\\\\n- false\\\\n${host('first')}\\\\n${host('deciding')}\\\\n`));
+
+      using ok = emptyRepo();
+      const passing = await startedRun(ok.root);
+      writeFileSync(join(ok.root, 'work.txt'), 'x\n');
+      git(ok.root, 'add', '.');
+      git(ok.root, 'commit', '-qm', 'work');
+      assert.doesNotMatch(await passing.call('factory_checks', {}, passing.main), /Host/);
+    });
+  });
+
   describe('flagged files in the factory_checks reply', () => {
     /** Commits `names` as tracked files, then flags each with `flag` (a `git update-index` option). */
     const trackFlagged = (root: string, names: string[], flag: string) => {
