@@ -345,7 +345,8 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   if (!outdated && !fullAfterTargeted && (slice.phase !== 'review' || slice.checked === undefined)) throw new Error('Checks must pass first: call factory_checks.');
   const guarded = await requireOnBranchClean(ws.root, slice, 'Review needs committed work');
   if (outdated) reopenReview(run, slice);
-  const targetedGreen = fullAfterTargeted ? slice.review : undefined;
+  // A targeted review accepted unresolved keeps blocking findings on record (slice.unresolved) that only a full review of every domain can re-check, so it limits nothing.
+  const targetedGreen = fullAfterTargeted && (slice.unresolved ?? []).length === 0 ? slice.review : undefined;
   const targeting = fullAfterTargeted ? undefined : slice.targeting;
   const checked = slice.checked;
   if (checked === undefined || guarded !== checked.sha) {

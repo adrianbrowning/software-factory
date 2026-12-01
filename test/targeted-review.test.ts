@@ -307,6 +307,7 @@ describe('targeted re-review in other flows', () => {
     assert.match(reply?.content[0]?.text ?? '', /unresolved/i);
     assert.equal(readRun(ws, 'demo').slices[0]?.phase, 'ready');
     await assert.rejects(call('factory_complete_slice', {}), /full review/);
+    assert.deepEqual((await open({ skip: [] })).domains, sorted(...FULL_DOMAINS), 'the accepted blocking finding is re-checked by a review of every domain');
   });
 
   it('keeps a file-level observation on a file the fix deletes, because the data file lists it as having no hunk lines', async () => {
