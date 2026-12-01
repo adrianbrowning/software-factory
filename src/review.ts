@@ -651,7 +651,7 @@ export type RecordedReview =
   | { kind: 'accepted-unresolved'; unresolved: string[] }
   | { blocking: number; fixPath: string; kind: 'fix'; open: number; stalled: boolean };
 
-/** Marks the slice's review green over `decisions`; `unresolved` are the items it is accepted with, if any. */
+/** Marks the slice's review green over `decisions`; a `full` review (green, or accepted unresolved) also sets `fullGreen`; `unresolved` are the items it is accepted with, if any. */
 function markGreen(slice: Slice, decisions: number, { full = false, targeted = false, unresolved }: { full?: boolean; targeted?: boolean; unresolved?: string[] }) {
   slice.phase = 'ready';
   slice.targeting = undefined;
@@ -740,8 +740,8 @@ export async function recordReview(ws: Workspace, run: Run): Promise<RecordedRev
     }
     // Added only now that the deferred sink succeeded, so a retry after a failed sink does not log it twice.
     addEvent(run, 'review-blocking', blockingDetail, slice);
-    // An accepted-unresolved targeted review still needs a full review before completion.
-    markGreen(slice, review.decisions, { targeted: review.targeted !== undefined, unresolved });
+    // An accepted-unresolved full review counts as the slice's full review; an accepted-unresolved targeted review still needs a full one.
+    markGreen(slice, review.decisions, review.targeted === undefined ? { full: true, unresolved } : { targeted: true, unresolved });
     const sunk = ws.config.deferred === undefined ? 'no deferred sink configured' : isRecordSlice(slice) ? 'not deferred: a Record deferred items slice' : `sent to the ${ws.config.deferred.kind} sink`;
     addEvent(run, 'accepted-unresolved', `${review.id} after ${slice.fixRounds} fix rounds (${sunk}); open: ${unresolved.join('; ')}`, slice);
     return { kind: 'accepted-unresolved', unresolved };

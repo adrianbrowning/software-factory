@@ -5,7 +5,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
-import { type Finding, readRun, withRun, type Workspace } from '../src/run.ts';
+import { type Finding, readRun, statePath, withRun, type Workspace } from '../src/run.ts';
 import { approvePlan, nextAction, nextSlice, planSlices } from '../src/workflow.ts';
 import { commit, finding, slice, tempRepo } from './helpers.ts';
 
@@ -189,6 +189,46 @@ describe('targeted re-review', () => {
     assert.deepEqual(targeted.domains, sorted('thermo', 'bug', 'scope', 'testing'));
     await finish(targeted.domains, [], []);
     assert.match((await call('factory_complete_slice', {})).content[0]?.text ?? '', /Slice 01 is done/);
+  });
+
+  it('words the data file of the targeted review after an observation-only round as completing the slice, and after a red review as followed by a full review', async () => {
+    using dir = repo();
+    const { call, finish, open, ws } = await setup(dir.root);
+    const full = await open({ skip: [] });
+    await finish(full.domains, [finding('thermo', 'observation', 'naming')], ['thermo-naming']);
+    await call('factory_fix', { observations: ['thermo-naming'], reason: 'tidy' });
+    commit(ws, 'tidy.txt');
+    await call('factory_checks', {});
+    const after = targetedSection((await open()).dataFile);
+    assert.match(after, new RegExp(`follows the observation-only fix round after review ${full.reviewId}`));
+    assert.match(after, /\(thermo\)/);
+    assert.match(after, /Its green completes the slice with no full review\./);
+    assert.doesNotMatch(after, /A full review of this commit follows once this one is green\./);
+    assert.doesNotMatch(after, /domains that blocked/);
+  });
+
+  it('keeps the red-review wording in the data file of a targeted review after a red review', async () => {
+    using dir = repo();
+    const { call, open, red, ws } = await setup(dir.root);
+    await red(finding('security', 'high', 'leak'));
+    commit(ws, 'second.txt');
+    await call('factory_checks', {});
+    const section = targetedSection((await open()).dataFile);
+    assert.match(section, /It runs only the domains that blocked it/);
+    assert.match(section, /A full review of this commit follows once this one is green\./);
+  });
+
+  it('reads a stored targeting without the observation-only field as the targeting of a red review', async () => {
+    using dir = repo();
+    const { call, open, red, ws } = await setup(dir.root);
+    await red(finding('security', 'high', 'leak'));
+    commit(ws, 'second.txt');
+    await call('factory_checks', {});
+    const state = JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')) as { slices: { targeting?: Record<string, unknown> }[] };
+    assert.ok(state.slices[0]?.targeting !== undefined && !('observationOnly' in state.slices[0].targeting));
+    const section = targetedSection((await open()).dataFile);
+    assert.match(section, /It runs only the domains that blocked it/);
+    assert.match(section, /A full review of this commit follows once this one is green\./);
   });
 
   it('does not let an earlier full green excuse a targeted green that follows a red review', async () => {

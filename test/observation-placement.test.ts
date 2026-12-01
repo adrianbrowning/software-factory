@@ -467,6 +467,25 @@ describe('batched observation placement', () => {
     assert.deepEqual(run.deferred, before.deferred);
   });
 
+  it('a headless slice accepted unresolved completes after the targeted green of its observation-only round, with no second full review', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    assert.equal(readRun(ws, 'demo').slices[0]?.targeting?.observationOnly, true);
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+    assert.match(readFileSync(opened.dataFile, 'utf8'), /follows the observation-only fix round/);
+    await review(ws, opened.reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    const started = () => readRun(ws, 'demo').events.filter(event => event.kind === 'review-start').length;
+    const before = started();
+    const text = (await call('factory_complete_slice', {})).content[0]?.text ?? '';
+    assert.match(text, /Slice 01 is done/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
+    assert.equal(started(), before);
+  });
+
   it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {
     using dir = repo();
     const high = { ...observation('hole', 'missing-test', 'comments'), severity: 'high' as const };

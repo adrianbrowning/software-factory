@@ -270,8 +270,8 @@ const sliceSchema = sliceInputSchema.extend({
   stalled: z.boolean(),
   /** Kept observations of the slice's reviews, red ones too, that no placement has handled yet; factory_place and factory_complete_slice drain it. Each placement removes its observation (placeObservations). restartSlice keeps them: the slice's commits stay and the ledger keeps its entries too, so they still wait for the slice's batch placement. */
   unplaced: z.array(unplacedSchema).default([]),
-  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. */
-  targeting: z.object({ base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text }).optional(),
+  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. `observationOnly` marks the round of an observation-only fix round (no bug); a stored targeting without it is the targeting of a red review. */
+  targeting: z.object({ base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text, observationOnly: z.boolean().optional() }).optional(),
   status: z.enum(['active', 'done', 'pending']),
   /** Exit code of the last unfiltered run of each typecheck command the factory saw in the current implementer session (see ./typecheck.ts); a new implementer session clears it. */
   typecheckRuns: z.record(z.string(), z.number().int()).optional(),
@@ -673,7 +673,7 @@ export function clearGreen(slice: Slice) {
   slice.unresolved = undefined;
 }
 
-/** Drops the slice's full green; it leaves `targeting` alone (the red branch replaces it, requestFix callers set it first). Not part of clearGreen: a full green survives an observation-only fix round. Called on a red review and a counted fix round. */
+/** Drops the slice's full green (set by a full green review and by a full review a headless run accepted unresolved); it leaves `targeting` alone (the red branch replaces it, requestFix callers set it first). Not part of clearGreen: a full green survives an observation-only fix round. Called on a red review and a counted fix round. */
 export function clearFullGreen(slice: Slice) {
   slice.fullGreen = false;
 }
@@ -699,7 +699,7 @@ export function discardReview(run: Run, slice: Slice, reason: string) {
   return review.id;
 }
 
-/** True while the slice's last green review was targeted and no full green stands (`slice.fullGreen`); a full green survives an observation-only fix round and is cleared by a red review or a counted fix round. */
+/** True while the slice's last green review was targeted and no full green stands (`slice.fullGreen`, set by a full green and by a full review accepted unresolved); a full green survives an observation-only fix round and is cleared by a red review or a counted fix round. */
 export function needsFullReview(slice: Slice) {
   return slice.green?.targeted === true && slice.fullGreen !== true;
 }

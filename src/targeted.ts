@@ -11,7 +11,12 @@ export async function targetedReview(ws: Workspace, targeting: NonNullable<Slice
   const commits = (await git(ws.root, 'log', '--oneline', fixRange)).trim();
   const listedLines = renderChangedLines(lines);
   const targeted = { from: targeting.from, lines };
-  const section = `## TARGETED REVIEW\n\nThis review follows review ${targeting.from}. It runs only the domains that blocked it (${targeting.domains.join(', ') || 'none'}) and the domains that always run. Report an observation only on a line the fix changed, listed below; the validator drops any other observation. Blocking findings anywhere in the slice diff still count. A full review of this commit follows once this one is green.\n\nFix diff: the commits since review ${targeting.from} (${targeting.base}):\n\n\`\`\`\n${evidence(commits === '' ? 'none' : commits, 2_000)}\n\`\`\`\n\nChanged lines (new side):\n\n${listedLines.join('\n') || 'None.'}\n\n`;
+  const domains = targeting.domains.join(', ') || 'none';
+  const intro = targeting.observationOnly === true
+    ? `This review follows the observation-only fix round after review ${targeting.from}. It runs the domains of the items that round fixes (${domains}) and the domains that always run.`
+    : `This review follows review ${targeting.from}. It runs only the domains that blocked it (${domains}) and the domains that always run.`;
+  const outro = targeting.observationOnly === true ? 'Its green completes the slice with no full review.' : 'A full review of this commit follows once this one is green.';
+  const section = `## TARGETED REVIEW\n\n${intro} Report an observation only on a line the fix changed, listed below; the validator drops any other observation. Blocking findings anywhere in the slice diff still count. ${outro}\n\nFix diff: the commits since review ${targeting.from} (${targeting.base}):\n\n\`\`\`\n${evidence(commits === '' ? 'none' : commits, 2_000)}\n\`\`\`\n\nChanged lines (new side):\n\n${listedLines.join('\n') || 'None.'}\n\n`;
   return { section, targeted };
 }
 
