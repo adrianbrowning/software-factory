@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it, mock } from 'node:test';
 import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
@@ -753,6 +753,18 @@ describe('checks list failed test files the slice diff does not change', { concu
   it('lists them for a check with no rerunFiles template', async () => {
     const { fix } = await redRun([failing('other.test.ts')], { rerunFiles: {} });
     assert.ok(fix.includes(`${HEADING}\n- other.test.ts`));
+  });
+
+  it('lists the first run files, not the deciding rerun files, for a check with a rerunFiles template', async () => {
+    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran');
+    try {
+      const command = `if [ -e '${marker}' ]; then printf 'FAIL second.test.ts\\n'; else touch '${marker}'; printf 'FAIL first.test.ts\\n'; fi; exit 1`;
+      const { fix } = await redRun([command], { rerunFiles: { [command]: 'exit 1 # {files}' } });
+      assert.ok(fix.includes(`${HEADING}\n- first.test.ts\n`), fix);
+      assert.ok(!fix.includes('- second.test.ts'), fix);
+    } finally {
+      rmSync(dirname(marker), { recursive: true, force: true });
+    }
   });
 
   it('caps the list at 20 files with an "and N more" line', async () => {
