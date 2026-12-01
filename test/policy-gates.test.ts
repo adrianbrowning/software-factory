@@ -8,9 +8,9 @@ import { resetModuleState } from '../src/index.ts';
 import { redact } from '../src/evidence.ts';
 import { gate } from '../src/gates.ts';
 import { headlessRetroGateBody } from '../src/retro.ts';
-import { readRun, statePath, withRun, type Run, type Slice, type Workspace } from '../src/run.ts';
+import { readRun, statePath, withRun, type Run, type Workspace } from '../src/run.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
-import { approvePlan, nextSlice, planSlices, requestFix, resolveStall } from '../src/workflow.ts';
+import { approvePlan, nextSlice, planSlices, resolveStall } from '../src/workflow.ts';
 import { acceptFullUnresolved, commit, finding, issueGh, review, sh, slice, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
@@ -170,23 +170,22 @@ describe('headless gates', () => {
     await assertResumeStops(repo.root, ws, dialogs);
   });
 
-  it('resume: auto on a headless run stalled by a bug round refuses, since the headless fix budget is fixed', async () => {
+  it('resume: auto on a headless run stalled by a factory_fix bug round refuses, since the headless fix budget is fixed', async () => {
     using repo = tempRepo('factory-gate-', CHECKS_OK);
-    const { ws } = await headlessRun(repo.root, 'active', { resume: 'auto' }, ['Feature']);
-    const sha = sh(repo.root, 'rev-parse', 'HEAD').trim();
+    const { call, ws } = await headlessRun(repo.root, 'green', { resume: 'auto' }, ['Feature']);
     await withRun(ws, 'demo', run => {
-      const active = run.slices[0] as Slice;
-      for (let round = 0; round < 4; round++) requestFix(ws, run, active, sha, [{ item: { kind: 'bug', summary: 'bug' }, section: '## Bug\n\nbug' }]);
+      const first = run.slices[0] ?? assert.fail('no slice');
+      first.fixRounds = first.roundLimit;
     });
+    await call('factory_fix', { bug: 'Empty input crashes.', reason: 'Found.' });
     assert.equal(readRun(ws, 'demo').slices[0]?.stalled, true);
-    await withRun(ws, 'demo', run => resolveStall(ws, run, 'pause'));
     const limit = readRun(ws, 'demo').slices[0]?.roundLimit;
     resetModuleState();
     await assert.rejects(headlessRunCaller(repo.root).call('factory_start', { resume: 'demo' }), /fixed at 3 rounds/);
     const run = readRun(ws, 'demo');
     assert.equal(run.slices[0]?.roundLimit, limit);
     assert.equal(run.slices[0]?.stalled, true);
-    assert.equal(run.status, 'stalled');
+    assert.equal(run.status, 'paused');
   });
 
   describe('resume of a headless run stalled on red checks', () => {
