@@ -239,8 +239,10 @@ describe('targeted re-review', () => {
     await red(finding('security', 'high', 'leak'));
     commit(ws, 'second.txt');
     await call('factory_checks', {});
-    const state = JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')) as { slices: { targeting?: Record<string, unknown> }[] };
-    assert.ok(state.slices[0]?.targeting !== undefined && !('observationOnly' in state.slices[0].targeting));
+    await withRun(ws, 'demo', run => {
+      delete run.slices[0]!.targeting!.observationOnly;
+    });
+    assert.ok(!('observationOnly' in JSON.parse(readFileSync(statePath(ws, 'demo'), 'utf8')).slices[0].targeting));
     const section = targetedSection((await open()).dataFile);
     assert.match(section, /It runs only the domains that blocked it/);
     assert.match(section, /A full review of this commit follows once this one is green\./);

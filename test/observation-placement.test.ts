@@ -12,7 +12,7 @@ import { defaultChoice } from '../src/place.ts';
 import { keptFindings, validationSchema } from '../src/review-record.ts';
 import { fixAfterGreen } from '../src/observations.ts';
 import { completeSlice, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
-import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices } from '../src/workflow.ts';
+import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices, restartSlice } from '../src/workflow.ts';
 import { CHECKS_OK, commit, renderedCarried, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
@@ -484,6 +484,19 @@ describe('batched observation placement', () => {
     assert.match(text, /Slice 01 is done/);
     assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
     assert.equal(started(), before);
+  });
+
+  it('restarting a slice during its observation-only round clears the unresolved items and the targeting', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    const during = readRun(ws, 'demo').slices[0];
+    assert.equal(during?.targeting?.observationOnly, true);
+    assert.ok((during?.unresolved ?? []).length > 0);
+    await withRun(ws, 'demo', run => restartSlice(ws, run, run.slices[0]!));
+    const after = readRun(ws, 'demo').slices[0];
+    assert.equal(after?.unresolved, undefined);
+    assert.equal(after?.targeting, undefined);
   });
 
   it('keeps the unresolved items its observation-only round did not fix on record after the targeted green', async () => {
