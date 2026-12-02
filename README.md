@@ -742,7 +742,8 @@ warn. Moving a
 declaration between modules still warns. The warning also sorts the stale files into three groups, reading the loaded
 copy: loaded gate code (the `src/` files that the loaded `src/index.ts` reaches through runtime imports, which the run's
 later factory tool calls run as loaded), loaded agent definitions (the `agents/` files, which the agents the run spawns
-later use as loaded), and not loaded (every other `src/` file, which the run's later tool calls do not run). The
-grouping follows import edges from `src/index.ts`; `import { type A } from` counts as a runtime import.
+later use as loaded), and not loaded through static imports (every other `src/` file; only a computed `import()`
+specifier could load it). The grouping follows static import edges from `src/index.ts`, including `import()` of a string or
+no-substitution template literal; `import { type A } from` counts as a runtime import.
 An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.

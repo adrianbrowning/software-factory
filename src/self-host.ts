@@ -85,7 +85,7 @@ const loadTs = () => createRequire(import.meta.url)('typescript') as typeof Type
 
 const ENTRY = 'src/index.ts';
 
-/** The loaded files that `importer` (whose bytes are `content`) reaches, among `files`, through runtime imports: non-type import declarations, non-type `export ... from`, and `import('...')` with a string literal, by relative specifier. Reads what the parser gives for a file with a syntax error too. */
+/** The loaded files that `importer` (whose bytes are `content`) reaches, among `files`, through static imports: non-type import declarations, non-type `export ... from`, and `import('...')` with a string or no-substitution template literal, by relative specifier. Reads what the parser gives for a file with a syntax error too. */
 function runtimeEdges(ts: typeof TypeScript, importer: string, content: Uint8Array, files: Record<string, Uint8Array>) {
   const edges: string[] = [];
   const add = (specifier: string) => {
@@ -96,14 +96,14 @@ function runtimeEdges(ts: typeof TypeScript, importer: string, content: Uint8Arr
   const visit = (node: TypeScript.Node) => {
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) add(node.moduleSpecifier.text);
     else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) add(node.moduleSpecifier.text);
-    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] !== undefined && ts.isStringLiteral(node.arguments[0])) add(node.arguments[0].text);
+    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] !== undefined && ts.isStringLiteralLike(node.arguments[0])) add(node.arguments[0].text);
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile(importer, new TextDecoder().decode(content), ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
   return edges;
 }
 
-/** The src/ files of the loaded copy that its src/index.ts reaches through runtime imports, itself included when held. */
+/** The src/ files of the loaded copy that its src/index.ts reaches through static imports, itself included when held. */
 function loadedGateFiles(files: Record<string, Uint8Array>) {
   const reached = new Set<string>();
   if (!(ENTRY in files)) return reached;
@@ -127,7 +127,7 @@ function groupSentences(loaded: Record<string, Uint8Array>, stale: string[]) {
   return [
     gate.length > 0 ? ` Loaded gate code, which the run's later factory tool calls run as loaded: ${listStale(gate)}.` : '',
     agents.length > 0 ? ` Loaded agent definitions, which the agents the run spawns later use as loaded: ${listStale(agents)}.` : '',
-    notLoaded.length > 0 ? ` Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: ${listStale(notLoaded)}.` : '',
+    notLoaded.length > 0 ? ` Not loaded through static imports from the loaded src/index.ts (only a computed import() specifier could load them): ${listStale(notLoaded)}.` : '',
   ].join('');
 }
 
@@ -158,9 +158,9 @@ function isPluginRepo(root: string) {
  * is compared by raw content). A file the commits from `base` to HEAD changed is compared as it was
  * at `base` (absent there counts as absent), any other file as it is on disk (every file is compared on disk when `base` is
  * undefined or does not resolve). After the comparison clauses it sorts the stale files into three groups, reading the
- * loaded copy (loaded.files): loaded gate code (src/ files that the loaded src/index.ts reaches through runtime imports:
- * non-type imports, including `import { type A } from`, non-type `export ... from`, and `import('...')` with a string
- * literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file).
+ * loaded copy (loaded.files): loaded gate code (src/ files that the loaded src/index.ts reaches through static imports:
+ * non-type imports, including `import { type A } from`, non-type `export ... from`, and `import('...')` with a string or
+ * no-substitution template literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file).
  * It never refuses:
  * callers add it to a reply and a run event.
  */

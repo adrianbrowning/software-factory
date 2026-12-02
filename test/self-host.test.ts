@@ -354,7 +354,7 @@ describe('self-host warning', () => {
       assert.doesNotMatch(disk, /run base/);
       assert.match(disk, /differs from the file on disk: src\/index\.ts, src\/x\.ts/);
       const unresolved = selfHostWarning(repo.root, loaded, 'no-such-ref') ?? assert.fail('no warning');
-      assert.equal(unresolved, `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: src/index.ts, src/x.ts. The run base did not resolve, so every file was compared with the file on disk. Loaded gate code, which the run's later factory tool calls run as loaded: src/index.ts. Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: src/x.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
+      assert.equal(unresolved, `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: src/index.ts, src/x.ts. The run base did not resolve, so every file was compared with the file on disk. Loaded gate code, which the run's later factory tool calls run as loaded: src/index.ts. Not loaded through static imports from the loaded src/index.ts (only a computed import() specifier could load them): src/x.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
       assert.doesNotMatch(unresolved, /\.;/);
       for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) write(repo.root, `src/${name}.ts`, name);
       assert.match(selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning'), /differs from the file on disk: .* and 2 more \(file-set id [0-9a-f]{7}\)/);
@@ -373,12 +373,12 @@ describe('self-host warning', () => {
       sh(repo.root, 'commit', '-qam', 'slice');
       const short = base.slice(0, 7);
       const baseOnly = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
-      assert.match(baseOnly, new RegExp(`differs from the run base ${short}: src/a\\.ts, src/b\\.ts, src/c\\.ts, src/d\\.ts, src/e\\.ts and 1 more \\(file-set id [0-9a-f]{7}\\)\\. Not loaded, `));
+      assert.match(baseOnly, new RegExp(`differs from the run base ${short}: src/a\\.ts, src/b\\.ts, src/c\\.ts, src/d\\.ts, src/e\\.ts and 1 more \\(file-set id [0-9a-f]{7}\\)\\. Not loaded through `));
       assert.doesNotMatch(baseOnly, /src\/f\.ts|file on disk/);
       for (const name of ['g', 'h', 'i', 'j', 'k', 'l', 'm']) write(repo.root, `src/${name}.ts`, name);
       const both = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
       const baseClause = /differs from the run base [0-9a-f]{7}: ([^;]*?); loaded copy/.exec(both)?.[1] ?? assert.fail('no base clause');
-      const diskClause = /differs from the file on disk: (.*?)\. Not loaded, /.exec(both)?.[1] ?? assert.fail('no disk clause');
+      const diskClause = /differs from the file on disk: (.*?)\. Not loaded through /.exec(both)?.[1] ?? assert.fail('no disk clause');
       assert.match(baseClause, /^src\/a\.ts, .*src\/e\.ts and 1 more \(file-set id [0-9a-f]{7}\)$/);
       assert.match(diskClause, /^src\/g\.ts, src\/h\.ts, src\/i\.ts, src\/j\.ts, src\/k\.ts and 2 more \(file-set id [0-9a-f]{7}\)$/);
       assert.doesNotMatch(baseClause, /src\/[g-m]\.ts/);
@@ -388,11 +388,11 @@ describe('self-host warning', () => {
     describe('grouping of stale files', () => {
       const GATE = "Loaded gate code, which the run's later factory tool calls run as loaded: ";
       const AGENTS = 'Loaded agent definitions, which the agents the run spawns later use as loaded: ';
-      const NOT = "Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: ";
+      const NOT = "Not loaded through static imports from the loaded src/index.ts (only a computed import() specifier could load them): ";
       const groups = (warning: string) => ({
         agents: new RegExp(`${AGENTS}([^.]*(?:\\.md)?)\\.`).exec(warning)?.[1],
         gate: new RegExp(`${GATE.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
-        not: new RegExp(`${NOT.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
+        not: new RegExp(`${NOT.replace(/[.()]/g, "\\$&")}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
       });
       const gateOf = (contents: Record<string, string>, changed: string) => {
         using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
@@ -437,8 +437,12 @@ describe('self-host warning', () => {
         assert.equal(gateOf({ 'src/pkg.ts': 'export const p = 1;', 'src/index.ts': "import 'pkg.ts';" }, 'src/pkg.ts'), 3);
       });
 
-      it('gives no edge for import() of a template literal', () => {
-        assert.equal(gateOf({ 'src/d.ts': 'export const d = 1;', 'src/index.ts': 'export const i = import(`./d.ts`);' }, 'src/d.ts'), 3);
+      it('gives an edge for import() of a no-substitution template literal', () => {
+        assert.equal(gateOf({ 'src/d.ts': 'export const d = 1;', 'src/index.ts': 'export const i = import(`./d.ts`);' }, 'src/d.ts'), 1);
+      });
+
+      it('gives no edge for import() of a template literal with a substitution', () => {
+        assert.equal(gateOf({ 'src/d.ts': 'export const d = 1;', 'src/index.ts': 'const n = "d"; export const i = import(`./${n}.ts`);' }, 'src/d.ts'), 3);
       });
 
       it('puts a src/ file added on disk in group 3 and a removed file the loaded index imports in group 1', () => {
