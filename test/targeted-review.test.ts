@@ -97,6 +97,7 @@ describe('targeted re-review', () => {
     commit(ws, 'second.txt', 'a\nb\n');
     await call('factory_checks', {});
     const targeted = readFileSync((await open()).dataFile, 'utf8');
+    assert.match(targeted, /## TARGETED REVIEW\n/);
     for (const data of [full, targeted]) {
       assert.ok(data.startsWith('## FOR THE ADVISOR\n'));
       assert.equal(data.split('## FOR THE ADVISOR').length, 2);
