@@ -15,7 +15,18 @@ const LOADED_DIRS = ['src', 'agents'];
 /** The plugin as omp loaded it: the checkout and the content of each file under src/ and agents/, keyed by path relative to the root. Content, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
 export type LoadedPlugin = { files: Record<string, string>; root: string };
 
-/** The content of each file under src/ and agents/ of `root` (decoded as latin1, so every byte sequence stays distinct), keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+/** The text of `bytes`: decoded as UTF-8 when they are valid UTF-8 (so non-ASCII TypeScript parses), otherwise as latin1, so every invalid byte sequence stays distinct. */
+function decodeSource(bytes: Uint8Array) {
+  try {
+    return UTF8.decode(bytes);
+  } catch {
+    return Buffer.from(bytes).toString('latin1');
+  }
+}
+
+/** The content of each file under src/ and agents/ of `root` (decoded by decodeSource), keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
 export function readPlugin(root: string): LoadedPlugin {
   const files: Record<string, string> = {};
   for (const dir of LOADED_DIRS) {
@@ -28,7 +39,7 @@ export function readPlugin(root: string): LoadedPlugin {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const file = join(entry.parentPath, entry.name);
-      files[relative(root, file).split(sep).join('/')] = readFileSync(file, 'latin1');
+      files[relative(root, file).split(sep).join('/')] = decodeSource(readFileSync(file));
     }
   }
   return { files, root };
@@ -61,10 +72,10 @@ function changedSince(root: string, base: string) {
   }
 }
 
-/** The content of `path` at commit `base` (decoded as latin1), or undefined when the file is absent there. */
+/** The content of `path` at commit `base` (decoded by decodeSource), or undefined when the file is absent there. */
 function sourceAtBase(root: string, base: string, path: string) {
   try {
-    return execFileSync('git', ['show', `${base}:${path}`], { cwd: root, encoding: 'latin1', maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] });
+    return decodeSource(execFileSync('git', ['show', `${base}:${path}`], { cwd: root, maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] }));
   } catch {
     return undefined;
   }

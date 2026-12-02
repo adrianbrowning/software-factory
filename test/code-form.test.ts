@@ -26,4 +26,8 @@ describe('codeHashes', () => {
     assert.notEqual(hash('src/x.js', '// one'), hash('src/x.js', '// two'));
     assert.notEqual(hash('src/x.ts', 'const a = ; // one'), hash('src/x.ts', 'const a = ; // two'));
   });
+
+  it('tells apart non-ASCII token changes', () => {
+    assert.notEqual(hash('src/x.ts', "const a = 'é';"), hash('src/x.ts', "const a = 'ê';"));
+  });
 });

@@ -99,6 +99,14 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded) ?? '', /loaded copy differs from the file on disk: src\/x\.ts/);
     });
 
+    it('a comment-only change does not warn in a file with a non-ASCII identifier', () => {
+      using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': 'const x = 0;\n' });
+      writeFileSync(join(repo.root, 'src/x.ts'), 'const café = 1;\n');
+      const loaded = readPlugin(repo.root);
+      writeFileSync(join(repo.root, 'src/x.ts'), 'const café = 1; // note\n');
+      assert.equal(selfHostWarning(repo.root, loaded), undefined);
+    });
+
     const changes: [string, string, string][] = [['an added src/ file', 'src/new-gate.ts', 'export {}'], ['an edited agents/ file', 'agents/a.md', 'edited agent'], ['an added agents/ file', 'agents/b.md', 'new agent']];
     for (const [name, path, content] of changes) {
       it(`warns that a new session is needed when ${name} changed since load`, () => {
