@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { type Command, ctx, load } from './extension.ts';
@@ -405,7 +405,7 @@ describe('self-host warning', () => {
       it('sorts the stale files into the three groups with the full text', () => {
         using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'agents/x.md': 'agent', 'src/a.ts': 'export const a = 1;', 'src/b.ts': 'export type B = 1;', 'src/c.ts': 'export const c = 1;', 'src/index.ts': "import { a } from './a.ts';\nimport type { B } from './b.ts';\nexport const i: B = a;" });
         const loaded = readPlugin(repo.root);
-        for (const path of ['agents/x.md', 'src/a.ts', 'src/b.ts', 'src/c.ts']) write(repo.root, path, 'changed');
+        for (const path of ['agents/x.md', 'src/a.ts', 'src/b.ts', 'src/c.ts']) write(repo.root, path, `${readFileSync(join(repo.root, path), 'utf8')}\nexport const changed = 1;`);
         assert.equal(selfHostWarning(repo.root, loaded), `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: agents/x.md, src/a.ts, src/b.ts, src/c.ts. ${GATE}src/a.ts. ${AGENTS}agents/x.md. ${NOT}src/b.ts, src/c.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
       });
 
