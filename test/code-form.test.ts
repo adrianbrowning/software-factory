@@ -320,17 +320,19 @@ describe('codeHashes', () => {
     });
 
     it('treats two `export *` branches that reach one binding through different aliases as the same, and keeps hashes across a rename', () => {
-      const tree = (name: string, other: string) => hashes({
+      const tree = (name: string, other: string, w = "export * from './a.ts'; export * from './b.ts';") => hashes({
         'src/t.ts': `const ${name} = 1; export { ${name} as p, ${name} as q };`,
         'src/u.ts': `export const ${other} = 1;`,
         'src/a.ts': "export { p as t } from './t.ts';",
         'src/b.ts': "export { q as t } from './t.ts';",
-        'src/c.ts': "export { u as t } from './u.ts';",
-        'src/w.ts': "export * from './a.ts'; export * from './b.ts';",
+        'src/c.ts': `export { ${other} as t } from './u.ts';`,
+        'src/w.ts': w,
         'src/v.ts': "export * from './a.ts'; export * from './c.ts';",
         'src/i.ts': "import { t } from './w.ts';\nimport * as ns from './v.ts';\nexport const r = [t, ns.t];",
       });
       assert.deepEqual(tree('x', 'u'), tree('y', 'u'));
+      assert.deepEqual(tree('x', 'u'), tree('x', 'v'));
+      assert.equal(tree('x', 'u')['src/i.ts'], tree('x', 'u', "export * from './a.ts';")['src/i.ts']);
     });
   });
 

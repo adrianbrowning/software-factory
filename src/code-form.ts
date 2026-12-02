@@ -62,7 +62,7 @@ class Tree {
   private indexes = new Map<string, Map<TypeScript.Node, number>>();
   private importKeys = new Map<TypeScript.Node, string>();
 
-  /** The name-free id of an import binding (its name node), computed on first use, so it does not depend on any other step having run; undefined when `declaration` is not an import binding. */
+  /** The name-free id of the import binding `declaration` (an import clause, namespace import or import specifier), memoised; undefined for any other declaration. */
   private importId(declaration: TypeScript.Declaration & { name?: TypeScript.Node }): string | undefined {
     const ts = this.ts;
     let found = this.importKeys.get(declaration);
@@ -206,7 +206,7 @@ function resolveSpecifier(tree: Tree, from: string, specifier: string) {
 
 type Declared = { path: string | undefined; specifier?: string; name: string; viaStar: boolean };
 
-/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` and `export * from` chains (with `as` renames; a local or named export shadows a star export) to the src/ module that declares it (`path`), or to the `specifier` and name of the package or `node:` module the chain ends in (`path` undefined); `viaStar` is set when a star was crossed; undefined when the module does not declare the name or the chain is a cycle. */
+/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` and `export * from` chains (with `as` renames; a local or named export shadows a star export) to the src/ module that declares it (`path`), or to the `specifier` and name of the package or `node:` module the chain ends in (`path` undefined); when several `export *` branches resolve the name to different declarations, `path` is undefined and `specifier` starts with `*ambiguous*` and holds every branch, so it is not an external package; `viaStar` is set when a star was crossed; undefined when the module does not declare the name or the chain is a cycle. */
 function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): Declared | undefined {
   const key = `${path}\0${name}`;
   if (seen.has(key)) return undefined;
