@@ -369,8 +369,9 @@ function blankProse(ts: typeof TypeScript, tree: Tree): TypeScript.TransformerFa
  * keeps its text. A module's import declarations and `export { ... } from` declarations are left out of that form; the hash holds
  * instead the sorted list of its imports, each as the src/ path of the module that declares the imported name and
  * the declaration's name-free id, found by following `export { ... } from` re-exports (with `as` renames) through the src/ files of the same
- * `files` tree. An import that does not resolve that way to a src/ declaration (a package, a `node:` module, a name reached only
- * through `export * from`) keeps its module specifier and imported name, and a side-effect import is listed by its resolved path. So an
+ * `files` tree. An import that does not resolve that way to a src/ declaration (a package, a `node:` module) keeps its module specifier
+ * and imported name; an import reached through `export * from` keeps its module specifier and holds the id of the src/ declaration it
+ * resolves to in place of the imported name (an unresolved name keeps its imported name); a side-effect import is listed by its resolved path. So an
  * import move (importing a name from its declaring module instead of through a re-export, merging or reordering imports,
  * removing a re-export) keeps the hash, while moving a declaration to another module, or binding a local name to another
  * declaration, changes it. A pure rename keeps the hash too: each identifier that the TypeScript checker (over an in-memory program of the
