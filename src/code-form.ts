@@ -55,10 +55,10 @@ class Tree {
 
 const isCodePath = (path: string) => path.startsWith('src/') && path.endsWith('.ts');
 
-type Exports = { reexports: Map<string, { specifier: string; name: string }>; locals: Set<string>; star: boolean };
+type Exports = { reexports: Map<string, { specifier: string; name: string }>; locals: Set<string>; stars: string[] };
 
 function exportsOf(ts: Ts, file: TypeScript.SourceFile | undefined): Exports {
-  const result: Exports = { reexports: new Map(), locals: new Set(), star: false };
+  const result: Exports = { reexports: new Map(), locals: new Set(), stars: [] };
   const bindings = (name: TypeScript.BindingName) => {
     if (ts.isIdentifier(name)) result.locals.add(name.text);
     else for (const element of name.elements) if (!ts.isOmittedExpression(element)) bindings(element.name);
@@ -66,7 +66,7 @@ function exportsOf(ts: Ts, file: TypeScript.SourceFile | undefined): Exports {
   for (const statement of file?.statements ?? []) {
     if (ts.isExportDeclaration(statement)) {
       const { exportClause, moduleSpecifier } = statement;
-      if (exportClause === undefined) result.star = true;
+      if (exportClause === undefined) result.stars.push((moduleSpecifier as TypeScript.StringLiteral).text);
       else if (ts.isNamespaceExport(exportClause)) result.locals.add(exportClause.name.text);
       else {
         for (const element of exportClause.elements) {
@@ -94,24 +94,46 @@ function resolveSpecifier(tree: Tree, from: string, specifier: string) {
   return tree.has(path) ? path : undefined;
 }
 
-/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` chains (with `as` renames) to the src/ module that declares it, or undefined when the name does not resolve to a src/ declaration (a package or `node:` module the chain ends in, a name only reachable through `export * from`, a name the module does not declare, a cycle). */
-function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): { path: string; name: string } | undefined {
+/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` and `export * from` chains (with `as` renames; a local or named export shadows a star export) to the src/ module that declares it, with `viaStar` set when a star was crossed; undefined when the name does not resolve to a src/ declaration (a package or `node:` module the chain ends in, a name the module does not declare, a cycle). */
+function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): { path: string; name: string; viaStar: boolean } | undefined {
   const key = `${path}\0${name}`;
   if (seen.has(key)) return undefined;
   seen.add(key);
-  const { reexports, locals } = tree.exports(path);
+  const { reexports, locals, stars } = tree.exports(path);
   const reexport = reexports.get(name);
   if (reexport !== undefined) {
     const target = resolveSpecifier(tree, path, reexport.specifier);
     return target === undefined ? undefined : declaration(tree, target, reexport.name, seen);
   }
-  return locals.has(name) ? { path, name } : undefined;
+  if (locals.has(name)) return { path, name, viaStar: false };
+  if (name === 'default') return undefined;
+  for (const star of stars) {
+    const target = resolveSpecifier(tree, path, star);
+    const found = target === undefined ? undefined : declaration(tree, target, name, seen);
+    if (found !== undefined) return { ...found, viaStar: true };
+  }
+  return undefined;
 }
-/** The export table of the src/ module at `path`: each name it exports directly (declared or re-exported by name), with its declaring src/ path and declared name, or with the specifier and name it ends at outside src/; sorted, as JSON. */
+
+/** Each name the src/ module at `path` exports: declared, re-exported by name, or reached through `export * from` (never `default`, never a name an explicit export shadows). */
+function exportNames(tree: Tree, path: string, seen = new Set<string>(), names = new Set<string>()) {
+  if (seen.has(path)) return names;
+  seen.add(path);
+  const { reexports, locals, stars } = tree.exports(path);
+  for (const name of [...locals, ...reexports.keys()]) names.add(name);
+  for (const star of stars) {
+    const target = resolveSpecifier(tree, path, star);
+    if (target === undefined) continue;
+    for (const name of exportNames(tree, target, seen)) if (name !== 'default') names.add(name);
+  }
+  return names;
+}
+
+/** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and declared name, or with the specifier and name it ends at outside src/; sorted, as JSON. */
 function exportTable(tree: Tree, path: string) {
-  const { reexports, locals } = tree.exports(path);
+  const { reexports } = tree.exports(path);
   const rows: string[] = [];
-  for (const name of new Set([...locals, ...reexports.keys()])) {
+  for (const name of exportNames(tree, path)) {
     const declared = declaration(tree, path, name);
     const reexport = reexports.get(name);
     rows.push(JSON.stringify(declared !== undefined ? [name, declared.path, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
@@ -126,7 +148,7 @@ function dynamicImports(ts: Ts, node: TypeScript.Node, found: string[] = []) {
   return found;
 }
 
-/** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a side-effect import is its resolved path (or specifier). A namespace import and an `import('...')` of a src/ module also hold that module's export table, so pointing one of its re-exports at another declaration changes the importer's entries. */
+/** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a name reached through `export * from` keeps its specifier and imported name and also holds the declaration it resolves to; a side-effect import is its resolved path (or specifier). A namespace import and an `import('...')` of a src/ module also hold that module's export table (star exports included), so pointing one of its re-exports at another declaration changes the importer's entries. */
 function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.SourceFile) {
   const entries: string[] = [];
   for (const statement of file.statements) {
@@ -136,7 +158,8 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     const clause = statement.importClause;
     const add = (local: string, imported: string, typeOnly: boolean) => {
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
-      entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
+      if (declared?.viaStar) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path, declared.name]));
+      else entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
     };
     if (target !== undefined && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) entries.push(JSON.stringify(['ns', target, exportTable(tree, target)]));
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
