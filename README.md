@@ -729,5 +729,7 @@ warning first recorded before the plan has no slice list, so it is shown and rec
 `src/` `.ts` file that parses with no syntax error, and whose loaded copy and compared copy differ only in comments or
 indentation, or only in prose strings (string or template text that holds a space, outside module specifiers, property
 names, element access arguments, comparison operands and `case` labels), does not warn (a `.ts` file with a syntax error
-is compared by raw content). An interactive run can start a new omp session to load the
+is compared by raw content). An import move does not warn either: importing a name from its declaring module instead of
+through a re-export, merging or reordering imports, and removing an `export { ... } from` re-export. Moving a declaration
+between modules still warns. An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
