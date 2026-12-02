@@ -269,9 +269,9 @@ describe('tiny test-only diff rule', { concurrency: 4 }, () => {
     assert.deepEqual(activeSlice(readRun(ws, 'demo'))?.review?.skipped.filter(entry => entry.domain === 'scope'), []);
   });
 
-  it('applies to a whitespace-only tiny diff on a slice with no seams', async () => {
+  it('gives a whitespace-only tiny diff of a .ts test file to the comment-only rule on a slice with no seams', async () => {
     using ws = await open({ 'a.test.ts': 'x  \ny\n' }, root => write(root, 'a.test.ts', 'x\ny\n'));
-    assert.deepEqual([...(await review(ws)).domains].sort(), ['bug', 'test-validity']);
+    assert.deepEqual([...(await review(ws)).domains].sort(), ['comments', 'scope']);
   });
 
   describe('applies only to a full review of a plain slice', () => {

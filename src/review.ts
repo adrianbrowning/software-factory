@@ -300,7 +300,8 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
  * Opens a review of the slice diff. Domains the changed paths rule out are skipped by the factory unless `keep`
  * names them. The factory also skips domains by diff rules, decided from the content of the whole slice diff
  * (a whitespace-only diff of a slice with no seams skips testing; a tiny test-only diff skips every domain but bug and
- * test-validity, and `skip` cannot drop those two); `keep` reviews such a domain after all, and the
+ * test-validity; a comment-only TypeScript diff skips every domain but comments and scope; when several match, the first
+ * of comment-only, tiny test-only, whitespace-only applies; `skip` cannot drop the domains a rule reviews); `keep` reviews such a domain after all, and the
  * `factory_checks` reply names them on its `Diff rules skip` line. Diff rules apply only to a full review of a slice
  * that is not a Record deferred items slice and has no pending fix item and no unresolved item. `skip` leaves out
  * further domains the diff gives nothing to review, each with a reason. The required

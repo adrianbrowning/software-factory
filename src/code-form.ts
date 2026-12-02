@@ -9,7 +9,8 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 type Ts = typeof TypeScript;
 
-const loadTs = () => createRequire(import.meta.url)('typescript') as Ts;
+/** typescript, loaded on first use so a session that parses no `.ts` file never loads it. */
+export const loadTs = () => createRequire(import.meta.url)('typescript') as Ts;
 
 /** The name of a declaration that is a binding of its file (an import is a binding too, but `importEntries` names it). */
 const bindingName = (ts: Ts, node: TypeScript.Node) => {

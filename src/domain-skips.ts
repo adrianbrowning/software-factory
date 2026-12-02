@@ -2,6 +2,7 @@
  * Review domains the factory skips by itself: path rules decide from the changed paths (and, for one rule, the
  * changed content), diff rules from the content of the whole slice diff.
  */
+import { loadTs } from './code-form.ts';
 import { git, gitBytes } from './exec.ts';
 import { isRecordSlice } from './deferred.ts';
 import { REVIEW_DOMAINS, type Domain, type Slice } from './run.ts';
@@ -108,9 +109,39 @@ function diffRulesApply(slice: Slice, targeted: boolean) {
   return !targeted && !isRecordSlice(slice) && slice.fixItems.length === 0 && (slice.unresolved ?? []).length === 0;
 }
 
+const COMMENT_ONLY_PATH = /\.[cm]?ts$/;
+const DIRECTIVE = /@ts-|eslint-|\/\/\/\s*<|^\s*#!|\b(?:c8|istanbul|v8)\s+ignore\b|prettier-ignore|biome-ignore|@jsx/;
+
+/** Whether any added or removed line of the diff `range`, without its leading + or -, is a directive comment or shebang. */
+async function changesDirective(root: string, range: string) {
+  let inHunk = false;
+  for (const line of (await git(root, '-c', 'core.quotePath=false', 'diff', '-U0', '--text', '--no-textconv', '--no-color', '--no-renames', '--no-ext-diff', range)).split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    else if (line.startsWith('@@')) inHunk = true;
+    else if (inHunk && (line.startsWith('+') || line.startsWith('-')) && DIRECTIVE.test(line.slice(1))) return true;
+  }
+  return false;
+}
+
+/** Whether every file differs only in comments and formatting: both sides parse cleanly and print the same code without comments. typescript is loaded here, on first use. */
+function sameCode(files: { after: string; before: string; path: string }[]) {
+  const ts = loadTs();
+  const printer = ts.createPrinter({ removeComments: true });
+  const printed = (path: string, source: string) => {
+    if (ts.transpileModule(source, { fileName: 'source.ts', reportDiagnostics: true }).diagnostics?.length) return undefined;
+    return printer.printFile(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false));
+  };
+  return files.every(({ after, before, path }) => {
+    const old = printed(path, before);
+    return old !== undefined && old === printed(path, after);
+  });
+}
+
 /**
  * The diff rule that matches the whole slice diff `range`, if any, with the domains it skips and the domains it says
- * review the diff. Only the first matching rule applies. Tiny test-only diff: every changed file is a modified test
+ * review the diff. Only the first matching rule applies, in this order. Comment-only diff: every changed file is a
+ * modified .ts, .mts or .cts file whose code (the TypeScript printer output without comments) is the same on both sides,
+ * with no syntax error and no changed directive comment; exactly comments and scope review it. Tiny test-only diff: every changed file is a modified test
  * file and the diff adds at most 2 and removes at most 2 lines; exactly bug and test-validity review it. Whitespace-only
  * diff: on a slice with no seams the testing domain is skipped. Matches no rule when diff rules do not apply to `slice`
  * (see `diffRulesApply`); `targeted` says the review is targeted.
@@ -120,6 +151,11 @@ export async function diffRule(root: string, range: string, slice: Slice, target
   if (!diffRulesApply(slice, targeted)) return none;
   const files = await modifiedTexts(root, range);
   if (files === undefined) return none;
+  if (files.every(file => COMMENT_ONLY_PATH.test(file.path)) && sameCode(files) && !(await changesDirective(root, range))) {
+    const reviewed: Domain[] = ['comments', 'scope'];
+    const reason = 'comment-only diff: only modified .ts, .mts or .cts files whose code is unchanged (factory diff rule)';
+    return { reviewed, skips: REVIEW_DOMAINS.filter(domain => !reviewed.includes(domain)).map(domain => ({ domain, reason })) };
+  }
   if (files.every(file => TEST_PATH.test(file.path)) && (await withinLines(root, range, 2))) {
     const reviewed: Domain[] = ['bug', 'test-validity'];
     const reason = 'tiny test-only diff: only modified test files, at most 2 lines added and 2 removed (factory diff rule)';
