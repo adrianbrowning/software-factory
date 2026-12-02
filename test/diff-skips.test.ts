@@ -162,8 +162,9 @@ describe('whitespace-only diff rule', { concurrency: 4 }, () => {
     assert.deepEqual(activeSlice(readRun(ws, 'demo'))?.review?.skipped.filter(entry => entry.domain === 'testing'), [{ domain: 'testing', reason: 'my reason' }]);
   });
 
-  it('names the skip in the factory_checks and factory_review_start replies, and only when a diff rule applies', async () => {
-    using repo = tempRepo('factory-diff-', { 'a.txt': 'one  \n', '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['true'] }) });
+  /** Starts a no-seams slice in a temp repo, commits `content` over a.txt, and returns a caller for the factory tools. */
+  async function toolRun(content: string) {
+    const repo = tempRepo('factory-diff-', { 'a.txt': 'one  \n', '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['true'] }) });
     const tools = load();
     const call = async (name: string, params: unknown) => {
       const caller = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { notify() {} } };
@@ -174,14 +175,27 @@ describe('whitespace-only diff rule', { concurrency: 4 }, () => {
     const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
     await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, [noSeams()])));
     await withRun(ws, 'demo', run => nextSlice(ws, run));
-    write(repo.root, 'a.txt', 'one\n');
-    sh(repo.root, 'commit', '-qam', 'trim');
+    write(repo.root, 'a.txt', content);
+    sh(repo.root, 'commit', '-qam', 'change');
+    return { call, repo };
+  }
+
+  it('names the skip in the factory_checks and factory_review_start replies', async () => {
+    const { call, repo } = await toolRun('one\n');
+    using _repo = repo;
     const checks = await call('factory_checks', {});
     assert.match(checks, /\nDiff rules skip: testing \(whitespace-only diff.* \(factory diff rule\)\)\. Pass a domain in factory_review_start keep to review it after all\./);
     assert.match(await call('factory_review_start', { skip: [] }), /\nSkipped by diff rule: testing \(whitespace-only diff.* \(factory diff rule\)\)\./);
   });
 
-  it('shows no diff-rule line when no diff rule applies', async () => {
+  it('shows no diff-rule line in the tool replies when no diff rule applies', async () => {
+    const { call, repo } = await toolRun('ona\n');
+    using _repo = repo;
+    assert.doesNotMatch(await call('factory_checks', {}), /Diff rules skip:/);
+    assert.doesNotMatch(await call('factory_review_start', { skip: [] }), /Skipped by diff rule:/);
+  });
+
+  it('reports no diffSkipped when no diff rule applies', async () => {
     using ws = await open({ 'a.txt': 'one\n' }, root => write(root, 'a.txt', 'two\n'));
     const checks = await step(ws, run => runChecks(ws, run));
     assert.ok(checks.passed);
