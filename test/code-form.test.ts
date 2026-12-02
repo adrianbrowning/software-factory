@@ -255,4 +255,39 @@ describe('codeHashes', () => {
       assert.notEqual(importer("import type { Ty } from './d.ts';\nexport const x: Ty = 1;", d), importer("import { Ty } from './d.ts';\nexport const x: Ty = 1;", d));
     });
   });
+
+  describe('pure symbol renames', () => {
+    type Tree = Record<string, string>;
+    const hashes = (tree: Tree) => codeHashes(Object.entries(tree).map(([path, source]) => ({ path, content: Buffer.from(source) })));
+    const one = (source: string) => hash('src/x.ts', source);
+
+    it('keeps every hash when a function is renamed at its declaration, its import specifier and its uses', () => {
+      const before = hashes({ 'src/a.ts': 'export function run() { return 1; }', 'src/b.ts': "import { run } from './a.ts';\nexport const v = run() + run();" });
+      const after = hashes({ 'src/a.ts': 'export function go() { return 1; }', 'src/b.ts': "import { go } from './a.ts';\nexport const v = go() + go();" });
+      assert.deepEqual(after, before);
+    });
+
+    it('keeps the hash when a local, a parameter, a type alias or an import local name is renamed with its uses', () => {
+      assert.equal(one('const a = 1; export const b = a + a;'), one('const z = 1; export const b = z + z;'));
+      assert.equal(one('export function f(p: number) { return p * p; }'), one('export function f(q: number) { return q * q; }'));
+      assert.equal(one('type T = number; export const v: T = 1;'), one('type U = number; export const v: U = 1;'));
+      const tree = (local: string) => hashes({ 'src/a.ts': 'export const a = 1;', 'src/b.ts': `import { a as ${local} } from './a.ts';\nexport const v = ${local};` });
+      assert.deepEqual(tree('x'), tree('y'));
+    });
+
+    it('changes the hash for a renamed property, shorthand property, destructured name, shadowing rename and outside name', () => {
+      assert.notEqual(one('interface R { slices: number }\ndeclare const run: R; export const v = run.slices;'), one('interface R { items: number }\ndeclare const run: R; export const v = run.items;'));
+      assert.notEqual(one('const x = 1; export const o = { x };'), one('const y = 1; export const o = { y };'));
+      assert.notEqual(one('declare const o: any; const { x } = o; export { x };'), one('declare const o: any; const { y } = o; export { y };'));
+      assert.notEqual(one('const a = 1; export function f(b) { return a }'), one('const a = 1; export function f(a) { return a }'));
+      const fs = (name: string) => hashes({ 'src/x.ts': `import { ${name} } from 'node:fs';\nexport const v = ${name};` })['src/x.ts'];
+      assert.notEqual(fs('readFileSync'), fs('readFile'));
+    });
+
+    it('still changes the hash for a file rename and for a renamed string without a space', () => {
+      const importerOf = (file: string) => hashes({ [`src/${file}.ts`]: 'export const a = 1;', 'src/b.ts': `import { a } from './${file}.ts';\nexport const v = a;` })['src/b.ts'];
+      assert.notEqual(importerOf('a'), importerOf('c'));
+      assert.notEqual(one("declare function addEvent(r: unknown, k: string): void; addEvent(1, 'fix-observations');"), one("declare function addEvent(r: unknown, k: string): void; addEvent(1, 'fix-after-green');"));
+    });
+  });
 });

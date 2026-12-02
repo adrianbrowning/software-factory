@@ -125,6 +125,22 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /loaded copy differs from the file on disk: src\/i\.ts, src\/t\.ts, src\/w\.ts/);
     });
 
+    it('a pure rename of a src/ function on disk does not warn, a file rename does', () => {
+      using repo = tempRepo('factory-selfhost-', {
+        'package.json': PLUGIN,
+        'src/a.ts': 'export function run() { return 1; }\n',
+        'src/b.ts': "import { run } from './a.ts';\nexport const v = run();\n",
+      });
+      const loaded = readPlugin(repo.root);
+      write(repo.root, 'src/a.ts', 'export function go() { return 1; }\n');
+      write(repo.root, 'src/b.ts', "import { go } from './a.ts';\nexport const v = go();\n");
+      assert.equal(selfHostWarning(repo.root, loaded), undefined);
+      write(repo.root, 'src/a.ts', 'export function run() { return 1; }\n');
+      write(repo.root, 'src/c.ts', 'export function run() { return 1; }\n');
+      write(repo.root, 'src/b.ts', "import { run } from './c.ts';\nexport const v = run();\n");
+      assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /loaded copy differs from the file on disk: src\/b\.ts, src\/c\.ts/);
+    });
+
     it('a comment-only change does not warn in a file with a non-ASCII identifier', () => {
       using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': 'const x = 0;\n' });
       writeFileSync(join(repo.root, 'src/x.ts'), 'const café = 1;\n');

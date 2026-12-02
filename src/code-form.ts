@@ -11,6 +11,12 @@ type Ts = typeof TypeScript;
 
 const loadTs = () => createRequire(import.meta.url)('typescript') as Ts;
 
+/** The name of a declaration that is a binding of its file (an import is a binding too, but `importEntries` names it). */
+const bindingName = (ts: Ts, node: TypeScript.Node) => {
+  if (!(ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node) || ts.isModuleDeclaration(node) || ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node) || ts.isTypeParameterDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node))) return undefined;
+  return node.name !== undefined && ts.isIdentifier(node.name) && node.name.text !== 'this' ? node.name : undefined;
+};
+
 /** The parsed form of each file of one tree, by path, parsed on first use; undefined for a path outside the tree or bytes that are not valid UTF-8. */
 class Tree {
   private parsed = new Map<string, TypeScript.SourceFile | undefined>();
@@ -50,6 +56,91 @@ class Tree {
       this.exported.set(path, found);
     }
     return found;
+  }
+
+  private checked: TypeScript.TypeChecker | undefined;
+  private indexes = new Map<string, Map<TypeScript.Node, number>>();
+  /** The name-free id of each import binding (its name node), filled by `importEntries`. */
+  readonly importIds = new Map<TypeScript.Node, string>();
+
+  /** The checker of an in-memory program over the src/ `.ts` files of the tree (no lib files, relative specifiers resolved by `resolveSpecifier`). */
+  private checker() {
+    if (this.checked === undefined) {
+      const ts = this.ts;
+      const host: TypeScript.CompilerHost = {
+        getSourceFile: name => (this.has(name) ? this.parse(name) : undefined),
+        getDefaultLibFileName: () => 'lib.d.ts',
+        writeFile: () => {},
+        getCurrentDirectory: () => '',
+        getCanonicalFileName: name => name,
+        useCaseSensitiveFileNames: () => true,
+        getNewLine: () => '\n',
+        fileExists: name => this.has(name),
+        readFile: () => undefined,
+        resolveModuleNames: (names, containing) => names.map(name => {
+          const resolved = resolveSpecifier(this, containing, name);
+          return resolved === undefined ? undefined : { resolvedFileName: resolved, extension: ts.Extension.Ts };
+        }),
+      };
+      const rootNames = [...this.files.keys()].filter(path => this.has(path) && this.parse(path) !== undefined);
+      const options = { noLib: true, noEmit: true, allowImportingTsExtensions: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, types: [] };
+      this.checked = ts.createProgram({ rootNames, options, host }).getTypeChecker();
+    }
+    return this.checked;
+  }
+
+  /** The position of each binding declaration name of the file at `path`, in source order. */
+  private bindingIndex(path: string) {
+    let found = this.indexes.get(path);
+    if (found === undefined) {
+      const index = new Map<TypeScript.Node, number>();
+      found = index;
+      const walk = (node: TypeScript.Node) => {
+        const name = bindingName(this.ts, node);
+        if (name !== undefined) index.set(name, index.size);
+        this.ts.forEachChild(node, walk);
+      };
+      const file = this.parse(path);
+      if (file !== undefined) walk(file);
+      this.indexes.set(path, found);
+    }
+    return found;
+  }
+
+  /** An id of the declaration `symbol` stands for that does not hold its name: the import entry of an import binding, or the file path and position among the file's bindings; undefined for anything else (a property, a global, a name declared outside src/). */
+  private symbolId(symbol: TypeScript.Symbol | undefined) {
+    const declaration = symbol?.declarations?.[0] as (TypeScript.Declaration & { name?: TypeScript.Node }) | undefined;
+    const name = declaration?.name;
+    if (declaration === undefined || name === undefined) return undefined;
+    const imported = this.importIds.get(name);
+    if (imported !== undefined) return imported;
+    const path = declaration.getSourceFile().fileName;
+    const index = this.bindingIndex(path).get(name);
+    return index === undefined ? undefined : `${path}#${index}`;
+  }
+
+  /** The name-free id for an identifier that resolves to a binding declared in the tree; undefined when it keeps its text (a property name, the name in a shorthand property or an object destructuring element, a name after `.`, or a name declared outside src/). */
+  nameFree(node: TypeScript.Identifier) {
+    const ts = this.ts;
+    const parent = node.parent;
+    if ((ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isQualifiedName(parent) && parent.right === node)) return undefined;
+    if (ts.isBindingElement(parent) && parent.name === node && !parent.propertyName && ts.isObjectBindingPattern(parent.parent)) return undefined;
+    return this.symbolId(this.checker().getSymbolAtLocation(node));
+  }
+
+  /** The id of the binding that an `export { a }` or `export { a as b }` specifier (without a module specifier) exports, by its local side. */
+  exportedId(specifier: TypeScript.ExportSpecifier) {
+    return this.symbolId(this.checker().getExportSpecifierLocalTargetSymbol(specifier));
+  }
+
+  /** The name-free id of the declaration that the module at `path` exports as `name`; `name` itself when the checker finds no binding for it. */
+  declarationId(path: string, name: string) {
+    const checker = this.checker();
+    const file = this.parse(path);
+    const module = file && checker.getSymbolAtLocation(file);
+    let exported = module && checker.getExportsOfModule(module).find(symbol => symbol.name === name);
+    if (exported !== undefined && exported.flags & this.ts.SymbolFlags.Alias) exported = checker.getAliasedSymbol(exported);
+    return this.symbolId(exported) ?? name;
   }
 }
 
@@ -143,6 +234,11 @@ function exportNames(tree: Tree, path: string, seen = new Set<string>(), names =
   return names;
 }
 
+/** The declared-name slot of every row of the export tables and import entries: the id of the declaration (no name) for a declaration in a src/ module, the declared name for one outside src/. */
+function declaredName(tree: Tree, declared: { path: string | undefined; name: string }) {
+  return declared.path === undefined ? declared.name : tree.declarationId(declared.path, declared.name);
+}
+
 /** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and declared name, or with the specifier and name it ends at outside src/; sorted, as JSON. */
 function exportTable(tree: Tree, path: string) {
   const { reexports } = tree.exports(path);
@@ -150,7 +246,7 @@ function exportTable(tree: Tree, path: string) {
   for (const name of exportNames(tree, path)) {
     const declared = declaration(tree, path, name);
     const reexport = reexports.get(name);
-    rows.push(JSON.stringify(declared?.path !== undefined ? [name, declared.path, declared.name] : declared?.specifier !== undefined ? [name, 'ext', declared.specifier, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
+    rows.push(JSON.stringify(declared?.path !== undefined ? [name, declared.path, declaredName(tree, declared)] : declared?.specifier !== undefined ? [name, 'ext', declared.specifier, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
   }
   for (const specifier of externalStars(tree, path)) rows.push(JSON.stringify(['*', 'ext', specifier]));
   return rows.sort();
@@ -171,18 +267,21 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     const specifier = statement.moduleSpecifier.text;
     const target = resolveSpecifier(tree, path, specifier);
     const clause = statement.importClause;
-    const add = (local: string, imported: string, typeOnly: boolean) => {
+    const add = (local: TypeScript.Identifier, imported: string, typeOnly: boolean) => {
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
-      if (declared?.viaStar || (declared !== undefined && declared.path === undefined)) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path ?? declared.specifier, declared.name]));
-      else entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
+      const slot = declared === undefined ? [] : [declared.path ?? declared.specifier, declaredName(tree, declared)];
+      // The local name is not part of the entry: a use of the binding is printed as this key instead.
+      const key = declared === undefined ? ['ext', specifier, imported] : declared.viaStar || declared.path === undefined ? ['ext', specifier, imported, ...slot] : ['src', ...slot];
+      tree.importIds.set(local, JSON.stringify(key));
+      entries.push(JSON.stringify([...key, typeOnly]));
     };
     if (target !== undefined && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) entries.push(JSON.stringify(['ns', target, exportTable(tree, target)]));
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
     else {
-      if (clause.name) add(clause.name.text, 'default', clause.isTypeOnly);
+      if (clause.name) add(clause.name, 'default', clause.isTypeOnly);
       const bindings = clause.namedBindings;
-      if (bindings && ts.isNamespaceImport(bindings)) add(bindings.name.text, '*', clause.isTypeOnly);
-      else if (bindings) for (const element of bindings.elements) add(element.name.text, (element.propertyName ?? element.name).text, clause.isTypeOnly || element.isTypeOnly);
+      if (bindings && ts.isNamespaceImport(bindings)) add(bindings.name, '*', clause.isTypeOnly);
+      else if (bindings) for (const element of bindings.elements) add(element.name, (element.propertyName ?? element.name).text, clause.isTypeOnly || element.isTypeOnly);
     }
   }
   for (const specifier of dynamicImports(ts, file)) {
@@ -204,17 +303,18 @@ function printedHash(tree: Tree, path: string, content: Uint8Array) {
   const { diagnostics } = ts.transpileModule(source, { fileName: 'source.ts', reportDiagnostics: true });
   if (diagnostics?.length) return undefined;
   const file = tree.parse(path)!;
-  const result = ts.transform(file, [blankProse(ts)]);
+  const entries = importEntries(ts, tree, path, file).join('\n');
+  const result = ts.transform(file, [blankProse(ts, tree)]);
   const printed = ts.createPrinter({ removeComments: true }).printFile(result.transformed[0]!);
   result.dispose();
-  return createHash('sha256').update(printed).update('\0').update(importEntries(ts, tree, path, file).join('\n')).digest('hex');
+  return createHash('sha256').update(printed).update('\0').update(entries).digest('hex');
 }
 
 /** The text printed for every prose literal. A kept-position literal can hold the same text, but it sits in a different position, so the printed structure still tells the two apart. */
 const PROSE = ' ';
 
-/** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. It also removes each import declaration and each `export { ... } from` declaration (`importEntries` holds their information instead). */
-function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeScript.SourceFile> {
+/** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. It also removes each import declaration and each `export { ... } from` declaration (`importEntries` holds their information instead), and replaces each identifier that resolves to a binding declared in the tree by its name-free id (`Tree.nameFree`). */
+function blankProse(ts: typeof TypeScript, tree: Tree): TypeScript.TransformerFactory<TypeScript.SourceFile> {
   const comparisons = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
   /** True when the literal's text is code: a module specifier, property name, element access argument, comparison operand or case label. */
   const keepsText = (node: TypeScript.Node): boolean => {
@@ -236,6 +336,16 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
     const { factory } = context;
     const visit = (node: TypeScript.Node): TypeScript.Node | undefined => {
       if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause))) return undefined;
+      if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
+        const id = tree.exportedId(node);
+        if (id === undefined) return node;
+        const local = factory.createIdentifier(id);
+        return node.propertyName ? factory.updateExportSpecifier(node, node.isTypeOnly, local, node.name) : factory.updateExportSpecifier(node, node.isTypeOnly, undefined, local);
+      }
+      if (ts.isIdentifier(node)) {
+        const id = tree.nameFree(node);
+        return id === undefined ? node : factory.createIdentifier(id);
+      }
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
         if (!node.text.includes(' ') || keepsText(node)) return node;
         if (ts.isStringLiteral(node)) return factory.createStringLiteral(PROSE);
@@ -256,13 +366,18 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
  * in prose strings keeps the hash too; the text stays in the module specifier of an `export * from` or `export * as` declaration and of an `import()` call (import declarations and `export { ... } from` declarations are left out of the printed form, and their specifiers are kept through the import entries below), a property
  * name, an element access argument, an operand of `===`, `!==`, `==` or `!=`, and a `case` label, and a literal text with no space
  * keeps its text. A module's import declarations and `export { ... } from` declarations are left out of that form; the hash holds
- * instead the sorted list of its imports, each as the local name, the src/ path of the module that declares the imported name and
- * the declared name, found by following `export { ... } from` re-exports (with `as` renames) through the src/ files of the same
+ * instead the sorted list of its imports, each as the src/ path of the module that declares the imported name and
+ * the declaration's name-free id, found by following `export { ... } from` re-exports (with `as` renames) through the src/ files of the same
  * `files` tree. An import that does not resolve that way to a src/ declaration (a package, a `node:` module, a name reached only
  * through `export * from`) keeps its module specifier and imported name, and a side-effect import is listed by its resolved path. So an
  * import move (importing a name from its declaring module instead of through a re-export, merging or reordering imports,
  * removing a re-export) keeps the hash, while moving a declaration to another module, or binding a local name to another
- * declaration, changes it. Every other file
+ * declaration, changes it. A pure rename keeps the hash too: each identifier that the TypeScript checker (over an in-memory program of the
+ * tree's src/ `.ts` files) resolves to a binding declared in src/ (a function, class, variable, parameter, type alias, interface, enum, or
+ * the local name of an import) is printed as an id of that declaration (its path and its position among the file's bindings), not its name,
+ * so renaming a binding at its declaration and every reference changes nothing. A property name, the name in a shorthand property or an
+ * object destructuring element, a name after `.`, and a name declared outside src/ keep their text, so renaming a property still
+ * changes the hash, and so does moving or renaming a file, or a rename that makes a reference resolve to another declaration. Every other file
  * (agents/, other src/ files, a `.ts` file with invalid UTF-8 or a syntax error) is hashed from its raw bytes (sha256 of the file content).
  */
 export function codeHashes(files: SourceFile[]) {
