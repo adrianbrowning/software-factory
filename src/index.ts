@@ -485,10 +485,11 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const newChecks = await newChecksSection(ws.root, result.sha, run.checks);
       if (result.passed) {
         const byPath = result.pathSkipped.length === 0 ? '' : `\nPath rules skip: ${result.pathSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}. Pass a domain in factory_review_start keep when a changed file holds its subject after all.`;
+        const byDiff = result.diffSkipped.length === 0 ? '' : `\nDiff rules skip: ${result.diffSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}. Pass a domain in factory_review_start keep to review it after all.`;
         const passed = result.reused ? `All checks already passed on ${result.sha}; reusing their results, no check ran.` : 'All checks passed.';
         const flaky = result.firstAttemptLogs.length === 0 ? '' : `\nFirst attempt output of flaky checks:\n${result.firstAttemptLogs.map(log => `- ${log}`).join('\n')}`;
         const givenBack = result.givenBack === 0 ? '' : `\nFix rounds given back: ${result.givenBack} (the checks passed on ${result.sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`;
-        return reply(`${passed}\n${summary}${flaky}${givenBack}\n${work}${unchanged}${flagged}${newChecks}\nChanged files:\n${result.changed}${byPath}\nNext: ${nextAction(run)}`);
+        return reply(`${passed}\n${summary}${flaky}${givenBack}\n${work}${unchanged}${flagged}${newChecks}\nChanged files:\n${result.changed}${byPath}${byDiff}\nNext: ${nextAction(run)}`);
       }
       const stall = result.stalled ? await decideStall(ctx, ws, feature, 'checks') : '';
       const host = result.host === '' ? '' : `\nHost load of each failed check:\n${result.host}`;

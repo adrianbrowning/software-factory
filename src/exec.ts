@@ -157,3 +157,9 @@ export async function gh(cwd: string, ...args: string[]) {
   const { stdout } = await execFileAsync('gh', args, { cwd, env: nonInteractive(), maxBuffer: 16 * 1024 * 1024, timeout: 300_000 });
   return stdout;
 }
+
+/** Like `git`, but returns the raw bytes of stdout. */
+export async function gitBytes(cwd: string, ...args: string[]) {
+  const { stdout } = await execFileAsync('git', args, { cwd, encoding: 'buffer', env: nonInteractive(), maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
+  return stdout;
+}

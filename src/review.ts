@@ -55,7 +55,7 @@ import { renderFinding } from './finding-text.ts';
 import { domainFile, escalatedDecision, findingRecord, keptFindings, readRecorded, recordedFindings, sha256, targetingAfter, type Validation, validationFile, validationSchema } from './review-record.ts';
 import { fixAfterGreen } from './observations.ts';
 import { collectObservations, placeDefaults } from './place.ts';
-import { TEST_PATH } from './test-paths.ts';
+import { committedContent, diffSkips, pathSkips } from './domain-skips.ts';
 import { changedLines, changedPaths, refusedObservations, renderChangedLines, targetedReview } from './targeted.ts';
 import { clearReport, remapReportShas, reportListsCommit, storedBehaviors, storedReport, unaccountedFixItems } from './report.ts';
 import { head, ownCommits, porcelain, requireOnBranchClean, snapshot } from './repo.ts';
@@ -282,59 +282,8 @@ async function passChecks(ws: Workspace, run: Run, slice: Slice, sha: string, re
   const range = `${slice.parentBranch}...HEAD`;
   const changed = (await git(ws.root, 'diff', '--stat', range)).trimEnd();
   const pathSkipped = await pathSkips(await changedPaths(ws.root, range), committedContent(ws.root, range, sha));
-  return { changed, firstAttemptLogs: logs.map(log => join(runDir(ws, run.feature), log)), givenBack, passed: true as const, pathSkipped, reused, sha, summary: results };
-}
-
-/**
- * Domains a diff gives nothing to review, decided from its changed paths (and, for `contentMatches`, the changed
- * file's content at the reviewed commit). Each rule only fires when no changed file could hold that domain's subject.
- */
-const PATH_SKIPS: { contentMatches?: { content: RegExp; paths: RegExp }; domain: Domain; matches: RegExp; reason: string }[] = [
-  {
-    // react-ts is kept for .jsx/.tsx paths and for TypeScript or JavaScript files that import React.
-    contentMatches: {
-      content: /(\bfrom\s*|\b(?:require|import)\s*\(\s*|\bimport\s*)['"]react(?:-dom)?(?:\/[^'"]*)?['"]/,
-      paths: /\.[cm]?[jt]s$/,
-    },
-    domain: 'react-ts',
-    matches: /\.[jt]sx$/,
-    reason: 'no JSX or React file changed',
-  },
-  {
-    domain: 'test-validity',
-    matches: TEST_PATH,
-    reason: 'no test file changed',
-  },
-  {
-    domain: 'devops',
-    matches:
-      /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|helm|k8s|kubernetes|terraform|deploy|infra)\/|(^|\/)(Dockerfile[^/]*|docker-compose[^/]*|compose\.ya?ml|Jenkinsfile|Makefile|Procfile|\.gitlab-ci\.yml|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|yarn\.lock|bun\.lockb?|\.npmrc|\.nvmrc|\.node-version|tsconfig[^/]*\.json|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|pyproject\.toml|requirements[^/]*\.txt|Gemfile(\.lock)?)$|(^|\/)[^/]*\.(tf|tfvars)$|(^|\/)(vite|vitest|webpack|rollup|esbuild|jest|babel|turbo|nx)\.config\.[^/]+$|(^|\/)(turbo|nx)\.json$/,
-    reason: 'no CI, build, dependency, or deploy file changed',
-  },
-];
-
-/** `contentOf` returns a changed file's content at the reviewed commit, or undefined for a deleted file. */
-export async function pathSkips(files: string[], contentOf: (file: string) => Promise<string | undefined>) {
-  const skips: { domain: Domain; reason: string }[] = [];
-  for (const { contentMatches, domain, matches, reason } of PATH_SKIPS) {
-    if (files.some(file => matches.test(file))) continue;
-    if (contentMatches !== undefined) {
-      const candidates = files.filter(file => contentMatches.paths.test(file));
-      const contents = await Promise.all(candidates.map(contentOf));
-      if (contents.some(content => content !== undefined && contentMatches.content.test(content))) continue;
-    }
-    skips.push({ domain, reason: `${reason} (factory path rule)` });
-  }
-  return skips;
-}
-
-/** Reads a changed file at `sha`; a file the range deletes has no content. */
-function committedContent(root: string, range: string, sha: string) {
-  let present: Promise<Set<string>> | undefined;
-  return async (file: string) => {
-    present ??= changedPaths(root, range, '--diff-filter=d').then(files => new Set(files));
-    return (await present).has(file) ? git(root, 'cat-file', 'blob', `${sha}:${file}`) : undefined;
-  };
+  const diffSkipped = await diffSkips(ws.root, range, slice, slice.targeting !== undefined);
+  return { changed, diffSkipped, firstAttemptLogs: logs.map(log => join(runDir(ws, run.feature), log)), givenBack, passed: true as const, pathSkipped, reused, sha, summary: results };
 }
 
 /**
@@ -349,11 +298,15 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
 
 /**
  * Opens a review of the slice diff. Domains the changed paths rule out are skipped by the factory unless `keep`
- * names them; `skip` leaves out further domains the diff gives nothing to review, each with a reason. The required
+ * names them. The factory also skips domains by diff rules, decided from the content of the whole slice diff
+ * (a whitespace-only diff of a slice with no seams skips testing); `keep` reviews such a domain after all, and the
+ * `factory_checks` reply names them on its `Diff rules skip` line. Diff rules apply only to a full review of a slice
+ * that is not a Record deferred items slice and has no pending fix item and no unresolved item. `skip` leaves out
+ * further domains the diff gives nothing to review, each with a reason. The required
  * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
  * every domain that review ran, required ones included, and when none is left opens no review (the reply has
  * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review; no domain is left
- * when each ran in that review or was skipped by path rules or the orchestrator). That limit holds only after a
+ * when each ran in that review or was skipped by path rules, diff rules or the orchestrator). That limit holds only after a
  * targeted review recorded green with no unresolved items and no pending fix items; after one accepted unresolved,
  * or while a fix item is pending, every domain runs.
  */
@@ -412,13 +365,16 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const byPath = (targeting !== undefined ? [] : await pathSkips(files, committedContent(ws.root, range, checked.sha))).filter(
     entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
   );
-  const skipped = [...byPath, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
+  const byDiff = (await diffSkips(ws.root, range, slice, targeting !== undefined)).filter(
+    entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
+  );
+  const skipped = [...byPath, ...byDiff, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
   const { section: targetedSection, targeted } = targeting === undefined ? { section: fullAfterTargetedSection(targetedGreen, skipped), targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
   if (targetedGreen !== undefined && reviewDomains(skipped).length === 0) {
-    // No domain is left to run: each ran in the targeted green review on this commit or was skipped by path rules or the orchestrator, so the targeted green stands as the full review.
+    // No domain is left to run: each ran in the targeted green review on this commit or was skipped by path rules, diff rules or the orchestrator, so the targeted green stands as the full review.
     slice.fullGreen = true;
     addEvent(run, 'review-green', `${targetedGreen.id} stands as the full review: no domain is left for this full review`, slice);
-    return { ...reviewPaths(ws, run, targetedGreen.id), domains: [] as Domain[], pathSkipped: byPath, reviewId: targetedGreen.id, standing: true as const };
+    return { ...reviewPaths(ws, run, targetedGreen.id), diffSkipped: byDiff, domains: [] as Domain[], pathSkipped: byPath, reviewId: targetedGreen.id, standing: true as const };
   }
   if (fullAfterTargeted) reopenReview(run, slice, 'full review after the targeted green review');
   slice.reviews += 1;
@@ -435,7 +391,7 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   slice.review = { decisions: run.decisions.length, id, lines, sha: checked.sha, skipped, snapshot: await snapshot(ws.root), submissions: {}, targeted };
   const skippedDetail = skipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ');
   addEvent(run, 'review-start', skipped.length === 0 ? id : `${id} skipped ${skippedDetail}`, slice);
-  return { ...reviewPaths(ws, run, id), domains: reviewDomains(skipped), pathSkipped: byPath, reviewId: id };
+  return { ...reviewPaths(ws, run, id), diffSkipped: byDiff, domains: reviewDomains(skipped), pathSkipped: byPath, reviewId: id };
 }
 
 /** The IMPLEMENTER BEHAVIORS section: only the Behaviors of the latest stored report, as untrusted claims; its commits, fix items, checks, the factory-observed typecheck section and open items stay out. */
