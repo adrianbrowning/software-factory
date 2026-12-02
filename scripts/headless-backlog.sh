@@ -51,7 +51,8 @@ logs=${LOG_DIR:-$(git rev-parse --absolute-git-dir)/headless-backlog}
 mkdir -p "$logs"
 summary=''
 failed=0
-# The top slice branch of the last run that ended done with a submit; empty before the first run. Used only when chained.
+# The top slice branch of the last run that ended done with a submit; empty before the first run. Used only when
+# chained.
 base=''
 
 # The kind of the last submit, submit-failed or submission-stop event in state.json $1, or "none".
@@ -73,7 +74,8 @@ run_status() {
 # Chain check 1's name, shared by chain_check and chain_next.
 check1='last submission is a submit and each slice branch has an open or merged PR'
 
-# The detail of the run's latest pause event, on one line, cut to 300 characters, with backslashes escaped for printf %b.
+# The detail of the run's latest pause event, on one line, cut to 300 characters, with backslashes escaped for printf
+# %b.
 pause_reason() {
   jq -r '[.events[] | select(.kind == "pause")] | last | .detail // "" | gsub("\\s+"; " ") | .[:300] | gsub("\\\\"; "\\\\")' "$1"
 }
@@ -81,7 +83,8 @@ pause_reason() {
 # The branch of the last slice in the run's state.json.
 top_branch() { jq -r '.slices[-1].branch // empty' "$1"; }
 
-# Ends a chained batch at $1, a run or issue that did not end done with a submit, so the next run has no base to stack on.
+# Ends a chained batch at $1, a run or issue that did not end done with a submit, so the next run has no base to stack
+# on.
 chain_stop() { summary="${summary}Stopped: $1 did not end done with a submit, so no later issue is started.\n"; }
 
 # Ends a chained batch at run $1, which failed chain check $2 (named $3) for the reason $4: returns 1.
@@ -132,7 +135,8 @@ chain_check() {
 }
 
 # Chain check 3 of run $1: its recorded base is $base (the top branch of the run before it), or the default base for the
-# first run. A paused run gets this check before it is resumed, so it never submits onto another stack. Returns 1 on failure.
+# first run. A paused run gets this check before it is resumed, so it never submits onto another stack. Returns 1 on
+# failure.
 base_check() {
   s=$scratch/$1/state.json
   c3="baseBranch is the top slice branch of the run before it in the list, absent for the first"
@@ -144,7 +148,8 @@ base_check() {
   [ "$have_ref" = "$want" ] || chain_fail "$1" 3 "$c3" "its baseRef is ${have_ref:-absent}, expected $want"
 }
 
-# Checks run $1 (state.json of the run's feature), then sets base to its top slice branch. A done run with no slice branch
+# Checks run $1 (state.json of the run's feature), then sets base to its top slice branch. A done run with no slice
+# branch
 # has none to stack on, so it ends the chained batch: returns 1.
 next_base() {
   top=$(top_branch "$scratch/$1/state.json")
@@ -157,7 +162,8 @@ next_base() {
   base=$top
 }
 
-# The one place the chain-vs-separate decision is made, for the end of an issue: $1 is its feature (or the listed ref when
+# The one place the chain-vs-separate decision is made, for the end of an issue: $1 is its feature (or the listed ref
+# when
 # it is no issue), $2 its outcome: done, "done, no PRs (...)", or any other run status (invalid for a bad ref). With
 # --separate it does nothing and returns 0. Chained, a done run is checked and becomes the base of the next run
 # (next_base); every other outcome ends the batch. Returns 1 when the batch ends, after recording the Stopped line and

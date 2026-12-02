@@ -1,5 +1,6 @@
 #!/bin/sh
-# Real-omp smoke: a real reviewer gives a category; headless factory_complete_slice places it by default. See docs/smoke-testing.md. Not part of `pnpm run test`.
+# Real-omp smoke: a real reviewer gives a category; headless factory_complete_slice places it by default. See
+# docs/smoke-testing.md. Not part of `pnpm run test`.
 # Usage: scripts/smoke-headless-placement.sh <provider/model id>   (needs omp and jq on PATH; spends up to --max-cost 5)
 set -eu
 model=${1:?usage: smoke-headless-placement.sh <provider/model id>}

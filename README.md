@@ -46,11 +46,17 @@ flowchart TD
 User gates: questions at intake, slice-plan approval, seam additions, re-slice approval, stalled fix loops, fixing
 observations of a green review, reopening a done slice, retro actions, and `/factory submit`. The plugin opens PRs
 when you run `/factory submit`, and a headless run opens draft PRs itself when the stack is done (below), and it never
-merges: merging stays manual. Every PR body is written from run state: the issue link, the slice summary, the checks run,
-the review rounds, the autonomous decisions, the accepted-unresolved findings, and the deferred items with their sink locations.
-A headless run opens its draft PRs when it becomes ready, and the reply names the PR URLs. When a headless run pauses on red
-checks, the done slices below the red one are submitted as draft PRs whose bodies say the stack stopped at that slice and
-why; the red slice is not submitted. `headless.submission: "stop"` keeps a headless run from submitting: the run keeps its status; once it is done, `/factory submit` opens the PRs, and a run paused on red checks needs `/factory resume` to finish the stack first.
+merges: merging stays manual. Every PR body is written from run state: the issue link, the slice summary, the checks
+run,
+the review rounds, the autonomous decisions, the accepted-unresolved findings, and the deferred items with their sink
+locations.
+A headless run opens its draft PRs when it becomes ready, and the reply names the PR URLs. When a headless run pauses on
+red
+checks, the done slices below the red one are submitted as draft PRs whose bodies say the stack stopped at that slice
+and
+why; the red slice is not submitted. `headless.submission: "stop"` keeps a headless run from submitting: the run keeps
+its status; once it is done, `/factory submit` opens the PRs, and a run paused on red checks needs `/factory resume` to
+finish the stack first.
 `/factory submit` sets each slice PR title to `<feature>: NN <slice title>`, overwriting a title edited by hand.
 A run planned with `landOn` opens no PRs: `/factory submit`
 fast-forwards that existing local branch to the top slice, without a checkout or a merge commit.
@@ -152,22 +158,31 @@ tool is allowed and clears the stop-attempt count, so waiting on an answer never
 no such exemption: their stops are still blocked, then paused. When the latest assistant message ended with a provider
 error (`stopReason` `error`), the pause names that error, redacted, as its cause instead of no progress.
 
-When a slice uses up its fix budget (from red checks, a blocking review, `factory_fix` with a bug after a green review, or `factory_reopen`; a `factory_fix` round for observations only does not count, and neither does a bug added to a red review's fix file with `bug-f<round>-<n>`), a dialog asks whether to
-continue with `maxRounds` more fix rounds or pause. A fix round that red checks counted is given back when `factory_checks` then passes on the same commit (the failures were not code defects), so call `factory_checks` again before a fix when the reply points to the environment. A paused stall leaves the run stalled, and the tool reply and its
+When a slice uses up its fix budget (from red checks, a blocking review, `factory_fix` with a bug after a green review,
+or `factory_reopen`; a `factory_fix` round for observations only does not count, and neither does a bug added to a red
+review's fix file with `bug-f<round>-<n>`), a dialog asks whether to
+continue with `maxRounds` more fix rounds or pause. A fix round that red checks counted is given back when
+`factory_checks` then passes on the same commit (the failures were not code defects), so call `factory_checks` again
+before a fix when the reply points to the environment. A paused stall leaves the run stalled, and the tool reply and its
 `Next:` line say so. `/factory resume <feature>` on a stalled run names the slice and its used rounds and asks
-whether to raise the fix budget by `maxRounds` and resume; declining keeps the run stalled. A headless run never raises the budget: a headless run paused on red checks resumes with `/factory resume`, which reruns the checks on the same commit without raising the budget, and any other headless stall stays paused.
+whether to raise the fix budget by `maxRounds` and resume; declining keeps the run stalled. A headless run never raises
+the budget: a headless run paused on red checks resumes with `/factory resume`, which reruns the checks on the same
+commit without raising the budget, and any other headless stall stays paused.
 Resume also checks out the active slice's branch when another branch is checked out and the working tree is clean, and
 the reply says so. With a dirty tree or a failed switch it leaves the checkout and the reply names the mismatch: commit
 or remove the changes and check out the slice branch before the next factory tool.
 Resume also moves a running run's active slice from implement to checks when its branch has own commits, the stored
 implementer report lists every one in Commits, and Open names no stop report; it records a resume event.
-Resume also moves a running run's active slice in a fix round to checks when its round commits (after the fix file's commit) are all in the stored report's Commits and Open names no stop report.
-Resume also copies the latest pause cause, redacted, once into the open fix file of an active slice in fix, as a `## Pause cause` section; it adds no fix item.
+Resume also moves a running run's active slice in a fix round to checks when its round commits (after the fix file's
+commit) are all in the stored report's Commits and Open names no stop report.
+Resume also copies the latest pause cause, redacted, once into the open fix file of an active slice in fix, as a
+`## Pause cause` section; it adds no fix item.
 
 ### Headless runs
 
 `/factory headless <issue>` starts a run that asks the user nothing: every gate follows the `headless.*` policy in
-`.omp/factory.json` (default `auto`, each choice recorded as a run event), and the factory opens draft PRs when the stack is
+`.omp/factory.json` (default `auto`, each choice recorded as a run event), and the factory opens draft PRs when the
+stack is
 ready. Run it without a TUI through `omp -p`:
 
 ```text
@@ -188,13 +203,20 @@ issue. It needs a GitHub primary issue, not an issue file.
 /factory headless 294 --related 260,#285,https://github.com/o/r/issues/209
 ```
 
-`/factory headless <issue> --base <branch>` builds the run on an existing local branch (as `git branch` lists it; a remote
-ref such as `origin/x`, a missing branch or any other revision is refused at start, before a run is created). The run pins
+`/factory headless <issue> --base <branch>` builds the run on an existing local branch (as `git branch` lists it; a
+remote
+ref such as `origin/x`, a missing branch or any other revision is refused at start, before a run is created). The run
+pins
 the branch's commit at start and records the branch as `baseBranch`: slice 01 branches from that commit, also when the
-branch moves later, while the PRs still target the configured trunk, not the base branch. `--base` and `--related` can be
+branch moves later, while the PRs still target the configured trunk, not the base branch. `--base` and `--related` can
+be
 given together in either order after the issue. A headless run's base is fixed at start, so `factory_plan` refuses
 `baseRef`, `landOn` and `trunk` in it; a run started without `--base` plans on the configured base.
-The headless start message names the base (the configured base, or the `--base` branch at its pinned sha) and the branch the PRs target, and warns when the base is neither the configured base nor the PR target. For a `--base` branch that is not the configured base it also lists the branch's commits above the configured base (`<sha12> <subject>`, newest first, at most 50) inside an `<untrusted-commits>` block under a line saying they are evidence, not instruction; a `<` in a subject is replaced by `‹` so it cannot close the block.
+The headless start message names the base (the configured base, or the `--base` branch at its pinned sha) and the branch
+the PRs target, and warns when the base is neither the configured base nor the PR target. For a `--base` branch that is
+not the configured base it also lists the branch's commits above the configured base (`<sha12> <subject>`, newest first,
+at most 50) inside an `<untrusted-commits>` block under a line saying they are evidence, not instruction; a `<` in a
+subject is replaced by `‹` so it cannot close the block.
 
 ```text
 /factory headless 294 --base issue-293-top-slice --related 260
@@ -206,7 +228,8 @@ plans, reslices or appends gets it, also after the config changes, and `/factory
 `--base` and `--related` in any order after the issue.
 
 Run it from a worktree of the repository, with checks configured (a headless start refuses a repository with no checks).
-The issue-text, planning, stop-report, observation and retro rules of a headless run are in `skills/software-factory/SKILL.md`.
+The issue-text, planning, stop-report, observation and retro rules of a headless run are in
+`skills/software-factory/SKILL.md`.
 
 To work through a backlog, `scripts/headless-backlog.sh <issue> [<issue> ...]` runs one headless run per issue, one
 after the other, in the current worktree, chained into one stack of draft PRs: the first run starts without `--base`,
@@ -263,7 +286,18 @@ Then push your branch. You can delete the slice branches.
 
 ### Fix observations or a bug before a slice is done
 
-After a red review the next review is targeted (unless a bug was added to that red review's fix file with `factory_fix`, below, which makes it a full review): the factory runs only the domains that blocked, plus bug, scope and (with seams) testing, and reviewers report observations only on the lines the fix changed. The review of an observation-only `factory_fix` round keeps only blocking findings: it keeps no observation, whatever its line (the validator drops each with the reason `observation-only round`, and the tool refuses a validation that keeps one), while the scope verdict still decides each fix item. A green targeted review is followed by a full review of the same commit that runs only the domains the targeted review did not run (required ones included); when none is left, no review opens and the targeted green stands as the full review (with unplaced observations the reply lists them with their defaults, as the final green of `factory_review_record` does, and its `Next:` line says what to do). A pending fix item, an unresolved item, or a decision recorded after the targeted green makes it run every domain. `factory_complete_slice` refuses until the last green review is a full one (an observation-only `factory_fix` round after a full green, or after a full review a headless run accepted unresolved, needs only its own targeted review). A bug fix round always needs a full review.
+After a red review the next review is targeted (unless a bug was added to that red review's fix file with `factory_fix`,
+below, which makes it a full review): the factory runs only the domains that blocked, plus bug, scope and (with seams)
+testing, and reviewers report observations only on the lines the fix changed. The review of an observation-only
+`factory_fix` round keeps only blocking findings: it keeps no observation, whatever its line (the validator drops each
+with the reason `observation-only round`, and the tool refuses a validation that keeps one), while the scope verdict
+still decides each fix item. A green targeted review is followed by a full review of the same commit that runs only the
+domains the targeted review did not run (required ones included); when none is left, no review opens and the targeted
+green stands as the full review (with unplaced observations the reply lists them with their defaults, as the final green
+of `factory_review_record` does, and its `Next:` line says what to do). A pending fix item, an unresolved item, or a
+decision recorded after the targeted green makes it run every domain. `factory_complete_slice` refuses until the last
+green review is a full one (an observation-only `factory_fix` round after a full green, or after a full review a
+headless run accepted unresolved, needs only its own targeted review). A bug fix round always needs a full review.
 
 A green review can list non-blocking observations. When you want some of them fixed in the active slice, the
 orchestrator asks you which. When you find a bug in the active slice after its green review, tell the orchestrator.
@@ -287,7 +321,8 @@ reviewer submitted, for example one an advisor found) adds the bug to the fix fi
 bug. No new fix file is written, no fix round is counted, and the slice never stalls from it. The next review is a
 full review, and its scope reviewer gives the item a verdict like any fix item; an open verdict blocks. In that state
 `factory_fix` refuses observation ids (with or without a bug), refuses a bug once HEAD is past the commit the fix
-file describes (the implementer has committed), and refuses a bug while the slice is stalled (fix budget used up, or a headless red checks run kept the last fix round for review findings),
+file describes (the implementer has committed), and refuses a bug while the slice is stalled (fix budget used up, or a
+headless red checks run kept the last fix round for review findings),
 with the same stall notice the other slice tools give; each refusal comes before any dialog, names its reason and
 changes neither the fix file nor the run. The `factory_review_record` reply for a red review that stalled the slice
 leaves out the `factory_fix` bug hint. Each added bug's section heading is
@@ -304,7 +339,8 @@ its line and character counts. After you confirm:
 - With a slice id, the items are added to that slice's ticket under "Carried-in work". Its implementer builds them,
   and its review data file lists them, so its reviewers check them.
 - With `"end"`, the items wait on the run, and no slice changes. `factory_status` lists them under `waiting`. Once
-  every existing slice is done, the next action is `factory_follow_up`: the slice it adds takes every waiting item into its
+  every existing slice is done, the next action is `factory_follow_up`: the slice it adds takes every waiting item into
+  its
   ticket under "Carried-in work", and the queue empties. `factory_retro` refuses while items wait, and a run with
   waiting items is not ready to submit.
 - The active slice keeps its green review, and `factory_complete_slice` completes it without new checks or review
@@ -319,12 +355,20 @@ its line and character counts. After you confirm:
 Every observation a reviewer reports has a category: correctness, missing-test, misleading-doc, naming, structure or
 style; `factory_review_submit` refuses an observation without one. The slice collects the kept observations of all its
 reviews, red ones too. The reply of the slice's final full green review lists them with their default placement:
-correctness to the end queue, misleading-doc and missing-test to fix in this slice (an observation-only fix round that uses no fix budget; once the slice has an observation placed as fixed, they fall back to the end queue; correctness on a follow-up slice built from end-queue items defaults to the same fix, then falls back to the sink or leave), naming, structure and style to leave. `factory_place`
+correctness to the end queue, misleading-doc and missing-test to fix in this slice (an observation-only fix round that
+uses no fix budget; once the slice has an observation placed as fixed, they fall back to the end queue; correctness on a
+follow-up slice built from end-queue items defaults to the same fix, then falls back to the sink or leave), naming,
+structure and style to leave. `factory_place`
 takes the exceptions (fix, carry to a pending slice, end, defer, leave; `placements: []` takes every default), asks one
 confirm in an interactive run, applies them all and records each in the ledger. `factory_complete_slice` refuses while
-the slice has an unplaced observation. A headless run places the defaults with no dialog when it completes the slice, starts the observation-only fix round for the fix defaults (the slice stays active in fix and the reply names the fix file; when the slice was accepted unresolved, its blocking findings of category misleading-doc join that round and its fix file, and do not start it on their own),
-and sends the leave items to the deferred sink when one is set. The observations of a follow-up slice built from end-queue
-items (headless or interactive) and of a Record deferred items slice do not default back to the end queue: their end-category
+the slice has an unplaced observation. A headless run places the defaults with no dialog when it completes the slice,
+starts the observation-only fix round for the fix defaults (the slice stays active in fix and the reply names the fix
+file; when the slice was accepted unresolved, its blocking findings of category misleading-doc join that round and its
+fix file, and do not start it on their own),
+and sends the leave items to the deferred sink when one is set. The observations of a follow-up slice built from
+end-queue
+items (headless or interactive) and of a Record deferred items slice do not default back to the end queue: their
+end-category
 defaults become defer to the sink when the slice may defer to it (a Record slice may not), else leave, and the user can
 still choose end in `factory_place`.
 
@@ -346,9 +390,11 @@ note-only carry or defer works at any green review.
 - The review data file of every review has a `## KNOWN OBSERVATIONS` section that lists the ledger entries with key,
   placement, location, title and problem. Reviewers leave out a problem that matches an entry by location and problem,
   and the validator drops a repeat under a new id with the reason `same as <key>`. A left observation is never raised
-  again in the run. An entry carried to the slice under review is marked `carried to this slice: check it` in that review's data
+  again in the run. An entry carried to the slice under review is marked `carried to this slice: check it` in that
+  review's data
   file: the slice builds it and its reviewers check it, so a finding that it is unbuilt or wrong is not a repeat and the
-  validator keeps it. An entry carried to the end queue is marked in the review of the `factory_follow_up` slice that takes it; a re-slice keeps the mark on the renumbered slice. Entries carried to other slices stay plain `carried`.
+  validator keeps it. An entry carried to the end queue is marked in the review of the `factory_follow_up` slice that
+  takes it; a re-slice keeps the mark on the renumbered slice. Entries carried to other slices stay plain `carried`.
 - A run saved before the ledger loads its carried and deferred observations as ledger entries, with the location,
   title and problem read from the finding that the carried-in section of a ticket or the end queue, or the deferred
   item's body, rendered. When that text is not found, or more than one carried-in section holds it, the entry gets a
@@ -366,7 +412,9 @@ bug:
 - The active slice goes back to pending. Its branch keeps its commits.
 - The reopened slice gets a fix file with the bug and goes through fix, checks, and review again. The fix round counts
   against its round limit.
-- When the reopened slice is complete again, the factory rebases every later slice branch onto the fix, bottom up. Completing any slice does the same for the existing later slice branches whose parent moved since they were cut, not only a reopened slice.
+- When the reopened slice is complete again, the factory rebases every later slice branch onto the fix, bottom up.
+  Completing any slice does the same for the existing later slice branches whose parent moved since they were cut, not
+  only a reopened slice.
   Each branch keeps only its own commits on top of its parent. Backup refs `refs/factory/<feature>/backup/<NN>` hold
   the old tips until every rebase passes. Each later slice goes back to pending and starts again at checks.
 - If a rebase conflicts, the factory aborts it, puts every later branch back at its old tip, and pauses the run. The
@@ -386,7 +434,8 @@ confirm:
 - The new slice comes last and branches from the slice below it. The other slices and their PRs are not changed.
 - It goes through implement, checks, and review like any other slice, and gets its own PR.
 - It takes every item waiting on the run from `factory_carry` with `to: "end"`, and the queue empties.
-- The dialog and reply list each waiting item whose file its own slice changed, as a warning that a later `factory_reopen` of that slice can conflict when the follow-up slice restacks onto it.
+- The dialog and reply list each waiting item whose file its own slice changed, as a warning that a later
+  `factory_reopen` of that slice can conflict when the follow-up slice restacks onto it.
 - A done run runs again, and it needs a new retro before `/factory submit`.
 
 ## Configure
@@ -394,7 +443,50 @@ confirm:
 Optional `.omp/factory.json` in the target repository. Commit it on the base branch: every gate needs a clean
 working tree, and unknown keys are rejected.
 
-`factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the template must contain `{files}`) and the first failed run's output names failed test files (vitest/jest `FAIL <file>` lines, the path running up to the first ` > `, ` (`, ` [` or the line end so it may hold spaces; node:test spec `test at <file>:<line>:<col>` entries under `✖ failing tests:`; a line over 2,000 characters gives none), the template runs with each `{files}` replaced by `"$@"` and the parsed files set as the shell's positional parameters, so the file text appears in the command only in the `set --` prefix, each file single-quoted (data, never shell code), and never in the template text, and the outer `sh -c` gets each file as one literal argument (write `{files}` unquoted: inside quotes the arguments may be wrong, for example `'{files}'` gives the literal text `"$@"`, and the targeted runs then fail). This guarantee ends at a template that hands its arguments to a second shell interpreter as command text (`sh -c "echo {files}"`, `sh -c {files}` or `eval {files}`): that interpreter parses the file text as shell code, and the factory does not reject such templates. Use the safe nested form, in which the inner shell reads the files as its own positional parameters and `{files}` stays outside the inner command string: `sh -c 'cd packages/tests && vitest run "$@"' sh {files}`. The targeted run repeats up to `rerunFilesTries` times until it passes (a targeted run that times out, or whose start throws (for example spawn `E2BIG` for an argument over the OS limit), ends the targeted runs; any other failed targeted run, including a spawn error that `runShell` reports as exit 127, uses up one try; the whole-command rerun still follows and decides the check). When a targeted run passes, the whole check command then runs once in full and that run decides the check; its summary line adds `failed test files passed on targeted try K of N: <files>`, and the targeted runs' output is kept nowhere. When no targeted run passes, no file can be parsed, or the check has no template, one whole-command rerun decides, as before. A rerun that passes counts as passed: the summary marks the check flaky with the first failure's exit code and duration and names the failing tests of that first run (node:test `✖ failing tests:` entries with file:line, TAP `not ok` lines; redacted, at most 10 and a count of the rest; with no test named, the last non-empty line of the stream that received non-blank output last instead, naming the stream), and no fix file or fix round is used; a flaky check's first attempt output is kept when the checks pass (a run that ends failed keeps none), in `checks/<slice id>-f<N>-check<K>-attempt1.log` in the run dir (N: the slice's fix file count, K: the check's position), which the `factory_checks` reply names under `First attempt output of flaky checks:` and the `## CHECKS` section of the review data file lists. A rerun that fails goes into the fix file and counts as a fix round, unless it timed out while the host was overloaded (1-minute load per CPU of 2 or more) or the host clock jumped, which are refused as environment errors. A timed-out check is not rerun, and a command-not-found check is refused as an environment error without a rerun. A check that ends failed or timed out while the host clock jumped (a host sleep or clock change of more than 30 s during its deciding run) is refused as an environment error with no fix file and no fix round, and `factory_checks` is called again. A check that timed out while the host was overloaded (the higher of its run's two 1-minute load averages divided by the CPU count is 2 or more; the threshold is fixed in the code, not a config key) is refused the same way, with no fix file and no fix round: wait until the load falls and call `factory_checks` again (headless too), or call `factory_pause` when the load does not fall (in a headless run; `factory_pause` refuses an interactive run, where you tell the user the load does not fall and the user pauses with /factory pause). A failed check that did not time out is never refused this way. The red reply and the fix file show, for each failed check run (the deciding run, and the first run when the check ran again), a `Host` line with the host 1-minute load average at start and end, the CPU count, the host CPU busy share and the wall time, as evidence of a load failure. For each failed check, both also list under `Failed test files the slice diff does not change:` the failed test files that the check's first failed run names (the same parse, with or without a `rerunFiles` template) and that `git diff --name-only <parent branch>...HEAD` does not change (an absolute path under the repository root is compared relative to it; at most 20, then a count; omitted when none), as evidence for the orchestrator that an untouched test failed; it changes no fix-round count.
+`factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
+test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the
+template must contain `{files}`) and the first failed run's output names failed test files (vitest/jest `FAIL <file>`
+lines, the path running up to the first ` > `, ` (`, ` [` or the line end so it may hold spaces; node:test spec
+`test at <file>:<line>:<col>` entries under `✖ failing tests:`; a line over 2,000 characters gives none), the template
+runs with each `{files}` replaced by `"$@"` and the parsed files set as the shell's positional parameters, so the file
+text appears in the command only in the `set --` prefix, each file single-quoted (data, never shell code), and never in
+the template text, and the outer `sh -c` gets each file as one literal argument (write `{files}` unquoted: inside quotes
+the arguments may be wrong, for example `'{files}'` gives the literal text `"$@"`, and the targeted runs then fail).
+This guarantee ends at a template that hands its arguments to a second shell interpreter as command text
+(`sh -c "echo {files}"`, `sh -c {files}` or `eval {files}`): that interpreter parses the file text as shell code, and
+the factory does not reject such templates. Use the safe nested form, in which the inner shell reads the files as its
+own positional parameters and `{files}` stays outside the inner command string:
+`sh -c 'cd packages/tests && vitest run "$@"' sh {files}`. The targeted run repeats up to `rerunFilesTries` times until
+it passes (a targeted run that times out, or whose start throws (for example spawn `E2BIG` for an argument over the OS
+limit), ends the targeted runs; any other failed targeted run, including a spawn error that `runShell` reports as exit
+127, uses up one try; the whole-command rerun still follows and decides the check). When a targeted run passes, the
+whole check command then runs once in full and that run decides the check; its summary line adds
+`failed test files passed on targeted try K of N: <files>`, and the targeted runs' output is kept nowhere. When no
+targeted run passes, no file can be parsed, or the check has no template, one whole-command rerun decides, as before. A
+rerun that passes counts as passed: the summary marks the check flaky with the first failure's exit code and duration
+and names the failing tests of that first run (node:test `✖ failing tests:` entries with file:line, TAP `not ok` lines;
+redacted, at most 10 and a count of the rest; with no test named, the last non-empty line of the stream that received
+non-blank output last instead, naming the stream), and no fix file or fix round is used; a flaky check's first attempt
+output is kept when the checks pass (a run that ends failed keeps none), in
+`checks/<slice id>-f<N>-check<K>-attempt1.log` in the run dir (N: the slice's fix file count, K: the check's position),
+which the `factory_checks` reply names under `First attempt output of flaky checks:` and the `## CHECKS` section of the
+review data file lists. A rerun that fails goes into the fix file and counts as a fix round, unless it timed out while
+the host was overloaded (1-minute load per CPU of 2 or more) or the host clock jumped, which are refused as environment
+errors. A timed-out check is not rerun, and a command-not-found check is refused as an environment error without a
+rerun. A check that ends failed or timed out while the host clock jumped (a host sleep or clock change of more than 30 s
+during its deciding run) is refused as an environment error with no fix file and no fix round, and `factory_checks` is
+called again. A check that timed out while the host was overloaded (the higher of its run's two 1-minute load averages
+divided by the CPU count is 2 or more; the threshold is fixed in the code, not a config key) is refused the same way,
+with no fix file and no fix round: wait until the load falls and call `factory_checks` again (headless too), or call
+`factory_pause` when the load does not fall (in a headless run; `factory_pause` refuses an interactive run, where you
+tell the user the load does not fall and the user pauses with /factory pause). A failed check that did not time out is
+never refused this way. The red reply and the fix file show, for each failed check run (the deciding run, and the first
+run when the check ran again), a `Host` line with the host 1-minute load average at start and end, the CPU count, the
+host CPU busy share and the wall time, as evidence of a load failure. For each failed check, both also list under
+`Failed test files the slice diff does not change:` the failed test files that the check's first failed run names (the
+same parse, with or without a `rerunFiles` template) and that `git diff --name-only <parent branch>...HEAD` does not
+change (an absolute path under the repository root is compared relative to it; at most 20, then a count; omitted when
+none), as evidence for the orchestrator that an untouched test failed; it changes no fix-round count.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -499,18 +591,37 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
 
 ## Run state
 
-While one `factory_*` tool the orchestrator calls is in progress for a checkout, a second orchestrator `factory_*` call for the same checkout is refused, and the refused call changes nothing; the orchestrator waits for the in-progress reply and calls it again. Implementer, reviewer and validator tools are not refused, so reviewers of different domains can submit together. Calls from other omp processes on the same checkout are not refused: `state.json.lock` serializes them.
+While one `factory_*` tool the orchestrator calls is in progress for a checkout, a second orchestrator `factory_*` call
+for the same checkout is refused, and the refused call changes nothing; the orchestrator waits for the in-progress reply
+and calls it again. Implementer, reviewer and validator tools are not refused, so reviewers of different domains can
+submit together. Calls from other omp processes on the same checkout are not refused: `state.json.lock` serializes them.
 
-`<scratchDir>/<feature>/` holds `state.json` (schema-validated on every read), `checks/` (the first attempt output of flaky checks, `checks/<slice id>-f<N>-check<K>-attempt1.log`, which the `factory_checks` reply names and the `## CHECKS` section of the data file lists), `issue.md`, one ticket per slice
-under `issues/`, fix files under `fixes/`, the latest implementer report per slice under `reports/<slice>.md` (with a factory-written `Factory-observed typecheck:` section after `Checks:`: the last unfiltered run of each typecheck command of the run's checks that the factory saw in the implementer's bash calls, or a line saying it saw none), review
+`<scratchDir>/<feature>/` holds `state.json` (schema-validated on every read), `checks/` (the first attempt output of
+flaky checks, `checks/<slice id>-f<N>-check<K>-attempt1.log`, which the `factory_checks` reply names and the `## CHECKS`
+section of the data file lists), `issue.md`, one ticket per slice
+under `issues/`, fix files under `fixes/`, the latest implementer report per slice under `reports/<slice>.md` (with a
+factory-written `Factory-observed typecheck:` section after `Checks:`: the last unfiltered run of each typecheck command
+of the run's checks that the factory saw in the implementer's bash calls, or a line saying it saw none), review
 data, per-domain findings, validation and `review.json` under
-`reviews/<slice>-r<n>/`, `confirmed/` (the exact redacted note or bug text each `factory_carry` or `factory_fix` dialog shows, one file per distinct text), and `retro.md`. Each fix file lists its fix items under `## Fix items`: review findings by id,
-and factory-assigned ids for a bug (`bug-f<N>`, or `bug-f<N>-<n>` for a bug added to a red review's fix file), a reopen reason (`reopen-f<N>`), a failed check (`check-f<N>-<k>`),
-and a working tree the checks changed (`tree-f<N>`). The section of a comments-domain finding ends with a sibling-comment note: search `src/`, `README.md`, `agents/` and `skills/` for key words of the fact the comment states and fix every other comment the diff makes false for it in the same round. The section of a bug-domain finding ends with a documented-behavior note: if the fix changes behavior that prose states, search `src/`, `README.md`, `agents/` and `skills/` for key words of the changed behavior and fix every doc comment and README, agent or skill statement the fix makes false in the same round. The review data file lists the ticket, then a `## LATER SLICES`
+`reviews/<slice>-r<n>/`, `confirmed/` (the exact redacted note or bug text each `factory_carry` or `factory_fix` dialog
+shows, one file per distinct text), and `retro.md`. Each fix file lists its fix items under `## Fix items`: review
+findings by id,
+and factory-assigned ids for a bug (`bug-f<N>`, or `bug-f<N>-<n>` for a bug added to a red review's fix file), a reopen
+reason (`reopen-f<N>`), a failed check (`check-f<N>-<k>`),
+and a working tree the checks changed (`tree-f<N>`). The section of a comments-domain finding ends with a
+sibling-comment note: search `src/`, `README.md`, `agents/` and `skills/` for key words of the fact the comment states
+and fix every other comment the diff makes false for it in the same round. The section of a bug-domain finding ends with
+a documented-behavior note: if the fix changes behavior that prose states, search `src/`, `README.md`, `agents/` and
+`skills/` for key words of the changed behavior and fix every doc comment and README, agent or skill statement the fix
+makes false in the same round. The review data file lists the ticket, then a `## LATER SLICES`
 section with each not-done slice stacked after the reviewed one, in stack order (id, title, what to build, acceptance
 criteria), or says none follows; reviewers and the validator do not count work a later slice lists as a gap in this
-slice. Then come each check's result and duration on the reviewed commit, a `## KNOWN OBSERVATIONS` section with the observation ledger (None when empty), a `## FIX ITEMS` section with every fix item
-from the fix rounds since the last recorded review (id, fix file and round, summary; None when there are none), a `## IMPLEMENTER BEHAVIORS` section with the Behaviors (test, behavior, seen-red mark) of the slice's latest stored implementer report as untrusted claims (or a line saying no report was stored; commits, fix items, checks, the factory-observed typecheck section and open items stay out), the
+slice. Then come each check's result and duration on the reviewed commit, a `## KNOWN OBSERVATIONS` section with the
+observation ledger (None when empty), a `## FIX ITEMS` section with every fix item
+from the fix rounds since the last recorded review (id, fix file and round, summary; None when there are none), a
+`## IMPLEMENTER BEHAVIORS` section with the Behaviors (test, behavior, seen-red mark) of the slice's latest stored
+implementer report as untrusted claims (or a line saying no report was stored; commits, fix items, checks, the
+factory-observed typecheck section and open items stay out), the
 diff, and the changed files. A decision can name the slice that builds it (`factory_decide` item `{ text, slice }`, or
 `ownsDecisions` on a `factory_plan` slice); that slice's state keeps the decision numbers it owns, and the tickets and
 review data of the slices before it mark the decision as built by that slice, so their reviewers report only code
@@ -526,10 +637,12 @@ decision that does not exist. Recording a review stores the verdicts in `review.
 items, except open ones: an open item makes the review `CHANGES_REQUESTED` even with no blocking finding, goes into the
 next fix file (which then names it as asked in that round), and carries into the next review's `## FIX ITEMS`.
 Each reviewer writes only its own domain file, so parallel reviewers never share a write. The submit tool rejects a
-finding whose `path` the diff does not change, or whose `line` is outside that file's new-side hunks; the review data file's `## CHANGED FILES` section lists those ranges per file.
+finding whose `path` the diff does not change, or whose `line` is outside that file's new-side hunks; the review data
+file's `## CHANGED FILES` section lists those ranges per file.
 
 `state.json` records the state schema version and the `factoryVersion` that saved it. Version 1 files still load and
-are saved as version 2. A file with a newer state version, written by a newer factory, is refused with a message naming the writer's factory version, the
+are saved as version 2. A file with a newer state version, written by a newer factory, is refused with a message naming
+the writer's factory version, the
 state version and this factory's version.
 
 The review gate snapshots `HEAD` plus `git status` when a review opens and rejects the review if either changes.
@@ -545,7 +658,8 @@ slice trips this too; delete it, or keep backups under a name the check ignores 
 In a fix round, checks also refuse when a commit made since the fix file is missing from the Commits section of the
 stored implementer report (or no report is stored). The refusal lists those commits, does not count a fix round, and
 asks you to message the implementer to resubmit its report with `factory_implementer_report`. The refusal also holds
-after a resume moved the fix round to checks, and after a passed fix round's checks were invalidated (HEAD moved, repository changed), for a commit made after that.
+after a resume moved the fix round to checks, and after a passed fix round's checks were invalidated (HEAD moved,
+repository changed), for a commit made after that.
 
 In a fix round the checks reply also lists the ids of the current fix file that the Fix file items of the stored
 implementer report do not account for, without refusing, counting a fix round or rerunning checks.
@@ -560,17 +674,25 @@ The gates stop model mistakes and limit what a misled agent can do. They are not
 - The implementer has `read`, `write`, `edit`, `grep`, `glob`, `bash`, and `lsp`, plus `factory_implementer_report` for
   its final report, and runs on your machine with your credentials. The tools reject a `state.json` changed outside
   them: a `state.json.saved` file beside it records the hashes of the last saves, so every thread and process that
-  loads the extension sees it. The file sits in the run directory, so the implementer's tools can edit or delete it: the check catches accidental edits to `state.json`, not a deliberate bypass. A `state.json.lock` file serializes their updates. After a restart, `/factory resume` trusts the file on disk: the active slice keeps
+  loads the extension sees it. The file sits in the run directory, so the implementer's tools can edit or delete it: the
+  check catches accidental edits to `state.json`, not a deliberate bypass. A `state.json.lock` file serializes their
+  updates. After a restart, `/factory resume` trusts the file on disk: the active slice keeps
   its passed checks and green review only while HEAD is still the commit they recorded and the run's check commands
-  are the ones that passed, and an open review stays open with its recorded submissions while HEAD and the repository snapshot are unchanged, and is discarded (review-invalidated event) when the snapshot changed, the review's `data.md` is missing, or a recorded domain or validation file is missing or edited. `/factory checks` on that same commit reuses the stored
+  are the ones that passed, and an open review stays open with its recorded submissions while HEAD and the repository
+  snapshot are unchanged, and is discarded (review-invalidated event) when the snapshot changed, the review's `data.md`
+  is missing, or a recorded domain or validation file is missing or edited. `/factory checks` on that same commit reuses
+  the stored
   results instead of running the checks again.
 - Issue text and comments are marked as untrusted in `issue.md` and in the review data. `factory_start` loads GitHub
   issues itself with `gh` and asks you before the run uses the title, text, or comments of GitHub users who are not
-  collaborators, in one dialog for the primary issue and every related one. Unlike the earlier Sandcastle drop-in, nothing runs in a container.
+  collaborators, in one dialog for the primary issue and every related one. Unlike the earlier Sandcastle drop-in,
+  nothing runs in a container.
 - A run can cover several GitHub issues: `factory_start` takes `source: { kind: "github", ref, related: ["126", ...] }`.
   `ref` is the primary issue; its title, ref and URL stay the run's. The related issues' text and comments follow it in
-  the run's issue body, and `issue.md` and `factory_status` list each related issue; `issue.md` shows each GitHub issue's filing time.
-  `related` takes at most 20 refs. A related issue from a repo other than the run's working repo is outside text in full,
+  the run's issue body, and `issue.md` and `factory_status` list each related issue; `issue.md` shows each GitHub
+  issue's filing time.
+  `related` takes at most 20 refs. A related issue from a repo other than the run's working repo is outside text in
+  full,
   whatever its author's association there (shown in the one dialog; headless leaves it out); the primary issue keeps the
   normal trust rule.
 
@@ -600,5 +722,6 @@ The factory only warns and does not reload the code. When it detects another loa
 `agents/` files that differ from the files it compares them with, the `factory_start` and `factory_review_start`
 replies carry a `Warning:` line and the run records a `warning` event; an identical warning is not shown or recorded
 again once an earlier `warning` event holds the list of slices not done yet (or when no slice is left to name). A
-warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. An interactive run can start a new omp session to load the
+warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. An
+interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
