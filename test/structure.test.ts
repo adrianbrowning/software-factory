@@ -558,7 +558,7 @@ export function testLayoutProblems(files: { name: string; source: string }[]): s
     const sf = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
     const lines = source.split('\n');
     const found: { line: number; order: number; message: string }[] = [];
-    const indent = (line: number) => /^[ \t]*/.exec(lines[line] ?? '')![0].length;
+    const indent = (line: number) => /^[ \t]*/.exec(lines[line] ?? '')![0];
     const visit = (node: ts.Node) => {
       const kids = node.getChildren(sf);
       const open: ts.Node[] = [];
@@ -576,7 +576,7 @@ export function testLayoutProblems(files: { name: string; source: string }[]): s
           const n = indent(closeLine);
           const m = indent(openLine);
           if (n !== m) {
-            found.push({ line: closeLine + 1, order: found.length, message: `test/${name}:${closeLine + 1}: closing ${kid.getText(sf)} is indented ${n}, but the line of its opening ${opener.getText(sf)} is indented ${m}` });
+            found.push({ line: closeLine + 1, order: found.length, message: `test/${name}:${closeLine + 1}: closing ${kid.getText(sf)} is indented ${n.length}, but the line of its opening ${opener.getText(sf)} is indented ${m.length}` });
           }
         }
       }
@@ -606,6 +606,7 @@ describe('testLayoutProblems', () => {
     assert.deepEqual(one("it('a', () => {\n  x();\n});"), []);
     assert.deepEqual(one('f(\n  1,\n );'), ['test/a.test.ts:3: closing ) is indented 1, but the line of its opening ( is indented 0']);
     assert.deepEqual(one('const a = [\n  1,\n ];'), ['test/a.test.ts:3: closing ] is indented 1, but the line of its opening [ is indented 0']);
+    assert.deepEqual(one(' \tf(\n  1,\n  );'), ['test/a.test.ts:3: closing ) is indented 2, but the line of its opening ( is indented 2']);
   });
 
   it('ignores closers that do not start their line, one-line pairs, template spans and bracket text in strings and comments', () => {
