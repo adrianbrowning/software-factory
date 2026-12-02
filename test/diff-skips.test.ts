@@ -15,7 +15,7 @@ import { commit, newRun, sh, slice, step, tempRepo, workspace } from './helpers.
 const REASON = /^whitespace-only diff.* \(factory diff rule\)$/;
 const noSeams = () => slice('Docs', [], { noTestReason: 'docs only', seams: [] });
 
-/** A no-seams slice whose branch starts on a base holding `base`, then `change` runs and its result is committed on the slice branch. */
+/** Opens `input` (a no-seams slice by default) on a branch whose base holds `base`, then runs `change` and commits its result on the slice branch. */
 async function open(base: Record<string, string | Buffer>, change: (root: string) => void, input = noSeams()): Promise<Workspace & Disposable> {
   const ws = workspace({ checks: ['true'] });
   for (const [file, content] of Object.entries(base)) commit(ws, file, content as string);

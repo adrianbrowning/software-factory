@@ -301,11 +301,12 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
  * names them. The factory also skips domains by diff rules, decided from the content of the whole slice diff
  * (a whitespace-only diff of a slice with no seams skips testing); `keep` reviews such a domain after all, and the
  * `factory_checks` reply names them on its `Diff rules skip` line. Diff rules apply only to a full review of a slice
- * that is not a Record deferred items slice and has no pending fix item and no unresolved item; `skip` leaves out further domains the diff gives nothing to review, each with a reason. The required
+ * that is not a Record deferred items slice and has no pending fix item and no unresolved item. `skip` leaves out
+ * further domains the diff gives nothing to review, each with a reason. The required
  * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
  * every domain that review ran, required ones included, and when none is left opens no review (the reply has
  * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review; no domain is left
- * when each ran in that review or was skipped by path rules or the orchestrator). That limit holds only after a
+ * when each ran in that review or was skipped by path rules, diff rules or the orchestrator). That limit holds only after a
  * targeted review recorded green with no unresolved items and no pending fix items; after one accepted unresolved,
  * or while a fix item is pending, every domain runs.
  */
@@ -370,7 +371,7 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const skipped = [...byPath, ...byDiff, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
   const { section: targetedSection, targeted } = targeting === undefined ? { section: fullAfterTargetedSection(targetedGreen, skipped), targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
   if (targetedGreen !== undefined && reviewDomains(skipped).length === 0) {
-    // No domain is left to run: each ran in the targeted green review on this commit or was skipped by path rules or the orchestrator, so the targeted green stands as the full review.
+    // No domain is left to run: each ran in the targeted green review on this commit or was skipped by path rules, diff rules or the orchestrator, so the targeted green stands as the full review.
     slice.fullGreen = true;
     addEvent(run, 'review-green', `${targetedGreen.id} stands as the full review: no domain is left for this full review`, slice);
     return { ...reviewPaths(ws, run, targetedGreen.id), diffSkipped: byDiff, domains: [] as Domain[], pathSkipped: byPath, reviewId: targetedGreen.id, standing: true as const };
