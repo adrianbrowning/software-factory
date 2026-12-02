@@ -85,7 +85,7 @@ const loadTs = () => createRequire(import.meta.url)('typescript') as typeof Type
 
 const ENTRY = 'src/index.ts';
 
-/** The loaded files `source` of `importer` reaches through runtime imports: non-type import declarations, non-type `export ... from`, and `import('...')` with a string literal, by relative specifier. Reads what the parser gives for a file with a syntax error too. */
+/** The loaded files that `importer` (whose bytes are `content`) reaches, among `files`, through runtime imports: non-type import declarations, non-type `export ... from`, and `import('...')` with a string literal, by relative specifier. Reads what the parser gives for a file with a syntax error too. */
 function runtimeEdges(ts: typeof TypeScript, importer: string, content: Uint8Array, files: Record<string, Uint8Array>) {
   const edges: string[] = [];
   const add = (specifier: string) => {

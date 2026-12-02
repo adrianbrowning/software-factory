@@ -394,12 +394,6 @@ describe('self-host warning', () => {
         gate: new RegExp(`${GATE.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
         not: new RegExp(`${NOT.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
       });
-      const files = (contents: Record<string, string>) => {
-        const repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
-        const loaded = readPlugin(repo.root);
-        for (const path of Object.keys(contents).filter(p => p.startsWith('src/') || p.startsWith('agents/'))) write(repo.root, path, `${contents[path]}\nexport const changed = 1;`);
-        return { loaded, repo };
-      };
       const gateOf = (contents: Record<string, string>, changed: string) => {
         using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
         const loaded = readPlugin(repo.root);
@@ -409,9 +403,10 @@ describe('self-host warning', () => {
       };
 
       it('sorts the stale files into the three groups with the full text', () => {
-        const { loaded, repo } = files({ 'agents/x.md': 'agent', 'src/a.ts': 'export const a = 1;', 'src/b.ts': 'export type B = 1;', 'src/c.ts': 'export const c = 1;', 'src/index.ts': "import { a } from './a.ts';\nimport type { B } from './b.ts';\nexport const i: B = a;" });
-        using _ = repo;
-        assert.equal(selfHostWarning(repo.root, loaded), `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: agents/x.md, src/a.ts, src/b.ts, src/c.ts, src/index.ts. ${GATE}src/a.ts, src/index.ts. ${AGENTS}agents/x.md. ${NOT}src/b.ts, src/c.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
+        using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'agents/x.md': 'agent', 'src/a.ts': 'export const a = 1;', 'src/b.ts': 'export type B = 1;', 'src/c.ts': 'export const c = 1;', 'src/index.ts': "import { a } from './a.ts';\nimport type { B } from './b.ts';\nexport const i: B = a;" });
+        const loaded = readPlugin(repo.root);
+        for (const path of ['agents/x.md', 'src/a.ts', 'src/b.ts', 'src/c.ts']) write(repo.root, path, 'changed');
+        assert.equal(selfHostWarning(repo.root, loaded), `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: agents/x.md, src/a.ts, src/b.ts, src/c.ts. ${GATE}src/a.ts. ${AGENTS}agents/x.md. ${NOT}src/b.ts, src/c.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
       });
 
       it('places each file of both clauses in exactly one group sentence', () => {
@@ -462,7 +457,7 @@ describe('self-host warning', () => {
         assert.equal(groups(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning')).gate, 'src/a.ts');
       });
 
-      it('lists only agents/ files without needing src/ to parse', () => {
+      it('lists an agents/ only change in the agents group alone', () => {
         using repo = tempRepo('factory-selfhost-', { 'agents/x.md': 'a', 'package.json': PLUGIN, 'src/index.ts': 'const = = ;' });
         const loaded = readPlugin(repo.root);
         write(repo.root, 'agents/x.md', 'b');
