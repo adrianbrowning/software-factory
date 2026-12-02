@@ -739,5 +739,10 @@ that has no property name (`const { x } = o`)), renaming
 or moving a file, a rename that changes which declaration a reference resolves to, and a rename that also changes a
 string without a space still warn. Retargeting an `export { ... } from` re-export that no `src/` file imports does not
 warn. Moving a
-declaration between modules still warns. An interactive run can start a new omp session to load the
+declaration between modules still warns. The warning also sorts the stale files into three groups, reading the loaded
+copy: loaded gate code (the `src/` files that the loaded `src/index.ts` reaches through runtime imports, which the run's
+later factory tool calls run as loaded), loaded agent definitions (the `agents/` files, which the agents the run spawns
+later use as loaded), and not loaded (every other `src/` file, which the run's later tool calls do not run). The
+grouping follows import edges from `src/index.ts`; `import { type A } from` counts as a runtime import.
+An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.

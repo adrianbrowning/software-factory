@@ -211,7 +211,7 @@ describe('self-host warning', () => {
       sh(repo.root, 'commit', '-qam', 'edit');
       const loaded = readPlugin(repo.root);
       const warning = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
-      assert.match(warning, /files are stale: loaded copy differs from the run base [0-9a-f]{7}: src\/index\.ts\. An interactive/);
+      assert.match(warning, /files are stale: loaded copy differs from the run base [0-9a-f]{7}: src\/index\.ts\. Loaded gate code, which .*: src\/index\.ts\. An interactive/);
       assert.doesNotMatch(warning, /outside the run's own commits|The loaded gates are stale/);
     });
 
@@ -354,7 +354,7 @@ describe('self-host warning', () => {
       assert.doesNotMatch(disk, /run base/);
       assert.match(disk, /differs from the file on disk: src\/index\.ts, src\/x\.ts/);
       const unresolved = selfHostWarning(repo.root, loaded, 'no-such-ref') ?? assert.fail('no warning');
-      assert.equal(unresolved, `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: src/index.ts, src/x.ts. The run base did not resolve, so every file was compared with the file on disk. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
+      assert.equal(unresolved, `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: src/index.ts, src/x.ts. The run base did not resolve, so every file was compared with the file on disk. Loaded gate code, which the run's later factory tool calls run as loaded: src/index.ts. Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: src/x.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
       assert.doesNotMatch(unresolved, /\.;/);
       for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) write(repo.root, `src/${name}.ts`, name);
       assert.match(selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning'), /differs from the file on disk: .* and 2 more \(file-set id [0-9a-f]{7}\)/);
@@ -373,16 +373,94 @@ describe('self-host warning', () => {
       sh(repo.root, 'commit', '-qam', 'slice');
       const short = base.slice(0, 7);
       const baseOnly = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
-      assert.match(baseOnly, new RegExp(`differs from the run base ${short}: src/a\\.ts, src/b\\.ts, src/c\\.ts, src/d\\.ts, src/e\\.ts and 1 more \\(file-set id [0-9a-f]{7}\\)\\. An interactive`));
+      assert.match(baseOnly, new RegExp(`differs from the run base ${short}: src/a\\.ts, src/b\\.ts, src/c\\.ts, src/d\\.ts, src/e\\.ts and 1 more \\(file-set id [0-9a-f]{7}\\)\\. Not loaded, `));
       assert.doesNotMatch(baseOnly, /src\/f\.ts|file on disk/);
       for (const name of ['g', 'h', 'i', 'j', 'k', 'l', 'm']) write(repo.root, `src/${name}.ts`, name);
       const both = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
       const baseClause = /differs from the run base [0-9a-f]{7}: ([^;]*?); loaded copy/.exec(both)?.[1] ?? assert.fail('no base clause');
-      const diskClause = /differs from the file on disk: (.*?)\. An interactive/.exec(both)?.[1] ?? assert.fail('no disk clause');
+      const diskClause = /differs from the file on disk: (.*?)\. Not loaded, /.exec(both)?.[1] ?? assert.fail('no disk clause');
       assert.match(baseClause, /^src\/a\.ts, .*src\/e\.ts and 1 more \(file-set id [0-9a-f]{7}\)$/);
       assert.match(diskClause, /^src\/g\.ts, src\/h\.ts, src\/i\.ts, src\/j\.ts, src\/k\.ts and 2 more \(file-set id [0-9a-f]{7}\)$/);
       assert.doesNotMatch(baseClause, /src\/[g-m]\.ts/);
       assert.doesNotMatch(diskClause, /src\/[a-f]\.ts/);
+    });
+
+    describe('grouping of stale files', () => {
+      const GATE = "Loaded gate code, which the run's later factory tool calls run as loaded: ";
+      const AGENTS = 'Loaded agent definitions, which the agents the run spawns later use as loaded: ';
+      const NOT = "Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: ";
+      const groups = (warning: string) => ({
+        agents: new RegExp(`${AGENTS}([^.]*(?:\\.md)?)\\.`).exec(warning)?.[1],
+        gate: new RegExp(`${GATE.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
+        not: new RegExp(`${NOT.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
+      });
+      const files = (contents: Record<string, string>) => {
+        const repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
+        const loaded = readPlugin(repo.root);
+        for (const path of Object.keys(contents).filter(p => p.startsWith('src/') || p.startsWith('agents/'))) write(repo.root, path, `${contents[path]}\nexport const changed = 1;`);
+        return { loaded, repo };
+      };
+      const gateOf = (contents: Record<string, string>, changed: string) => {
+        using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
+        const loaded = readPlugin(repo.root);
+        write(repo.root, changed, `${contents[changed] ?? ''}\nexport const changed = 1;`);
+        const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
+        return warning.includes(`${GATE}${changed}`) ? 1 : warning.includes(`${NOT}${changed}`) ? 3 : 0;
+      };
+
+      it('sorts the stale files into the three groups with the full text', () => {
+        const { loaded, repo } = files({ 'agents/x.md': 'agent', 'src/a.ts': 'export const a = 1;', 'src/b.ts': 'export type B = 1;', 'src/c.ts': 'export const c = 1;', 'src/index.ts': "import { a } from './a.ts';\nimport type { B } from './b.ts';\nexport const i: B = a;" });
+        using _ = repo;
+        assert.equal(selfHostWarning(repo.root, loaded), `This run's repository ${repo.root} is the loaded software-factory plugin, and these src/ or agents/ files are stale: loaded copy differs from the file on disk: agents/x.md, src/a.ts, src/b.ts, src/c.ts, src/index.ts. ${GATE}src/a.ts, src/index.ts. ${AGENTS}agents/x.md. ${NOT}src/b.ts, src/c.ts. An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`);
+      });
+
+      it('places each file of both clauses in exactly one group sentence', () => {
+        using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/a.ts': 'one', 'src/index.ts': "import './a.ts';" });
+        const loaded = readPlugin(repo.root);
+        write(repo.root, 'src/a.ts', 'two');
+        write(repo.root, 'src/orphan.ts', 'x');
+        sh(repo.root, 'add', '-A');
+        sh(repo.root, 'commit', '-qm', 'base');
+        const base = sh(repo.root, 'rev-parse', 'HEAD');
+        write(repo.root, 'src/a.ts', 'three');
+        sh(repo.root, 'commit', '-qam', 'slice');
+        write(repo.root, 'src/orphan.ts', 'y');
+        const warning = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
+        assert.match(warning, /differs from the run base [0-9a-f]{7}: src\/a\.ts; loaded copy differs from the file on disk: src\/orphan\.ts\./);
+        assert.deepEqual(groups(warning), { agents: undefined, gate: 'src/a.ts', not: 'src/orphan.ts' });
+      });
+
+      it('follows each runtime import edge form and ignores the type-only and non-relative ones', () => {
+        const base = { 'src/a.ts': "import { d } from './d.ts';\nexport const a = d;", 'src/d.ts': 'export const d = 1;', 'src/e.ts': 'export const e = 1;', 'src/f.ts': 'export const f = 1;', 'src/g.ts': 'export const g = 1;', 'src/t.ts': 'export type T = 1;', 'src/u.ts': 'export type U = 1;', 'src/v.ts': 'export type V = 1;' };
+        const entry = "import { a } from './a.ts';\nexport { e } from './e.ts';\nexport * from './f.ts';\nconst g = import('./g.ts');\nimport { type T } from './t.ts';\nexport type { U } from './u.ts';\nimport type { V } from './v.ts';\nimport { readFileSync } from 'node:fs';\nexport const i = [a, g, readFileSync];";
+        const contents = { ...base, 'src/index.ts': entry };
+        const expected = { 'src/a.ts': 1, 'src/d.ts': 1, 'src/e.ts': 1, 'src/f.ts': 1, 'src/g.ts': 1, 'src/t.ts': 1, 'src/u.ts': 3, 'src/v.ts': 3, 'src/index.ts': 1 };
+        for (const [path, group] of Object.entries(expected)) assert.equal(gateOf(contents, path), group, path);
+      });
+
+      it('puts a src/ file added on disk in group 3 and a removed file the loaded index imports in group 1', () => {
+        using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/gone.ts': 'one', 'src/index.ts': "import './gone.ts';" });
+        const loaded = readPlugin(repo.root);
+        rmSync(join(repo.root, 'src/gone.ts'));
+        write(repo.root, 'src/new.ts', 'x');
+        const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
+        assert.deepEqual(groups(warning), { agents: undefined, gate: 'src/gone.ts', not: 'src/new.ts' });
+      });
+
+      it('reads the import edges of a loaded file that has a syntax error', () => {
+        using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/a.ts': 'one', 'src/index.ts': "import './a.ts';\nconst = = ;" });
+        const loaded = readPlugin(repo.root);
+        write(repo.root, 'src/a.ts', 'two');
+        assert.equal(groups(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning')).gate, 'src/a.ts');
+      });
+
+      it('lists only agents/ files without needing src/ to parse', () => {
+        using repo = tempRepo('factory-selfhost-', { 'agents/x.md': 'a', 'package.json': PLUGIN, 'src/index.ts': 'const = = ;' });
+        const loaded = readPlugin(repo.root);
+        write(repo.root, 'agents/x.md', 'b');
+        const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
+        assert.deepEqual(groups(warning), { agents: 'agents/x.md', gate: undefined, not: undefined });
+      });
     });
 
     it('treats a base starting with "-" as unresolved: git writes no file and the on-disk comparison applies', () => {
@@ -402,7 +480,8 @@ describe('self-host warning', () => {
       const text = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
       assert.match(text, /and 2 more/);
       assert.ok(text.includes('src/a.ts, src/b.ts, src/c.ts, src/d.ts, src/e.ts and 2 more'));
-      assert.doesNotMatch(text, /src\/f\.ts|src\/index\.ts/);
+      const clause = /on disk: (.*?)\. Loaded gate code/.exec(text)?.[1] ?? assert.fail('no clause');
+      assert.doesNotMatch(clause, /src\/f\.ts|src\/index\.ts/);
     });
   });
   it('a headless run records a start warning, and its resume and review warn without being refused or paused', async () => {
@@ -486,7 +565,7 @@ describe('self-host warning', () => {
     writeFileSync(join(repo.root, 'src/other.ts'), 'edited'); // git-ignored, so the dirty-tree refusal does not block the review start
     const reply = await call('factory_review_start', { skip: [] });
     assert.match(reply, /Warning:.*loaded copy differs from the file on disk: src\/other\.ts/);
-    assert.doesNotMatch(reply, /src\/index\.ts/);
+    assert.doesNotMatch(reply, /(?<!loaded )src\/index\.ts/);
   });
 
   it('factory_review_start names the run base sha for a run-committed file whose loaded copy differs from the base', async () => {
@@ -506,6 +585,14 @@ describe('self-host warning', () => {
     await call('factory_checks', {});
     const reply = await call('factory_review_start', { skip: [] });
     assert.ok(reply.includes(`loaded copy differs from the run base ${baseSha.slice(0, 7)}: src/index.ts`), reply);
+    const line = reply.split('\n').find(l => l.startsWith('Warning:')) ?? assert.fail(reply);
+    const sentence = "Loaded gate code, which the run's later factory tool calls run as loaded: src/index.ts.";
+    assert.ok(line.includes(sentence), line);
+    assert.equal(warningsOf(repo.root, 'demo').at(-1)?.detail, line.slice('Warning: '.length));
+    assert.ok(warningsOf(repo.root, 'demo').at(-1)?.detail.includes(sentence));
+    const recorded = warningsOf(repo.root, 'demo').length;
+    await call('factory_review_start', { skip: [] });
+    assert.equal(warningsOf(repo.root, 'demo').length, recorded);
   });
 
   describe('slices not done yet', () => {

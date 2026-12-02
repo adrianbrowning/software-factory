@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type * as TypeScript from 'typescript';
 import { codeHashes } from './code-form.ts';
 import { addEvent, type Run } from './run.ts';
 
@@ -79,6 +81,56 @@ function listStale(stale: string[]) {
   return `${head} and ${stale.length - MAX_LISTED} more (file-set id ${createHash('sha256').update(stale.join('\n')).digest('hex').slice(0, 7)})`;
 }
 
+const loadTs = () => createRequire(import.meta.url)('typescript') as typeof TypeScript;
+
+const ENTRY = 'src/index.ts';
+
+/** The loaded files `source` of `importer` reaches through runtime imports: non-type import declarations, non-type `export ... from`, and `import('...')` with a string literal, by relative specifier. Reads what the parser gives for a file with a syntax error too. */
+function runtimeEdges(ts: typeof TypeScript, importer: string, content: Uint8Array, files: Record<string, Uint8Array>) {
+  const edges: string[] = [];
+  const add = (specifier: string) => {
+    if (!specifier.startsWith('.')) return;
+    const target = posix.join(posix.dirname(importer), specifier);
+    if (target in files) edges.push(target);
+  };
+  const visit = (node: TypeScript.Node) => {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) add(node.moduleSpecifier.text);
+    else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) add(node.moduleSpecifier.text);
+    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] !== undefined && ts.isStringLiteralLike(node.arguments[0])) add(node.arguments[0].text);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(importer, new TextDecoder().decode(content), ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
+  return edges;
+}
+
+/** The src/ files of the loaded copy that its src/index.ts reaches through runtime imports, itself included when held. */
+function loadedGateFiles(files: Record<string, Uint8Array>) {
+  const reached = new Set<string>();
+  if (!(ENTRY in files)) return reached;
+  const ts = loadTs();
+  const queue = [ENTRY];
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (reached.has(file)) continue;
+    reached.add(file);
+    if (!file.endsWith('.ts')) continue;
+    for (const edge of runtimeEdges(ts, file, files[file]!, files)) if (edge.startsWith('src/')) queue.push(edge);
+  }
+  return reached;
+}
+
+/** One sentence per non-empty group of the stale files, in order: loaded gate code, loaded agent definitions, not loaded. typescript loads only when a stale src/ file is to be sorted. */
+function groupSentences(loaded: Record<string, Uint8Array>, stale: string[]) {
+  const reached = stale.some(file => file.startsWith('src/')) ? loadedGateFiles(loaded) : new Set<string>();
+  const gate = stale.filter(file => reached.has(file));
+  const agents = stale.filter(file => file.startsWith('agents/'));
+  const notLoaded = stale.filter(file => file.startsWith('src/') && !reached.has(file));
+  return [
+    gate.length > 0 ? ` Loaded gate code, which the run's later factory tool calls run as loaded: ${listStale(gate)}.` : '',
+    agents.length > 0 ? ` Loaded agent definitions, which the agents the run spawns later use as loaded: ${listStale(agents)}.` : '',
+    notLoaded.length > 0 ? ` Not loaded, because the loaded src/index.ts does not reach them through runtime imports, so the run's later tool calls do not run them: ${listStale(notLoaded)}.` : '',
+  ].join('');
+}
+
 const real = (path: string) => {
   try {
     return realpathSync(path);
@@ -105,7 +157,11 @@ function isPluginRepo(root: string) {
  * with no syntax error and differs only in comments or indentation counts as unchanged; a `.ts` file with a syntax error
  * is compared by raw content). A file the commits from `base` to HEAD changed is compared as it was
  * at `base` (absent there counts as absent), any other file as it is on disk (every file is compared on disk when `base` is
- * undefined or does not resolve). It never refuses:
+ * undefined or does not resolve). After the comparison clauses it sorts the stale files into three groups, reading the
+ * loaded copy (loaded.files): loaded gate code (src/ files that the loaded src/index.ts reaches through runtime imports:
+ * non-type imports, including `import { type A } from`, non-type `export ... from`, and `import('...')` with a string
+ * literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file).
+ * It never refuses:
  * callers add it to a reply and a run event.
  */
 export function selfHostWarning(repoRoot: string, loaded: LoadedPlugin = loadedPlugin, base?: string) {
@@ -138,7 +194,7 @@ export function selfHostWarning(repoRoot: string, loaded: LoadedPlugin = loadedP
     ...vsDisk.length > 0 ? [`loaded copy differs from the file on disk: ${listStale(vsDisk)}`] : [],
   ];
   const unresolved = base !== undefined && own === undefined ? ' The run base did not resolve, so every file was compared with the file on disk.' : '';
-  return `This run's repository ${repoRoot} is the loaded software-factory plugin, and these src/ or agents/ files are stale: ${clauses.join('; ')}.${unresolved} An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`;
+  return `This run's repository ${repoRoot} is the loaded software-factory plugin, and these src/ or agents/ files are stale: ${clauses.join('; ')}.${unresolved}${groupSentences(loaded.files, all)} An interactive run can start a new omp session to load them; a headless run goes on with the loaded gates and needs no action.`;
 }
 
 /** Records the self-host warning for `repoRoot` as a 'warning' run event and returns the reply line for it, or '' when there is none. The recorded text appends a sentence naming each slice not done yet, which runs with the loaded gates. De-duplication is on the warning text: a later call records nothing when an earlier 'warning' event starting with the same text already holds the slice sentence, or when no slice is left to name. An earlier matching event without a slice sentence (recorded before the plan) does not suppress one new event that holds it. */
