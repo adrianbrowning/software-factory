@@ -101,8 +101,9 @@ function isPluginRepo(root: string) {
 /**
  * The warning for a run whose repository is the software-factory plugin, or undefined when there is nothing to warn about:
  * omp loaded the plugin from another checkout, or from this one while src/ or agents/ files differ from the loaded
- * content, comparing each file with the loaded content by compare hash (see codeHashes: a src/ `.ts` file that differs only
- * in comments or indentation counts as unchanged). A file the commits from `base` to HEAD changed is compared as it was
+ * content, comparing each file with the loaded content by compare hash (see codeHashes: a src/ `.ts` file that parses
+ * with no syntax error and differs only in comments or indentation counts as unchanged; a `.ts` file with a syntax error
+ * is compared by raw content). A file the commits from `base` to HEAD changed is compared as it was
  * at `base` (absent there counts as absent), any other file as it is on disk (every file is compared on disk when `base` is
  * undefined or does not resolve). It never refuses:
  * callers add it to a reply and a run event.
