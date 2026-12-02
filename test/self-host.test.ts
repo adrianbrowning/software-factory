@@ -108,6 +108,23 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded) ?? '', /loaded copy differs from the file on disk: src\/x\.ts/);
     });
 
+    it('an import move on disk does not warn, a declaration moved between modules does', () => {
+      using repo = tempRepo('factory-selfhost-', {
+        'package.json': PLUGIN,
+        'src/t.ts': 'export const t = 1;\n',
+        'src/w.ts': "export { t } from './t.ts';\nexport const w = 2;\n",
+        'src/i.ts': "import { w } from './w.ts';\nimport { t } from './w.ts';\nexport const x = w + t;\n",
+      });
+      const loaded = readPlugin(repo.root);
+      write(repo.root, 'src/w.ts', 'export const w = 2;\n');
+      write(repo.root, 'src/i.ts', "import { t } from './t.ts';\nimport { w } from './w.ts';\nexport const x = w + t;\n");
+      assert.equal(selfHostWarning(repo.root, loaded), undefined);
+      write(repo.root, 'src/t.ts', '');
+      write(repo.root, 'src/w.ts', 'export const w = 2;\nexport const t = 1;\n');
+      write(repo.root, 'src/i.ts', "import { t, w } from './w.ts';\nexport const x = w + t;\n");
+      assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /loaded copy differs from the file on disk: src\/i\.ts, src\/t\.ts, src\/w\.ts/);
+    });
+
     it('a comment-only change does not warn in a file with a non-ASCII identifier', () => {
       using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': 'const x = 0;\n' });
       writeFileSync(join(repo.root, 'src/x.ts'), 'const café = 1;\n');

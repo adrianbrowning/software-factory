@@ -82,7 +82,7 @@ describe('codeHashes', () => {
 
     it('keeps literal text in module specifiers, property names, element access, comparisons and case labels', () => {
       differ("import { a } from './a b.ts';", "import { a } from './a c.ts';");
-      differ("export { a } from './a b.ts';", "export { a } from './a c.ts';");
+      differ("export * from './a b.ts';", "export * from './a c.ts';");
       differ("const m = import('./a b.ts');", "const m = import('./a c.ts');");
       differ("const o = { 'a b': 1 };", "const o = { 'a c': 1 };");
       differ("class C { 'a b' = 1; }", "class C { 'a c' = 1; }");
@@ -107,6 +107,152 @@ describe('codeHashes', () => {
       differ("const v = o['a b'!];", "const v = o['a c'!];");
       differ("const v = kind === (('a b' as const)!);", "const v = kind === (('a c' as const)!);");
       same("const m = (('a b' as const));", "const m = (('a c' as const));");
+    });
+  });
+
+  describe('import moves', () => {
+    type Tree = Record<string, string>;
+    const hashes = (tree: Tree) => codeHashes(Object.entries(tree).map(([path, source]) => ({ path, content: Buffer.from(source) })));
+    const T = 'export const t = 1;';
+    const U = 'export const u = 1;';
+    const importer = (source: string, extra: Tree = {}) => hashes({ 'src/t.ts': T, 'src/u.ts': U, 'src/a.ts': 'export const a = 1; export const b = 2;', 'src/i.ts': source, ...extra })['src/i.ts'];
+
+    it('gives the same hash to all three files when an importer imports from the declaring module and the re-export is removed', () => {
+      const before = hashes({
+        'src/t.ts': T,
+        'src/w.ts': "export { t } from './t.ts';\nexport const w = 2;",
+        'src/i.ts': "import { w } from './w.ts';\nimport { t } from './w.ts';\nexport const x = w + t;",
+      });
+      const after = hashes({
+        'src/t.ts': T,
+        'src/w.ts': 'export const w = 2;',
+        'src/i.ts': "import { t } from './t.ts';\nimport { w } from './w.ts';\nexport const x = w + t;",
+      });
+      assert.deepEqual(after, before);
+    });
+
+    it('ignores merging, splitting and reordering imports and specifiers', () => {
+      const merged = importer("import { a, b } from './a.ts';\nexport const x = a + b;");
+      assert.equal(importer("import { a } from './a.ts';\nimport { b } from './a.ts';\nexport const x = a + b;"), merged);
+      assert.equal(importer("import { b, a } from './a.ts';\nexport const x = a + b;"), merged);
+      assert.equal(importer("import { b } from './a.ts';\nimport { a } from './a.ts';\nexport const x = a + b;"), merged);
+    });
+
+    it('resolves an `export { x as y } from` re-export to the declaring module', () => {
+      const via = { 'src/w.ts': "export { t as y } from './t.ts';" };
+      assert.equal(importer("import { y } from './w.ts';\nexport const x = y;", via), importer("import { t as y } from './t.ts';\nexport const x = y;", via));
+    });
+
+    it('resolves a chain of re-exports and relative paths from the importing file', () => {
+      const tree = { 'src/lib/t.ts': T, 'src/lib/w.ts': "export { t } from './t.ts';", 'src/v.ts': "export { t } from './lib/w.ts';" };
+      assert.equal(importer("import { t } from './v.ts';\nexport const x = t;", tree), importer("import { t } from './lib/t.ts';\nexport const x = t;", tree));
+    });
+
+    it('tells apart a local name bound to another declaration', () => {
+      assert.notEqual(importer("import { a } from './a.ts';\nexport const x = a;"), importer("import { b as a } from './a.ts';\nexport const x = a;"));
+    });
+
+    it('tells apart a re-export pointed at another declaration', () => {
+      const body = "import { t } from './w.ts';\nexport const x = t;";
+      assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
+    });
+
+    it('tells apart a re-export pointed at another declaration for a namespace importer', () => {
+      const body = "import * as ns from './w.ts';\nexport const x = ns.t;";
+      assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
+    });
+
+    it('tells apart a re-export pointed at another declaration for a dynamic importer', () => {
+      const body = "export const x = import('./w.ts').then(m => m.t);";
+      assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
+    });
+
+    it('keeps the specifier of an external module, and of an import reached only through export *', () => {
+      assert.notEqual(importer("import { readFile } from 'node:fs';"), importer("import { readFile } from 'node:fs/promises';"));
+      const star = { 'src/w.ts': "export * from './t.ts';", 'src/v.ts': "export * from './t.ts';" };
+      assert.notEqual(importer("import { t } from './w.ts';\nexport const x = t;", star), importer("import { t } from './v.ts';\nexport const x = t;", star));
+    });
+
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a named importer', () => {
+      const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
+      const body = "import { t } from './w.ts';\nexport const x = t;";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a namespace importer', () => {
+      const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
+      const body = "import * as ns from './w.ts';\nexport const x = ns.t;";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a dynamic importer', () => {
+      const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
+      const body = "export const x = import('./w.ts').then(m => m.t);";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a package re-export retargeted behind an `export *` barrel for named and namespace importers', () => {
+      const barrel = (pkg: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': `export { t } from '${pkg}';` });
+      for (const body of ["import { t } from './w.ts';\nexport const x = t;", "import * as ns from './w.ts';\nexport const x = ns.t;"]) {
+        assert.notEqual(importer(body, barrel('pkg-a')), importer(body, barrel('pkg-b')));
+      }
+    });
+
+    it('tells apart a package re-export retargeted or renamed for a direct named importer, also through a src/ chain', () => {
+      const body = "import { t } from './w.ts';\nexport const x = t;";
+      const direct = (from: string) => ({ 'src/w.ts': from });
+      const chained = (from: string) => ({ 'src/w.ts': "export { t } from './v.ts';", 'src/v.ts': from });
+      for (const files of [direct, chained]) {
+        const a = importer(body, files("export { t } from 'pkg-a';"));
+        assert.notEqual(a, importer(body, files("export { t } from 'pkg-b';")));
+        assert.notEqual(a, importer(body, files("export { u as t } from 'pkg-a';")));
+      }
+    });
+
+    it('tells apart an `export *` of a package retargeted, directly or through a src/ chain, for named, namespace and dynamic importers', () => {
+      const bodies = ["import { t } from './w.ts';\nexport const x = t;", "import * as ns from './w.ts';\nexport const x = ns.t;", "export const x = import('./w.ts').then(m => m.t);"];
+      const direct = (pkg: string) => ({ 'src/w.ts': `export * from '${pkg}';` });
+      const chained = (pkg: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': `export * from '${pkg}';` });
+      for (const files of [direct, chained]) for (const body of bodies) assert.notEqual(importer(body, files('pkg-a')), importer(body, files('pkg-b')));
+    });
+
+    it('lets an explicit export shadow a star export of the same name in a namespace importer', () => {
+      const ns = "import * as ns from './w.ts';\nexport const x = ns.t;";
+      const shadowed = (star: string) => ({ 'src/w.ts': "export * from './v.ts';\nexport const t = 5;", 'src/v.ts': star });
+      assert.equal(importer(ns, shadowed("export { t } from './t.ts';")), importer(ns, shadowed("export { u as t } from './u.ts';")));
+    });
+
+    it('keeps the importer specifier and name when the name does not resolve to a src/ declaration', () => {
+      const body = (from: string) => `import { t } from '${from}';\nexport const x = t;`;
+      // a re-export ending at a package: importing through it differs from importing the package directly
+      const pkg = { 'src/w.ts': "export { t } from 'node:fs';" };
+      assert.notEqual(importer(body('./w.ts'), pkg), importer(body('node:fs'), pkg));
+      // a name the module does not declare
+      assert.notEqual(importer(body('./w.ts'), { 'src/w.ts': 'export const w = 1;' }), importer(body('./v.ts'), { 'src/w.ts': 'export const w = 1;', 'src/v.ts': 'export const w = 1;' }));
+      // cyclic re-exports terminate and keep the specifier
+      const cycle = { 'src/w.ts': "export { t } from './v.ts';", 'src/v.ts': "export { t } from './w.ts';" };
+      assert.notEqual(importer(body('./w.ts'), cycle), importer(body('./v.ts'), cycle));
+    });
+
+    it('tells apart a declaration moved to another module, and a side-effect import of another file', () => {
+      const moved = { 'src/u.ts': 'export const a = 1;' };
+      assert.notEqual(importer("import { a } from './a.ts';\nexport const x = a;", moved), importer("import { a } from './u.ts';\nexport const x = a;", moved));
+      assert.notEqual(importer("import './t.ts';"), importer("import './u.ts';"));
+    });
+
+    it('gives the same hash for functions, classes, types and a default export imported through a re-export or from the declaring module', () => {
+      const d = { 'src/d.ts': 'export function f() {}\nexport class C {}\nexport type Ty = number;\nexport default 1;' };
+      const w = { ...d, 'src/w.ts': "export { f, C, Ty } from './d.ts';\nexport { default as dflt } from './d.ts';" };
+      const body = (from: string, dflt: string) => `import { f, C } from '${from}';\nimport type { Ty } from '${from}';\n${dflt}\nexport const x = [f, C, dv] as unknown as Ty;`;
+      assert.equal(
+        importer(body('./w.ts', "import { dflt as dv } from './w.ts';"), w),
+        importer(body('./d.ts', "import dv from './d.ts';"), w),
+      );
+    });
+
+    it('tells apart an `import type` from an `import` of the same name', () => {
+      const d = { 'src/d.ts': 'export type Ty = number;' };
+      assert.notEqual(importer("import type { Ty } from './d.ts';\nexport const x: Ty = 1;", d), importer("import { Ty } from './d.ts';\nexport const x: Ty = 1;", d));
     });
   });
 });
