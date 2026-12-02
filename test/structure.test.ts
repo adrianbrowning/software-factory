@@ -550,7 +550,8 @@ function isTestCallStatement(node: ts.Node): boolean {
 
 /**
  * One message per layout slip in the {name, source} files, in file then line order, prefixed `test/<name>`: a closing `}`, `)` or `]`
- * that starts its line and is indented differently from the line of its opening bracket, and a sibling it/test/describe call
+ * that starts its line and whose leading whitespace differs from that of the line of its opening bracket (the message shows
+ * only the counts, so equal counts mean the same width in different tab/space characters), and a sibling it/test/describe call
  * (member forms such as `it.skip` included; `t.test` is not) with no blank line after the call above it.
  */
 export function testLayoutProblems(files: { name: string; source: string }[]): string[] {
