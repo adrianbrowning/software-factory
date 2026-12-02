@@ -389,11 +389,13 @@ describe('self-host warning', () => {
       const GATE = "Loaded gate code, which the run's later factory tool calls run as loaded: ";
       const AGENTS = 'Loaded agent definitions, which the agents the run spawns later use as loaded: ';
       const NOT = "Not loaded through static imports from the loaded src/index.ts (only a computed import() specifier could load them): ";
-      const groups = (warning: string) => ({
-        agents: new RegExp(`${AGENTS}([^.]*(?:\\.md)?)\\.`).exec(warning)?.[1],
-        gate: new RegExp(`${GATE.replaceAll('.', '\\.')}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
-        not: new RegExp(`${NOT.replace(/[.()]/g, "\\$&")}([^.]*(?:\\.ts)?)`).exec(warning)?.[1],
-      });
+      const listOf = (warning: string, prefix: string) => {
+        const start = warning.indexOf(prefix);
+        if (start < 0) return undefined;
+        const rest = warning.slice(start + prefix.length);
+        return (/^(.*?)\.(?: |$)/s.exec(rest) ?? assert.fail('unterminated group sentence'))[1]?.split(', ');
+      };
+      const groups = (warning: string) => ({ agents: listOf(warning, AGENTS), gate: listOf(warning, GATE), not: listOf(warning, NOT) });
       const gateOf = (contents: Record<string, string>, changed: string) => {
         using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, ...contents });
         const loaded = readPlugin(repo.root);
@@ -420,9 +422,10 @@ describe('self-host warning', () => {
         write(repo.root, 'src/a.ts', 'three');
         sh(repo.root, 'commit', '-qam', 'slice');
         write(repo.root, 'src/orphan.ts', 'y');
+        write(repo.root, 'src/orphan2.ts', 'y');
         const warning = selfHostWarning(repo.root, loaded, base) ?? assert.fail('no warning');
-        assert.match(warning, /differs from the run base [0-9a-f]{7}: src\/a\.ts; loaded copy differs from the file on disk: src\/orphan\.ts\./);
-        assert.deepEqual(groups(warning), { agents: undefined, gate: 'src/a.ts', not: 'src/orphan.ts' });
+        assert.match(warning, /differs from the run base [0-9a-f]{7}: src\/a\.ts; loaded copy differs from the file on disk: src\/orphan\.ts, src\/orphan2\.ts\./);
+        assert.deepEqual(groups(warning), { agents: undefined, gate: ['src/a.ts'], not: ['src/orphan.ts', 'src/orphan2.ts'] });
       });
 
       it('follows each runtime import edge form and ignores the type-only and non-relative ones', () => {
@@ -451,14 +454,14 @@ describe('self-host warning', () => {
         rmSync(join(repo.root, 'src/gone.ts'));
         write(repo.root, 'src/new.ts', 'x');
         const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
-        assert.deepEqual(groups(warning), { agents: undefined, gate: 'src/gone.ts', not: 'src/new.ts' });
+        assert.deepEqual(groups(warning), { agents: undefined, gate: ['src/gone.ts', 'src/index.ts'], not: ['src/new.ts'] });
       });
 
       it('reads the import edges of a loaded file that has a syntax error', () => {
         using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/a.ts': 'one', 'src/index.ts': "import './a.ts';\nconst = = ;" });
         const loaded = readPlugin(repo.root);
         write(repo.root, 'src/a.ts', 'two');
-        assert.equal(groups(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning')).gate, 'src/a.ts');
+        assert.deepEqual(groups(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning')).gate, ['src/a.ts']);
       });
 
       it('lists an agents/ only change in the agents group alone', () => {
@@ -466,7 +469,7 @@ describe('self-host warning', () => {
         const loaded = readPlugin(repo.root);
         write(repo.root, 'agents/x.md', 'b');
         const warning = selfHostWarning(repo.root, loaded) ?? assert.fail('no warning');
-        assert.deepEqual(groups(warning), { agents: 'agents/x.md', gate: undefined, not: undefined });
+        assert.deepEqual(groups(warning), { agents: ['agents/x.md'], gate: undefined, not: undefined });
       });
     });
 
