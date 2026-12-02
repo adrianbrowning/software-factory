@@ -693,3 +693,86 @@ describe('structure of the review references', () => {
     assert.deepEqual(sharedReferenceProblems(join(temp.root, 'review'), temp.root), ['a.md: <reference dir>/../prose-rulez.md is missing from the references directory', 'a.md: <reference dir>/../prose+rules.md is missing from the references directory']);
   });
 });
+
+const LINE_LIMIT = 120;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/** One message per README-style `.md` prose line or `.sh` comment line over 120 code points; fenced code blocks and table rows are exempt. */
+export function longLines(sources: { name: string; source: string }[]): string[] {
+  const found: string[] = [];
+  for (const { name, source } of sources) {
+    const markdown = name.endsWith('.md');
+    if (!markdown && !name.endsWith('.sh')) continue;
+    let fence: string | null = null;
+    source.split('\n').forEach((line, index) => {
+      if (markdown) {
+        if (fence !== null) {
+          const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+          if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+          return;
+        }
+        const open = FENCE.exec(line)?.[1];
+        if (open) { fence = open; return; }
+        if (/^\s*\|/.test(line)) return;
+      } else if (!/^\s*#/.test(line)) return;
+      const length = [...line].length;
+      if (length > LINE_LIMIT) found.push(`${name}:${index + 1}: ${length} characters, over the limit of ${LINE_LIMIT}`);
+    });
+  }
+  return found;
+}
+
+describe('longLines', () => {
+  const md = (source: string) => longLines([{ name: 'README.md', source }]);
+  const sh = (source: string) => longLines([{ name: 'a.sh', source }]);
+  const over = (n: number, line: number, name = 'README.md') => `${name}:${line}: ${n} characters, over the limit of 120`;
+
+  it('allows 120 code points and reports 121 with a 1-based line', () => {
+    assert.deepEqual(md(`short\n${'a'.repeat(120)}`), []);
+    assert.deepEqual(md(`short\n${'a'.repeat(121)}`), [over(121, 2)]);
+  });
+
+  it('reports list items, headings and indented continuations', () => {
+    const text = 'a'.repeat(117);
+    assert.deepEqual(md(`- ${'a'.repeat(119)}\n## ${text}x\n    ${'a'.repeat(117)}`), [over(121, 1), over(121, 2), over(121, 3)]);
+  });
+
+  it('exempts fenced blocks by the closing rule and reports after a closed fence', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(md(`\`\`\`\n${long}\n\`\`\`\n~~~\n${long}\n~~~\n  \`\`\`json\n${long}\n  \`\`\``), []);
+    assert.deepEqual(md(`\`\`\`\n~~~\n${long}\n\`\`\``), []);
+    assert.deepEqual(md(`\`\`\`\n\`\`\`\n\`\`\`\`\n${long}\n\`\`\`\n${long}`), []);
+    assert.deepEqual(md(`\`\`\`\nx\n\`\`\`\n${'a'.repeat(121)}`), [over(121, 4)]);
+    assert.deepEqual(md(`~~~\n\`\`\`\n${long}`), []);
+  });
+
+  it('exempts table rows', () => {
+    const row = `| ${'a'.repeat(128)} |`;
+    assert.deepEqual(md(`${row}\n  ${row}`), []);
+  });
+
+  it('checks only comment lines of .sh files', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(sh(`# ${'a'.repeat(119)}\n  # ${'a'.repeat(117)}\necho ${long}\necho x # ${long}`), [over(121, 1, 'a.sh'), over(121, 2, 'a.sh')]);
+  });
+
+  it('counts code points', () => {
+    assert.deepEqual(md('…'.repeat(120)), []);
+    assert.deepEqual(md('…'.repeat(121)), [over(121, 1)]);
+    assert.deepEqual(md('😀'.repeat(120)), []);
+    assert.deepEqual(md('😀'.repeat(121)), [over(121, 1)]);
+  });
+
+  it('ignores other names and keeps input then line order', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(longLines([{ name: 'notes.txt', source: long }]), []);
+    assert.deepEqual(longLines([{ name: 'b.md', source: `${long}\n${long}` }, { name: 'a.sh', source: `# ${long}` }]), [over(200, 1, 'b.md'), over(200, 2, 'b.md'), over(202, 1, 'a.sh')]);
+  });
+
+  it('finds no overlong line in README.md or the tracked scripts/*.sh', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const scripts = execFileSync('git', ['ls-files', '-z', '--', 'scripts/*.sh'], { cwd: root, encoding: 'utf8' }).split('\0').filter(name => name && !name.slice('scripts/'.length).includes('/'));
+    const read = (name: string) => ({ name, source: readFileSync(join(root, name), 'utf8') });
+    assert.deepEqual(longLines(['README.md', ...scripts].map(read)), []);
+  });
+});
