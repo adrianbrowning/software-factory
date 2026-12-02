@@ -438,6 +438,10 @@ describe('self-host warning', () => {
         for (const [path, group] of Object.entries(expected)) assert.equal(gateOf(contents, path), group, path);
       });
 
+      it('gives no edge for a bare specifier that would resolve to a loaded file', () => {
+        assert.equal(gateOf({ 'src/pkg.ts': 'export const p = 1;', 'src/index.ts': "import 'pkg.ts';" }, 'src/pkg.ts'), 3);
+      });
+
       it('gives no edge for import() of a template literal', () => {
         assert.equal(gateOf({ 'src/d.ts': 'export const d = 1;', 'src/index.ts': 'export const i = import(`./d.ts`);' }, 'src/d.ts'), 3);
       });
