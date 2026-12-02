@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { z } from 'zod';
 import './git-env-guard.ts';
-import { checkToolArguments, ctx, load } from './extension.ts';
+import { checkToolArguments, ctx, jsonEqual, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { readRun } from '../src/run.ts';
 import { tempRepo } from './helpers.ts';
 
 const KEYWORDS = ['anyOf', 'oneOf', 'not', 'pattern'];
 // Schema keywords whose value is a map of names to schemas (names are not keywords) or plain data.
-const NAME_MAPS = new Set(['properties', '$defs', 'definitions', 'patternProperties']);
+const NAME_MAPS = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentSchemas']);
 const DATA = new Set(['enum', 'const', 'default', 'examples', 'required']);
 
 export type Located = { tool: string; pointer: string; keyword: string };
@@ -71,6 +71,8 @@ describe('hostEnforcedKeywords', () => {
         u: { anyOf: [{ type: 'string' }, { type: 'object', properties: { x: { not: {} } } }] },
         w: { oneOf: [{ type: 'null' }] },
       },
+      dependentSchemas: { pattern: { type: 'string' }, anyOf: { type: 'string' } },
+      $defs: { not: { type: 'string' } },
     };
     const sorted = (list: Located[]) => list.map(sortKey).sort();
     assert.deepEqual(sorted(hostEnforcedKeywords([{ name: 't', parameters }])), sorted([
@@ -94,6 +96,13 @@ describe('hostEnforcedKeywords', () => {
 
 describe('checkToolArguments on a tag-selected union', () => {
   const parameters = z.toJSONSchema(z.strictObject({ source: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('file'), ref: z.string() }), z.strictObject({ kind: z.literal('text'), body: z.string() })]) }), { io: 'input' });
+
+  it('compares tag values structurally: object key order is irrelevant, array order is not', () => {
+    assert.equal(jsonEqual({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 }), true);
+    assert.equal(jsonEqual({ a: 1, b: 2 }, { a: 1 }), false);
+    assert.equal(jsonEqual([1, 2], [2, 1]), false);
+    assert.equal(jsonEqual({ a: 1 }, { b: 1 }), false);
+  });
 
   it('deletes an unknown key in the branch whose kind matches, and leaves the caller object alone', () => {
     const args = { source: { kind: 'file', ref: 'a', extra: 1 } };

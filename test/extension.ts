@@ -63,6 +63,16 @@ type SchemaNode = { anyOf?: unknown; oneOf?: unknown; properties?: Record<string
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
+/** Structural JSON equality as omp's areJsonValuesEqual: arrays in order, objects by members regardless of key order. */
+export function jsonEqual(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => jsonEqual(item, b[index]));
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]));
+  }
+  return a === b;
+}
+
 /** omp's isTagSelectedBranch: the branch holds at least one const/enum property, the value holds each such property, and each equals the const or is in the enum. */
 function isTagSelected(branch: unknown, value: unknown): boolean {
   if (!isRecord(branch) || !isRecord(value) || !isRecord(branch.properties)) return false;
@@ -73,7 +83,7 @@ function isTagSelected(branch: unknown, value: unknown): boolean {
     const values = Array.isArray(prop.enum) ? prop.enum : undefined;
     if (!hasConst && !values) continue;
     if (!Object.hasOwn(value, key)) return false;
-    const same = (expected: unknown) => JSON.stringify(expected) === JSON.stringify(value[key]);
+    const same = (expected: unknown) => jsonEqual(expected, value[key]);
     if (hasConst ? !same(prop.const) : !values?.some(same)) return false;
     matched = true;
   }
