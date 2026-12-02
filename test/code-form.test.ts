@@ -318,6 +318,20 @@ describe('codeHashes', () => {
         assert.notEqual(importer(body, "export { t } from './t.ts';"), importer(body, "export { u as t } from './u.ts';"));
       }
     });
+
+    it('treats two `export *` branches that reach one binding through different aliases as the same, and keeps hashes across a rename', () => {
+      const tree = (name: string, other: string) => hashes({
+        'src/t.ts': `const ${name} = 1; export { ${name} as p, ${name} as q };`,
+        'src/u.ts': `export const ${other} = 1;`,
+        'src/a.ts': "export { p as t } from './t.ts';",
+        'src/b.ts': "export { q as t } from './t.ts';",
+        'src/c.ts': "export { u as t } from './u.ts';",
+        'src/w.ts': "export * from './a.ts'; export * from './b.ts';",
+        'src/v.ts': "export * from './a.ts'; export * from './c.ts';",
+        'src/i.ts': "import { t } from './w.ts';\nimport * as ns from './v.ts';\nexport const r = [t, ns.t];",
+      });
+      assert.deepEqual(tree('x', 'u'), tree('y', 'u'));
+    });
   });
 
   describe('pure symbol renames', () => {

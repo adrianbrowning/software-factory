@@ -228,7 +228,7 @@ function declaration(tree: Tree, path: string, name: string, seen = new Set<stri
     const found = target === undefined ? undefined : declaration(tree, target, name, new Set(seen));
     if (found !== undefined) results.push({ ...found, viaStar: true });
   }
-  const keys = new Set(results.map(found => JSON.stringify([found.path ?? found.specifier, found.name])));
+  const keys = new Set(results.map(found => JSON.stringify([found.path ?? found.specifier, declaredName(tree, found)])));
   // A name that several `export *` branches resolve to different declarations is ambiguous: it holds every branch, so a change to one changes the hash.
   if (keys.size > 1) return { path: undefined, specifier: `*ambiguous*${[...keys].sort().join('')}`, name, viaStar: true };
   if (results[0] !== undefined) return results[0];
