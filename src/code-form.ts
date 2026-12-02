@@ -24,12 +24,18 @@ function printedHash({ path, content }: SourceFile) {
   return createHash('sha256').update(printed).digest('hex');
 }
 
-/** A transformer that empties the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. */
+/** The text that stands for a prose literal. It holds a space, so no literal that keeps its text can equal it (a literal that holds a space is prose, or sits in a kept position). */
+const PROSE = ' ';
+
+/** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. */
 function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeScript.SourceFile> {
   const comparisons = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
   /** True when the literal's text is code: a module specifier, property name, element access argument, comparison operand or case label. */
-  const keepsText = (node: TypeScript.Node) => {
-    const parent = node.parent;
+  const keepsText = (node: TypeScript.Node): boolean => {
+    // A template part is judged by the template it belongs to: a head's parent is the template, a middle's or tail's is its span.
+    const owner = ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.parent.parent : ts.isTemplateHead(node) ? node.parent : node;
+    const parent = owner.parent;
+    node = owner;
     if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) return parent.moduleSpecifier === node;
     if (ts.isCallExpression(parent)) return parent.expression.kind === ts.SyntaxKind.ImportKeyword;
     if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === node;
@@ -43,10 +49,10 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
     const visit = (node: TypeScript.Node): TypeScript.Node => {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
         if (!node.text.includes(' ') || keepsText(node)) return node;
-        if (ts.isStringLiteral(node)) return factory.createStringLiteral('');
-        if (ts.isNoSubstitutionTemplateLiteral(node)) return factory.createNoSubstitutionTemplateLiteral('');
-        if (ts.isTemplateHead(node)) return factory.createTemplateHead('');
-        return ts.isTemplateMiddle(node) ? factory.createTemplateMiddle('') : factory.createTemplateTail('');
+        if (ts.isStringLiteral(node)) return factory.createStringLiteral(PROSE);
+        if (ts.isNoSubstitutionTemplateLiteral(node)) return factory.createNoSubstitutionTemplateLiteral(PROSE);
+        if (ts.isTemplateHead(node)) return factory.createTemplateHead(PROSE);
+        return ts.isTemplateMiddle(node) ? factory.createTemplateMiddle(PROSE) : factory.createTemplateTail(PROSE);
       }
       return ts.visitEachChild(node, visit, context);
     };

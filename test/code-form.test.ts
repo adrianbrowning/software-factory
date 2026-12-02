@@ -54,6 +54,14 @@ describe('codeHashes', () => {
       differ('const m = `Review ${id} is open.`;', 'const m = `Review ${run} is open.`;');
     });
 
+    it('keeps the text of a template that is a comparison operand, case label or element access, and tells prose from an empty literal', () => {
+      differ('const v = x === `a ${id} b`;', 'const v = x === `c ${id} d`;');
+      differ('const v = `a ${id} b` !== x;', 'const v = `c ${id} d` !== x;');
+      differ('const v = o[`a ${id} b`];', 'const v = o[`c ${id} d`];');
+      differ("const m = 'Run it now';", "const m = '';");
+      differ('const m = `a ${x} b`;', 'const m = `${x}`;');
+    });
+
     it('keeps literal text in module specifiers, property names, element access, comparisons and case labels', () => {
       differ("import { a } from './a b.ts';", "import { a } from './a c.ts';");
       differ("export { a } from './a b.ts';", "export { a } from './a c.ts';");
