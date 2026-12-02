@@ -27,11 +27,14 @@ export const sourceInputSchema = z.discriminatedUnion('kind', [
 ]);
 export type SourceInput = z.infer<typeof sourceInputSchema>;
 
+const NON_GITHUB_RELATED = 'Only for github sources; the tool refuses it on other sources';
+
 /** The source as the factory_start tool advertises it: `related` is permissive on file, jira and text sources so omp's argument check cannot refuse it before the factory's own message; execute parses with `sourceInputSchema`. */
+
 export const sourceAdvertisedSchema = z.discriminatedUnion('kind', [
   githubInput,
-  fileInput.extend({ related: z.unknown().optional() }),
-  fullInput.extend({ related: z.unknown().optional() }),
+  fileInput.extend({ related: z.unknown().optional().describe(NON_GITHUB_RELATED) }),
+  fullInput.extend({ related: z.unknown().optional().describe(NON_GITHUB_RELATED) }),
 ]);
 
 const ghLogin = z
