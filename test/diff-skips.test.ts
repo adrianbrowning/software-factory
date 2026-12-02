@@ -191,8 +191,12 @@ describe('whitespace-only diff rule', { concurrency: 4 }, () => {
   it('shows no diff-rule line in the tool replies when no diff rule applies', async () => {
     const { call, repo } = await toolRun('ona\n');
     using _repo = repo;
-    assert.doesNotMatch(await call('factory_checks', {}), /Diff rules skip:/);
-    assert.doesNotMatch(await call('factory_review_start', { skip: [] }), /Skipped by diff rule:/);
+    const checks = await call('factory_checks', {});
+    assert.match(checks, /All checks passed\./);
+    assert.doesNotMatch(checks, /Diff rules skip:/);
+    const opened = await call('factory_review_start', { skip: [] });
+    assert.match(opened, /Review .* is open\./);
+    assert.doesNotMatch(opened, /Skipped by diff rule:/);
   });
 
   it('reports no diffSkipped when no diff rule applies', async () => {
