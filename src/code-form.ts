@@ -158,8 +158,8 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     const clause = statement.importClause;
     const add = (local: string, imported: string, typeOnly: boolean) => {
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
-      if (declared?.viaStar) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path ?? declared.specifier, declared.name]));
-      else entries.push(JSON.stringify(declared?.path === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
+      if (declared?.viaStar || (declared !== undefined && declared.path === undefined)) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path ?? declared.specifier, declared.name]));
+      else entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
     };
     if (target !== undefined && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) entries.push(JSON.stringify(['ns', target, exportTable(tree, target)]));
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));

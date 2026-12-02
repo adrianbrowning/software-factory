@@ -198,6 +198,17 @@ describe('codeHashes', () => {
       }
     });
 
+    it('tells apart a package re-export retargeted or renamed for a direct named importer, also through a src/ chain', () => {
+      const body = "import { t } from './w.ts';\nexport const x = t;";
+      const direct = (from: string) => ({ 'src/w.ts': from });
+      const chained = (from: string) => ({ 'src/w.ts': "export { t } from './v.ts';", 'src/v.ts': from });
+      for (const files of [direct, chained]) {
+        const a = importer(body, files("export { t } from 'pkg-a';"));
+        assert.notEqual(a, importer(body, files("export { t } from 'pkg-b';")));
+        assert.notEqual(a, importer(body, files("export { u as t } from 'pkg-a';")));
+      }
+    });
+
     it('lets an explicit export shadow a star export of the same name in a namespace importer', () => {
       const ns = "import * as ns from './w.ts';\nexport const x = ns.t;";
       const shadowed = (star: string) => ({ 'src/w.ts': "export * from './v.ts';\nexport const t = 5;", 'src/v.ts': star });
