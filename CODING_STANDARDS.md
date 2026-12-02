@@ -190,4 +190,4 @@ Top-level TypeScript files directly in `src/` never assert an object literal wit
 
 ## Test file layout
 
-Two layout rules hold in every top-level `test/*.ts` file. A closing `}`, `)` or `]` that starts its line is indented like the line of its opening bracket. Two sibling `it`, `test` or `describe` calls (member forms such as `it.skip` included) have a blank line between them. `test/structure.test.ts` enforces both with `testLayoutProblems` and fails with a `test/<name>:<line>` message. `src/` is not scanned.
+Two layout rules hold in every top-level `test/*.ts` file. A closing `}`, `)` or `]` that starts its line is indented like the line of its opening bracket. Two sibling `it`, `test` or `describe` calls (member forms such as `it.skip` included) have a blank line between them. `test/structure.test.ts` enforces both and fails with a `test/<name>:<line>` message. `src/` is not scanned.
