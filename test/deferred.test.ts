@@ -84,7 +84,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     const [note, naming, style] = run.deferred;
     symbolic(naming?.body ?? '', sha, 'naming');
     assert.ok(gh.args().includes('Location at filing time: ok:1'));
-    assert.match(style?.body ?? '', /\nCategory: style\nReviewed commit: /);
+    assert.match(style?.body ?? '', /\nReview: [^\n]+\nCategory: style\nReviewed commit: /);
     assert.match(style?.body ?? '', /- Location at filing time: ok:1\n/);
     assert.doesNotMatch(style?.body ?? '', /Symbol:/);
     assert.doesNotMatch(note?.body ?? '', /Category:|Reviewed commit|Location|Symbol|as of the reviewed commit/);
@@ -138,6 +138,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     const run = readRun(ws, 'demo');
     const naming = run.deferred.find(item => item.id === 'thermo-naming');
     symbolic(naming?.body ?? '', run.slices[0]?.checked?.sha ?? assert.fail('no sha'), 'naming');
+    assert.deepEqual(run.deferred.map(item => item.id).sort(), ['thermo-naming', 'thermo-style']);
     for (const item of run.deferred) assert.match(item.body, new RegExp(`\\nReview: [^\\n]+\\nCategory: ${item.id === 'thermo-naming' ? 'naming' : 'style'}\\nReviewed commit: `));
   });
 
