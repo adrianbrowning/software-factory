@@ -173,16 +173,29 @@ describe('codeHashes', () => {
       assert.notEqual(importer("import { t } from './w.ts';\nexport const x = t;", star), importer("import { t } from './v.ts';\nexport const x = t;", star));
     });
 
-    it('tells apart a re-export pointed at another declaration behind an `export *` barrel', () => {
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a named importer', () => {
       const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
-      const before = barrel("export { t } from './t.ts';");
-      const after = barrel("export { u as t } from './u.ts';");
-      const named = "import { t } from './w.ts';\nexport const x = t;";
-      assert.notEqual(importer(named, before), importer(named, after));
-      const ns = "import * as ns from './w.ts';\nexport const x = ns.t;";
-      assert.notEqual(importer(ns, before), importer(ns, after));
-      const dyn = "export const x = import('./w.ts').then(m => m.t);";
-      assert.notEqual(importer(dyn, before), importer(dyn, after));
+      const body = "import { t } from './w.ts';\nexport const x = t;";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a namespace importer', () => {
+      const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
+      const body = "import * as ns from './w.ts';\nexport const x = ns.t;";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a re-export pointed at another declaration behind an `export *` barrel for a dynamic importer', () => {
+      const barrel = (from: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': from });
+      const body = "export const x = import('./w.ts').then(m => m.t);";
+      assert.notEqual(importer(body, barrel("export { t } from './t.ts';")), importer(body, barrel("export { u as t } from './u.ts';")));
+    });
+
+    it('tells apart a package re-export retargeted behind an `export *` barrel for named and namespace importers', () => {
+      const barrel = (pkg: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': `export { t } from '${pkg}';` });
+      for (const body of ["import { t } from './w.ts';\nexport const x = t;", "import * as ns from './w.ts';\nexport const x = ns.t;"]) {
+        assert.notEqual(importer(body, barrel('pkg-a')), importer(body, barrel('pkg-b')));
+      }
     });
 
     it('lets an explicit export shadow a star export of the same name in a namespace importer', () => {

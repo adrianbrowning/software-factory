@@ -94,8 +94,8 @@ function resolveSpecifier(tree: Tree, from: string, specifier: string) {
   return tree.has(path) ? path : undefined;
 }
 
-/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` and `export * from` chains (with `as` renames; a local or named export shadows a star export) to the src/ module that declares it, with `viaStar` set when a star was crossed; undefined when the name does not resolve to a src/ declaration (a package or `node:` module the chain ends in, a name the module does not declare, a cycle). */
-function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): { path: string; name: string; viaStar: boolean } | undefined {
+/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` and `export * from` chains (with `as` renames; a local or named export shadows a star export) to the src/ module that declares it (`path`), or to the `specifier` and name of the package or `node:` module the chain ends in (`path` undefined); `viaStar` is set when a star was crossed; undefined when the module does not declare the name or the chain is a cycle. */
+function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): { path: string | undefined; specifier?: string; name: string; viaStar: boolean } | undefined {
   const key = `${path}\0${name}`;
   if (seen.has(key)) return undefined;
   seen.add(key);
@@ -103,7 +103,7 @@ function declaration(tree: Tree, path: string, name: string, seen = new Set<stri
   const reexport = reexports.get(name);
   if (reexport !== undefined) {
     const target = resolveSpecifier(tree, path, reexport.specifier);
-    return target === undefined ? undefined : declaration(tree, target, reexport.name, seen);
+    return target === undefined ? { path: undefined, specifier: reexport.specifier, name: reexport.name, viaStar: false } : declaration(tree, target, reexport.name, seen);
   }
   if (locals.has(name)) return { path, name, viaStar: false };
   if (name === 'default') return undefined;
@@ -136,7 +136,7 @@ function exportTable(tree: Tree, path: string) {
   for (const name of exportNames(tree, path)) {
     const declared = declaration(tree, path, name);
     const reexport = reexports.get(name);
-    rows.push(JSON.stringify(declared !== undefined ? [name, declared.path, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
+    rows.push(JSON.stringify(declared?.path !== undefined ? [name, declared.path, declared.name] : declared?.specifier !== undefined ? [name, 'ext', declared.specifier, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
   }
   return rows.sort();
 }
@@ -158,8 +158,8 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     const clause = statement.importClause;
     const add = (local: string, imported: string, typeOnly: boolean) => {
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
-      if (declared?.viaStar) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path, declared.name]));
-      else entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
+      if (declared?.viaStar) entries.push(JSON.stringify([local, 'ext', specifier, imported, typeOnly, declared.path ?? declared.specifier, declared.name]));
+      else entries.push(JSON.stringify(declared?.path === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
     };
     if (target !== undefined && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) entries.push(JSON.stringify(['ns', target, exportTable(tree, target)]));
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
