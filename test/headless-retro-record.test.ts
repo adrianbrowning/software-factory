@@ -31,7 +31,7 @@ describe('headless retro: Record deferred items slices', () => {
     assert.deepEqual(run.slices.map(item => item.title), ['Feature', 'Record deferred items', 'Polish', 'Record deferred items 2']);
     const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[3] ?? assert.fail('no slice')), 'utf8');
     assert.match(ticket, /wording/);
-    assert.doesNotMatch(ticket, /naming/);
+    assert.doesNotMatch(ticket, /demo\/01: naming/);
     assert.match(reply, /factory_next/);
   });
 
