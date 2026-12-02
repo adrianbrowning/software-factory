@@ -48,6 +48,7 @@ const HOLDS: Record<string, [Record<string, string | Buffer>, (root: string) => 
   'a renamed file': [{ 'a.txt': 'some text\nmore\n' }, root => sh(root, 'mv', 'a.txt', 'b.txt')],
   'U+00A0 replaced by a space': [{ 'a.txt': 'a\u00a0b\n' }, root => write(root, 'a.txt', 'a b\n')],
   'a file with a NUL byte': [{ 'a.bin': Buffer.from('a\0b\n') }, root => write(root, 'a.bin', Buffer.from('a\0 b\n'))],
+  'a UTF-8 BOM added': [{ 'a.txt': 'x\n' }, root => write(root, 'a.txt', '\ufeffx\n')],
   'invalid UTF-8': [{ 'a.bin': Buffer.from([0x61, 0xff, 0x0a]) }, root => write(root, 'a.bin', Buffer.from([0x61, 0xff, 0x20, 0x0a]))],
 };
 

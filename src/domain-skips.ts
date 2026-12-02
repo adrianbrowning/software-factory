@@ -60,7 +60,7 @@ export function committedContent(root: string, range: string, sha: string) {
   };
 }
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const ASCII_WHITESPACE = /[ \t\n\r\v\f]/g;
 
 /** The text of a blob, or undefined when it holds a NUL byte or is not valid UTF-8. */
