@@ -83,9 +83,10 @@ describe('factory_plan retro warning', () => {
       const call = interactive(repo.root, confirms);
       await call('factory_start', { feature: 'demo', source: src(title) });
       const reply = await call('factory_plan', { slices });
-      assert.ok(!reply.includes('retro issue'), reply);
-      assert.ok(!(confirms.at(-1) ?? '').includes('retro issue'));
-      assert.match(confirms.at(-1) ?? '', /^Slice 01 branches from [^\n]*\.\n\n- ?|^Slice 01 branches from [^\n]*\.\n\n/);
+      assert.ok(!reply.includes('Warning:'), reply);
+      const dialog = confirms.at(-1) ?? '';
+      assert.ok(!dialog.includes('Warning:'), dialog);
+      assert.match(dialog, /^Slice 01 branches from [^\n]*\.\n\n[^\n]*(Docs|Code)/);
     }
   });
 
