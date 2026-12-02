@@ -95,6 +95,13 @@ describe('codeHashes', () => {
         differ(`const v = 'a b' ${op} kind;`, `const v = 'a c' ${op} kind;`);
       }
       differ("switch (k) { case 'a b': break; }", "switch (k) { case 'a c': break; }");
+      for (const op of ['===', '!==', '==', '!=']) {
+        differ(`const v = kind ${op} ('a b');`, `const v = kind ${op} ('a c');`);
+        differ(`const v = ('a b') ${op} kind;`, `const v = ('a c') ${op} kind;`);
+      }
+      differ("const v = kind === ('a b' as const);", "const v = kind === ('a c' as const);");
+      differ("const v = o[('a b')];", "const v = o[('a c')];");
+      differ("switch (k) { case ('a b'): break; }", "switch (k) { case ('a c'): break; }");
     });
   });
 });

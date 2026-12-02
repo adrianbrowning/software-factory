@@ -34,8 +34,10 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
   const keepsText = (node: TypeScript.Node): boolean => {
     // A template part is judged by the template it belongs to: a head's parent is the template, a middle's or tail's is its span.
     const owner = ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.parent.parent : ts.isTemplateHead(node) ? node.parent : node;
-    const parent = owner.parent;
     node = owner;
+    // Wrappers that leave the operand value unchanged do not move the position: judge by the first ancestor that is not one.
+    while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isSatisfiesExpression(node.parent) || ts.isTypeAssertionExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
+    const parent = node.parent;
     if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) return parent.moduleSpecifier === node;
     if (ts.isCallExpression(parent)) return parent.expression.kind === ts.SyntaxKind.ImportKeyword;
     if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === node;
