@@ -62,9 +62,20 @@ describe('codeHashes', () => {
     });
 
     it('keeps the text of a template that is a comparison operand, case label or element access, and tells prose from an empty literal', () => {
-      differ('const v = x === `a ${id} b`;', 'const v = x === `c ${id} d`;');
-      differ('const v = `a ${id} b` !== x;', 'const v = `c ${id} d` !== x;');
-      differ('const v = o[`a ${id} b`];', 'const v = o[`c ${id} d`];');
+      const wrap: ((t: string) => string)[] = [
+        (t) => `const v = x === ${t};`,
+        (t) => `const v = ${t} !== x;`,
+        (t) => `const v = o[${t}];`,
+        (t) => `switch (k) { case ${t}: break; }`,
+      ];
+      const pairs = [
+        ['`a ${id} b`', '`c ${id} b`'],
+        ['`a ${id} b`', '`a ${id} d`'],
+        ['`a ${x} b ${y} c`', '`a ${x} d ${y} c`'],
+        ['`a ${x} b ${y} c`', '`d ${x} b ${y} c`'],
+        ['`a ${x} b ${y} c`', '`a ${x} b ${y} d`'],
+      ] as const;
+      for (const w of wrap) for (const [a, b] of pairs) differ(w(a), w(b));
       differ("const m = 'Run it now';", "const m = '';");
       differ('const m = `a ${x} b`;', 'const m = `${x}`;');
     });

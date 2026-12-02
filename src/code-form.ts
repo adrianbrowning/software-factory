@@ -24,7 +24,7 @@ function printedHash({ path, content }: SourceFile) {
   return createHash('sha256').update(printed).digest('hex');
 }
 
-/** The text that stands for a prose literal. It holds a space, so no literal that keeps its text can equal it (a literal that holds a space is prose, or sits in a kept position). */
+/** The text printed for every prose literal. A kept-position literal can hold the same text, but it sits in a different position, so the printed structure still tells the two apart. */
 const PROSE = ' ';
 
 /** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. */
