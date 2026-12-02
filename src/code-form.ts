@@ -266,7 +266,7 @@ function declaredName(tree: Tree, declared: { path: string | undefined; name: st
   return declared.path === undefined ? declared.name : tree.declarationId(declared.path, declared.name);
 }
 
-/** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and the declaration's name-free id (see `declaredName`), or with the specifier and name it ends at outside src/; sorted, as JSON. */
+/** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and the declaration's name-free id (see `declaredName`), or with the specifier and name it ends at outside src/, or, when several `export *` branches resolve the name to different declarations, the `*ambiguous*` specifier holding every branch; sorted, as JSON. */
 function exportTable(tree: Tree, path: string) {
   const { reexports } = tree.exports(path);
   const rows: string[] = [];
