@@ -9,7 +9,7 @@
     "extensions": ["./src/index.ts"]
   },
   "scripts": {
-    "lint": "shellcheck --shell=sh scripts/*.sh",
+    "lint": "shellcheck --shell=sh scripts/*.sh && sh scripts/test.sh test/layout.test.ts",
     "test": "sh scripts/test.sh",
     "typecheck": "tsc --noEmit"
   },
