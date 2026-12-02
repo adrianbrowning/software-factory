@@ -94,20 +94,18 @@ function resolveSpecifier(tree: Tree, from: string, specifier: string) {
   return tree.has(path) ? path : undefined;
 }
 
-type Declaration = { path: string; name: string } | { specifier: string; name: string } | undefined;
-
-/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` chains (with `as` renames) to the src/ module that declares it, to a package or `node:` module the chain ends in, or undefined when it is only reachable through `export * from`. */
-function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): Declaration {
+/** Where `name`, imported from the module at `path`, is declared: through `export { ... } from` chains (with `as` renames) to the src/ module that declares it, or undefined when the name does not resolve to a src/ declaration (a package or `node:` module the chain ends in, a name only reachable through `export * from`, a name the module does not declare, a cycle). */
+function declaration(tree: Tree, path: string, name: string, seen = new Set<string>()): { path: string; name: string } | undefined {
   const key = `${path}\0${name}`;
-  if (seen.has(key)) return { path, name };
+  if (seen.has(key)) return undefined;
   seen.add(key);
-  const { reexports, locals, star } = tree.exports(path);
+  const { reexports, locals } = tree.exports(path);
   const reexport = reexports.get(name);
   if (reexport !== undefined) {
     const target = resolveSpecifier(tree, path, reexport.specifier);
-    return target === undefined ? { specifier: reexport.specifier, name: reexport.name } : declaration(tree, target, reexport.name, seen);
+    return target === undefined ? undefined : declaration(tree, target, reexport.name, seen);
   }
-  return star && !locals.has(name) ? undefined : { path, name };
+  return locals.has(name) ? { path, name } : undefined;
 }
 
 /** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a side-effect import is its resolved path (or specifier). */
@@ -120,8 +118,7 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     const clause = statement.importClause;
     const add = (local: string, imported: string, typeOnly: boolean) => {
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
-      const where = declared === undefined ? { specifier, name: imported } : declared;
-      entries.push(JSON.stringify([local, 'path' in where ? 'src' : 'ext', 'path' in where ? where.path : where.specifier, where.name, typeOnly]));
+      entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
     };
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
     else {

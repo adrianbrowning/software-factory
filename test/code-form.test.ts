@@ -163,6 +163,18 @@ describe('codeHashes', () => {
       assert.notEqual(importer("import { t } from './w.ts';\nexport const x = t;", star), importer("import { t } from './v.ts';\nexport const x = t;", star));
     });
 
+    it('keeps the importer specifier and name when the name does not resolve to a src/ declaration', () => {
+      const body = (from: string) => `import { t } from '${from}';\nexport const x = t;`;
+      // a re-export ending at a package: importing through it differs from importing the package directly
+      const pkg = { 'src/w.ts': "export { t } from 'node:fs';" };
+      assert.notEqual(importer(body('./w.ts'), pkg), importer(body('node:fs'), pkg));
+      // a name the module does not declare
+      assert.notEqual(importer(body('./w.ts'), { 'src/w.ts': 'export const w = 1;' }), importer(body('./v.ts'), { 'src/w.ts': 'export const w = 1;', 'src/v.ts': 'export const w = 1;' }));
+      // cyclic re-exports terminate and keep the specifier
+      const cycle = { 'src/w.ts': "export { t } from './v.ts';", 'src/v.ts': "export { t } from './w.ts';" };
+      assert.notEqual(importer(body('./w.ts'), cycle), importer(body('./v.ts'), cycle));
+    });
+
     it('tells apart a declaration moved to another module, and a side-effect import of another file', () => {
       const moved = { 'src/u.ts': 'export const a = 1;' };
       assert.notEqual(importer("import { a } from './a.ts';\nexport const x = a;", moved), importer("import { a } from './u.ts';\nexport const x = a;", moved));
