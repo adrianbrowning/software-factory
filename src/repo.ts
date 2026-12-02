@@ -55,6 +55,11 @@ export async function requireOnBranchClean(root: string, slice: Slice, action: s
   return state.sha;
 }
 
+/** `git switch` for an automated checkout: never guesses a branch from a remote-tracking one and never overwrites an ignored local file. */
+export async function switchCheckout(root: string, ...target: string[]) {
+  return git(root, 'switch', '--no-guess', '--no-overwrite-ignore', ...target);
+}
+
 /**
  * Checks out the slice branch when another branch (or a detached HEAD) is checked out and the tree is clean. Returns
  * a note for the orchestrator when it switched or could not, and undefined when the slice branch is already checked out.
@@ -65,7 +70,7 @@ export async function alignToSliceBranch(root: string, slice: Slice) {
   const from = state.branch || `a detached HEAD at ${(await git(root, 'rev-parse', '--short', state.sha)).trim()}`;
   if (state.clean) {
     try {
-      await git(root, 'switch', '--no-guess', '--no-overwrite-ignore', slice.branch);
+      await switchCheckout(root, slice.branch);
     } catch {
       // A failing post-checkout hook fails `git switch` after it moved the checkout: re-read before reporting.
     }
