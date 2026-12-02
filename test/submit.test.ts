@@ -150,18 +150,23 @@ describe('planSubmit', () => {
   it('adopts every branch when slice 01 is in no stack', () => {
     assert.deepEqual(planSubmit(undefined, branches), { kind: 'init' });
   });
+
   it('adds the branches a prefix stack lacks', () => {
     assert.deepEqual(planSubmit(['b1'], branches), { kind: 'add', missing: ['b2', 'b3'] });
   });
+
   it('adds nothing when the stack holds every branch', () => {
     assert.deepEqual(planSubmit(['b1', 'b2', 'b3'], branches), { kind: 'add', missing: [] });
   });
+
   it('refuses a stack with a branch outside the run', () => {
     assert.deepEqual(planSubmit(['b1', 'x'], branches), { kind: 'refuse', outside: ['x'], unordered: [] });
   });
+
   it('refuses a stack holding run branches out of order', () => {
     assert.deepEqual(planSubmit(['b1', 'b3', 'b2'], branches), { kind: 'refuse', outside: [], unordered: ['b3', 'b2'] });
   });
+
   it('refuses a stack with a stranger below slice 01', () => {
     assert.deepEqual(planSubmit(['x', 'b1'], branches), { kind: 'refuse', outside: ['x'], unordered: ['b1'] });
   });
