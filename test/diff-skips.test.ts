@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { diffSkips } from '../src/domain-skips.ts';
-import { activeSlice, readRun, type Slice, type Workspace } from '../src/run.ts';
+import { activeSlice, readRun, REVIEW_DOMAINS, type Slice, type Workspace } from '../src/run.ts';
 import { runChecks, startReview, submitDomain } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
 import { loadConfig } from '../src/config.ts';
@@ -204,5 +204,122 @@ describe('whitespace-only diff rule', { concurrency: 4 }, () => {
     const checks = await step(ws, run => runChecks(ws, run));
     assert.ok(checks.passed);
     assert.deepEqual(checks.diffSkipped, []);
+  });
+});
+
+const TINY = /^tiny test-only diff.* \(factory diff rule\)$/;
+const lines = (count: number, prefix = 'l') => Array.from({ length: count }, (_, index) => `${prefix}${index}\n`).join('');
+
+describe('tiny test-only diff rule', { concurrency: 4 }, () => {
+  const tinyBase = { 'a.test.ts': 'const a = /x/;\nkeep\n', 'b.test.ts': 'one\ntwo\nkeep\n' };
+
+  it('reviews exactly test-validity and bug on a slice with seams and stores the rule reasons', async () => {
+    using ws = await open(tinyBase, root => write(root, 'a.test.ts', 'const a = /y/;\nkeep\n'), slice('Feature'));
+    const opened = await review(ws);
+    assert.deepEqual([...opened.domains].sort(), ['bug', 'test-validity']);
+    const stored = activeSlice(readRun(ws, 'demo'))?.review?.skipped ?? [];
+    assert.deepEqual(stored.map(entry => entry.domain).sort(), REVIEW_DOMAINS.filter(domain => !['bug', 'test-validity'].includes(domain)).sort());
+    for (const entry of stored) assert.match(entry.reason, TINY);
+    assert.deepEqual(opened.diffSkipped.map(entry => entry.domain).sort(), stored.map(entry => entry.domain).sort());
+  });
+
+  const FIRE: Record<string, (root: string) => void> = {
+    '2 added and 2 removed lines across two test files': root => {
+      write(root, 'a.test.ts', 'const a = /z/;\nkeep\n');
+      write(root, 'b.test.ts', 'one\nkeep\nextra\n');
+    },
+    'a one-line addition': root => write(root, 'a.test.ts', 'const a = /x/;\nkeep\nmore\n'),
+  };
+  for (const [name, change] of Object.entries(FIRE)) {
+    it(`fires for ${name}`, async () => {
+      using ws = await open(tinyBase, change, slice('Feature'));
+      assert.deepEqual([...(await review(ws)).domains].sort(), ['bug', 'test-validity']);
+    });
+  }
+
+  const HOLD: Record<string, [Record<string, string | Buffer>, (root: string) => void]> = {
+    '3 added lines': [tinyBase, root => write(root, 'a.test.ts', `const a = /x/;\nkeep\n${lines(3)}`)],
+    '3 removed lines': [{ 'a.test.ts': lines(4) }, root => write(root, 'a.test.ts', 'l0\n')],
+    'a test file plus a src file': [{ ...tinyBase, 'lib.ts': 'a\n' }, root => {
+      write(root, 'a.test.ts', 'const a = /y/;\nkeep\n');
+      write(root, 'lib.ts', 'b\n');
+    }],
+    'an added one-line test file': [tinyBase, root => write(root, 'new.test.ts', 'x\n')],
+    'a deleted test file': [tinyBase, root => rmSync(join(root, 'b.test.ts'))],
+    'a renamed test file': [tinyBase, root => sh(root, 'mv', 'b.test.ts', 'c.test.ts')],
+    'a binary test file': [{ 'a.test.bin': Buffer.from('a\0b\n') }, root => write(root, 'a.test.bin', Buffer.from('a\0c\n'))],
+  };
+  for (const [name, [base, change]] of Object.entries(HOLD)) {
+    it(`does not fire for ${name}`, async () => {
+      using ws = await open(base, change, slice('Feature'));
+      const opened = await review(ws);
+      assert.deepEqual(opened.diffSkipped.filter(entry => TINY.test(entry.reason)), []);
+      assert.ok(opened.domains.includes('scope'), name);
+      assert.ok(opened.domains.includes('testing'), name);
+    });
+  }
+
+  it('refuses an orchestrator skip of bug or test-validity and lets keep bring scope back', async () => {
+    using ws = await open(tinyBase, root => write(root, 'a.test.ts', 'const a = /y/;\nkeep\n'), slice('Feature'));
+    await step(ws, run => runChecks(ws, run));
+    await assert.rejects(step(ws, run => startReview(ws, run, [{ domain: 'test-validity', reason: 'r' }], [])), /^Error: These domains always review this slice: test-validity\.$/);
+    await assert.rejects(step(ws, run => startReview(ws, run, [{ domain: 'bug', reason: 'r' }], [])), /These domains always review this slice: bug\./);
+    const opened = await step(ws, run => startReview(ws, run, [], ['scope']));
+    assert.ok(opened.domains.includes('scope'));
+    assert.deepEqual(activeSlice(readRun(ws, 'demo'))?.review?.skipped.filter(entry => entry.domain === 'scope'), []);
+  });
+
+  it('applies to a whitespace-only tiny diff on a slice with no seams', async () => {
+    using ws = await open({ 'a.test.ts': 'x  \ny\n' }, root => write(root, 'a.test.ts', 'x\ny\n'));
+    assert.deepEqual([...(await review(ws)).domains].sort(), ['bug', 'test-validity']);
+  });
+
+  describe('applies only to a full review of a plain slice', () => {
+    const cases: Record<string, (target: Slice, ws: Workspace) => void> = {
+      'a targeted review': (target, ws) => {
+        target.targeting = { base: sh(ws.root, 'rev-parse', 'main'), domains: ['bug'], from: '01-r1' };
+      },
+      'a Record deferred items slice': target => {
+        target.record = true;
+      },
+      'a pending fix item': target => {
+        target.fixItems.push({ id: 'bug-f1', path: 'fixes/01-f1.md', round: 1, summary: 'a bug' });
+      },
+      'an unresolved item': target => {
+        target.unresolved = ['an accepted finding'];
+      },
+    };
+    for (const [name, arrange] of Object.entries(cases)) {
+      it(`does not fire in ${name}`, async () => {
+        using ws = await open(tinyBase, root => write(root, 'a.test.ts', 'const a = /y/;\nkeep\n'), slice('Feature'));
+        await step(ws, run => runChecks(ws, run));
+        const opened = await step(ws, run => {
+          arrange(activeSlice(run) as Slice, ws);
+          return startReview(ws, run);
+        });
+        assert.ok(opened.domains.includes('bug'));
+        assert.ok(opened.domains.includes('scope') || name === 'a targeted review');
+        assert.deepEqual(activeSlice(readRun(ws, 'demo'))?.review?.skipped.filter(entry => TINY.test(entry.reason)), []);
+      });
+    }
+  });
+
+  it('names the rule in the factory_checks and factory_review_start replies', async () => {
+    const repo = tempRepo('factory-tiny-', { 'a.test.ts': 'x\n', '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['true'] }) });
+    using _repo = repo;
+    const tools = load();
+    const call = async (name: string, params: unknown) => {
+      const caller = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { notify() {} } };
+      return ((await tools.get(name)?.execute('id', params, undefined, undefined, caller)) as { content: { text: string }[] }).content[0]?.text ?? '';
+    };
+    await call('factory_start', { feature: 'demo', source: { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' } });
+    const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
+    await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, [slice('Feature')])));
+    await withRun(ws, 'demo', run => nextSlice(ws, run));
+    write(repo.root, 'a.test.ts', 'y\n');
+    sh(repo.root, 'commit', '-qam', 'change');
+    const checks = await call('factory_checks', {});
+    assert.match(checks, /\nDiff rules skip: .*scope \(tiny test-only diff.* \(factory diff rule\)\).*\. Pass a domain in factory_review_start keep/);
+    assert.match(await call('factory_review_start', { skip: [] }), /\nSkipped by diff rule: .*scope \(tiny test-only diff.* \(factory diff rule\)\)/);
   });
 });

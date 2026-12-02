@@ -4,7 +4,7 @@
  */
 import { git, gitBytes } from './exec.ts';
 import { isRecordSlice } from './deferred.ts';
-import type { Domain, Slice } from './run.ts';
+import { REVIEW_DOMAINS, type Domain, type Slice } from './run.ts';
 import { TEST_PATH } from './test-paths.ts';
 import { changedPaths } from './targeted.ts';
 
@@ -73,18 +73,34 @@ function textOf(bytes: Buffer) {
   }
 }
 
-/** Whether every file of `range` is modified in place and differs only in ASCII whitespace; added, deleted, renamed, mode-changed and binary files do not count. */
-async function whitespaceOnly(root: string, range: string) {
+/**
+ * The text of both sides of each file of `range` when every file is modified in place (no added, deleted, renamed, copied,
+ * mode-changed or binary file); undefined otherwise, and for an empty diff.
+ */
+async function modifiedTexts(root: string, range: string) {
   const raw = (await git(root, 'diff', '--raw', '--no-renames', '--no-ext-diff', '-z', range)).split('\0');
-  let count = 0;
+  const files: { after: string; before: string; path: string }[] = [];
   for (let index = 0; index + 1 < raw.length; index += 2) {
     const [oldMode, newMode, oldBlob, newBlob, status] = (raw[index] ?? '').slice(1).split(' ');
-    if (status !== 'M' || oldMode !== newMode || !(oldMode ?? '').startsWith('100') || oldBlob === undefined || newBlob === undefined) return false;
+    if (status !== 'M' || oldMode !== newMode || !(oldMode ?? '').startsWith('100') || oldBlob === undefined || newBlob === undefined) return undefined;
     const [before, after] = await Promise.all([oldBlob, newBlob].map(async blob => textOf(await gitBytes(root, 'cat-file', 'blob', blob))));
-    if (before === undefined || after === undefined || before.replace(ASCII_WHITESPACE, '') !== after.replace(ASCII_WHITESPACE, '')) return false;
-    count += 1;
+    if (before === undefined || after === undefined) return undefined;
+    files.push({ after, before, path: raw[index + 1] ?? '' });
   }
-  return count > 0;
+  return files.length === 0 ? undefined : files;
+}
+
+/** Whether the whole slice diff `range` adds at most `limit` lines and removes at most `limit` lines. */
+async function withinLines(root: string, range: string, limit: number) {
+  let added = 0;
+  let removed = 0;
+  for (const line of (await git(root, 'diff', '--numstat', '--no-renames', '--no-ext-diff', range)).split('\n')) {
+    if (line === '') continue;
+    const [add, remove] = line.split('\t');
+    added += Number(add);
+    removed += Number(remove);
+  }
+  return added <= limit && removed <= limit;
 }
 
 /** Whether diff rules judge `slice`'s review: a full review of a slice that is not a Record deferred items slice and has no pending fix item and no unresolved item. */
@@ -93,15 +109,29 @@ function diffRulesApply(slice: Slice, targeted: boolean) {
 }
 
 /**
- * Domains the whole slice diff `range` gives nothing to review. Only the first matching diff rule applies. Whitespace-only
- * diff: on a slice with no seams the testing domain is skipped. Returns none when diff rules do not apply to `slice`
+ * The diff rule that matches the whole slice diff `range`, if any, with the domains it skips and the domains it says
+ * review the diff. Only the first matching rule applies. Tiny test-only diff: every changed file is a modified test
+ * file and the diff adds at most 2 and removes at most 2 lines; exactly bug and test-validity review it. Whitespace-only
+ * diff: on a slice with no seams the testing domain is skipped. Matches no rule when diff rules do not apply to `slice`
  * (see `diffRulesApply`); `targeted` says the review is targeted.
  */
-export async function diffSkips(root: string, range: string, slice: Slice, targeted: boolean) {
-  const skips: { domain: Domain; reason: string }[] = [];
-  if (!diffRulesApply(slice, targeted)) return skips;
-  if (slice.seams.length === 0 && (await whitespaceOnly(root, range))) {
-    skips.push({ domain: 'testing', reason: 'whitespace-only diff: every changed file differs only in ASCII whitespace (factory diff rule)' });
+export async function diffRule(root: string, range: string, slice: Slice, targeted: boolean) {
+  const none = { reviewed: [] as Domain[], skips: [] as { domain: Domain; reason: string }[] };
+  if (!diffRulesApply(slice, targeted)) return none;
+  const files = await modifiedTexts(root, range);
+  if (files === undefined) return none;
+  if (files.every(file => TEST_PATH.test(file.path)) && (await withinLines(root, range, 2))) {
+    const reviewed: Domain[] = ['bug', 'test-validity'];
+    const reason = 'tiny test-only diff: only modified test files, at most 2 lines added and 2 removed (factory diff rule)';
+    return { reviewed, skips: REVIEW_DOMAINS.filter(domain => !reviewed.includes(domain)).map(domain => ({ domain, reason })) };
   }
-  return skips;
+  if (slice.seams.length === 0 && files.every(file => file.before.replace(ASCII_WHITESPACE, '') === file.after.replace(ASCII_WHITESPACE, ''))) {
+    return { ...none, skips: [{ domain: 'testing' as Domain, reason: 'whitespace-only diff: every changed file differs only in ASCII whitespace (factory diff rule)' }] };
+  }
+  return none;
+}
+
+/** The domains the matching diff rule skips (see `diffRule`). */
+export async function diffSkips(root: string, range: string, slice: Slice, targeted: boolean) {
+  return (await diffRule(root, range, slice, targeted)).skips;
 }
