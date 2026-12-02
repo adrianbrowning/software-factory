@@ -2,8 +2,9 @@ import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { z } from 'zod';
+import { recordReviewerEnd, recordReviewerStart, runningReviewers } from './reviewer-sessions.ts';
 import { bindRun } from './active-run.ts';
-import { auditChild, IMPLEMENTER, resetAudit, SPAWN_ROLES } from './agents.ts';
+import { auditChild, IMPLEMENTER, resetAudit, REVIEWER, SPAWN_ROLES } from './agents.ts';
 import { CONFIG_PATH, describeModels, loadConfig, requireAvailableModels, requireOrchestrator, type RoleModels, routeSpawn } from './config.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
@@ -309,16 +310,19 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     await pi.setActiveTools([...new Set([...pi.getActiveTools(), ...ORCHESTRATION_TOOLS])]);
     const summary = summarize(ws, run);
     const open = summary.openReview;
+    const openRecord = activeSlice(run)?.review;
+    const running = open === undefined || openRecord === undefined ? [] : runningReviewers(openRecord);
+    const runningText = running.length === 0 ? '' : `; still running in this omp process (do not spawn again): ${running.map(entry => `${entry.domain} (agent ${entry.agentId})`).join(', ')}`;
     const openText =
       open === undefined
         ? ''
-        : `\nOpen review ${open.reviewId}: Data file: ${open.dataFile}; Reference dir: ${open.referenceDir}; Findings dir: ${open.findingsDir}; domains with no submission: ${open.missingDomains.length === 0 ? 'none' : open.missingDomains.join(', ')}; validation submitted: ${open.validated ? 'yes' : 'no'}`;
+        : `\nOpen review ${open.reviewId}: Data file: ${open.dataFile}; Reference dir: ${open.referenceDir}; Findings dir: ${open.findingsDir}; domains with no submission: ${open.missingDomains.length === 0 ? 'none' : open.missingDomains.join(', ')}${runningText}; validation submitted: ${open.validated ? 'yes' : 'no'}`;
     const rounds = sliceRounds(ws, run);
     const active = activeSlice(run);
     const activeRounds = active === undefined || active.roundLimit === rounds ? '' : ` (active slice ${active.id}: ${active.roundLimit})`;
     return reply(
-      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run)}${openText}`,
-      summary,
+      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
+      { ...summary, openReview: open === undefined ? undefined : { ...open, runningReviewers: running } },
     );
   }
 
@@ -784,6 +788,20 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     } finally {
       await trackImplementer(ctx, found, false);
     }
+  });
+  // Records a factory-reviewer child session on the open review at the start of its agent loop, from its task prompt,
+  // and its end at agent_end (unless it continues) or session_shutdown. Outside a factory run it does nothing and never throws.
+  pi.on('before_agent_start', async (event, ctx) => {
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
+    await recordReviewerStart(ctx, event.prompt, await runForCwd(ctx.cwd));
+  });
+  pi.on('agent_end', async (event, ctx) => {
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER || event.willContinue === true) return;
+    await recordReviewerEnd(ctx, await runForCwd(ctx.cwd));
+  });
+  pi.on('session_shutdown', async (_event, ctx) => {
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
+    await recordReviewerEnd(ctx, await runForCwd(ctx.cwd));
   });
   // Notes each unfiltered typecheck run of a factory-implementer session on the active slice, for the Factory-observed
   // typecheck section of its report. Outside a factory run, with no active slice, or for any other session or tool, it

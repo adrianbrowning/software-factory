@@ -190,6 +190,10 @@ export type Unplaced = z.infer<typeof unplacedSchema>;
  */
 const submissionSchema = z.object({ agentId: text, amended: z.boolean().optional(), hash: text });
 
+/** A factory-reviewer session recorded at the start of its agent loop for one domain of the review; `ended` is set at its agent_end or session_shutdown. */
+const reviewerSessionSchema = z.object({ agentId: text, domain: z.enum(REVIEW_DOMAINS), ended: z.boolean(), processId: z.number().int(), sessionId: text });
+export type ReviewerSession = z.infer<typeof reviewerSessionSchema>;
+
 const skippedDomainSchema = z.object({ domain: z.enum(REVIEW_DOMAINS), reason: text.describe('Why the diff needs no review in this domain') });
 export const skippedDomainsSchema = z.array(skippedDomainSchema);
 
@@ -201,6 +205,8 @@ const reviewSchema = z.object({
   id: text,
   /** Changed paths and the new-side line ranges of their hunks; a finding must point inside them. */
   lines: z.record(text, z.array(z.tuple([z.number().int().positive(), z.number().int().positive()]))).default({}),
+  /** Reviewer sessions the hooks recorded for this review; a new review starts with none. */
+  reviewers: z.array(reviewerSessionSchema).default([]),
   sha,
   snapshot: text,
   /** Domains the orchestrator left out for this diff; every other domain must submit. */
