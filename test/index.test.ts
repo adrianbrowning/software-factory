@@ -4,6 +4,7 @@ import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { beforeEach, describe, it, mock } from 'node:test';
+import { z } from 'zod';
 import { type Command, ctx, type Handler, load, loadWithActiveTools, type TestContext } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { redact } from '../src/evidence.ts';
@@ -54,6 +55,17 @@ describe('tool registration', () => {
     const items = (report?.parameters.properties?.behaviors as { items?: { properties?: object; required?: string[] } } | undefined)?.items;
     assert.deepEqual(Object.keys(items?.properties ?? {}).toSorted(), ['behavior', 'red', 'seenRed', 'test']);
     assert.deepEqual(items?.required?.toSorted(), ['behavior', 'seenRed', 'test']);
+  });
+
+  it('advertises the implementer report with no line or checks-form rule, so the tool argument check lets them through to the factory messages', () => {
+    const advertised = z.fromJSONSchema(load().get('factory_implementer_report')?.parameters as never);
+    const ok = { behaviors: [], checks: [], commits: [], open: [] };
+    for (const open of ['a\nb', 'a\u2028b', 'a\u2029b', 'a\u0085b']) assert.ok(advertised.safeParse({ ...ok, open: [open] }).success, JSON.stringify(open));
+    assert.ok(advertised.safeParse({ ...ok, behaviors: [{ behavior: 'b\nc', red: 'r\nr', seenRed: true, test: 't\nt' }], commits: ['a\nb'], fixItems: ['a\nb'] }).success);
+    for (const check of ['pnpm run typecheck', 'pnpm run typecheck → exit 0 (flaky)', '→ exit 0']) assert.ok(advertised.safeParse({ ...ok, checks: [check] }).success, check);
+    assert.ok(!advertised.safeParse({ behaviors: [], commits: [], open: [] }).success);
+    assert.ok(!advertised.safeParse({ ...ok, open: [''] }).success);
+    assert.ok(!advertised.safeParse({ ...ok, open: 'x' }).success);
   });
 
   it('lets only the named agent call each tool', async () => {
