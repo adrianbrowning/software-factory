@@ -42,7 +42,7 @@ When a change alters a default or a branch condition, search the tests for the i
 
 ## Negative type tests
 
-A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Past history: in issue-858 slice 01 a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. This is a reviewer judgement rule; no test enforces it.
+A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Past history: in issue-858 slice 01 a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Non-null assertions in tests
 
@@ -50,13 +50,13 @@ Non-null assertions `!` are allowed in test files under `test/`, for example on 
 
 ## Zod union errors and strictness
 
-In a zod schema in `src/`, a custom `error` function on a `z.union` returns its message text only for the input case the message describes and returns `undefined` for every other case, so zod's default issue still reports a wrong-typed field or an unknown key. A change to a schema's shape does not change its object strictness (`z.object` versus `z.strictObject`) as a side effect. Copy the escalate union in `validationSchema` in `src/review-record.ts`. Past history: in issue-858 slice 01 a union error fired for every `invalid_union` issue, which hid wrong-typed fields and unknown keys behind one message, and the schema switched to `z.strictObject` along the way. This is a reviewer judgement rule; no test enforces it.
+In a zod schema in `src/`, a custom `error` function on a `z.union` returns its message text only for the input case the message describes and returns `undefined` for every other case, so zod's default issue still reports a wrong-typed field or an unknown key. A change to a schema's shape does not change its object strictness (`z.object` versus `z.strictObject`) as a side effect. Copy the escalate union in `validationSchema` in `src/review-record.ts`. Past history: in issue-858 slice 01 a union error fired for every `invalid_union` issue, which hid wrong-typed fields and unknown keys behind one message, and the schema switched to `z.strictObject` along the way. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Permissive tool parameter schemas
 
 When a change touches a zod schema that a tool registers as `parameters` (through `toolRegistrar` in `src/tool-scope.ts`), review the JSON schema that the schema exposes (`z.toJSONSchema`). The omp host refuses arguments that fail the exposed JSON schema with its own generic message, before execute runs. A rule whose error message matters (for example a message that names the finding id) is enforced in execute, by the zod parse, and not in the exposed JSON schema. Advertise a permissive item, and let the zod parse in execute refuse the bad input. Copy `escalateInputSchema` in `src/review-record.ts`, which `validateSchema` in `src/review-tools.ts` advertises. The test 'advertises an escalate item with decision and criterion both optional, so the tool argument check cannot refuse a neither-or-both entry before the factory names the finding' in test/index.test.ts asserts that the advertised escalate item has no anyOf, oneOf or `not`.
 
-Past history: in issue-858 slice 01 the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item. This is a reviewer judgement rule; no test enforces it.
+Past history: in issue-858 slice 01 the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Script env in tests
 
@@ -141,7 +141,7 @@ return reply(`${summary}${unchanged}${flagged}${newChecks}`);
 
 The `factory_checks` handler in `src/index.ts` is the pattern to copy: `unchanged`, `flagged` and `newChecks` are separate consts, each named for its content, and the reply template joins them.
 
-Example (issue-377 retro, past history): the flagged-files text was appended onto `unchanged`, so a const named for "no new commits" held flagged-file text too. It is now the separate `flagged` const. This is a reviewer judgement rule; no test enforces it.
+Example (issue-377 retro, past history): the flagged-files text was appended onto `unchanged`, so a const named for "no new commits" held flagged-file text too. It is now the separate `flagged` const. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Relative paths in agent text
 
@@ -151,7 +151,7 @@ The repository states no supported-platform list. A reviewer or validator does n
 
 Copy `reportFile` in `src/run.ts`: it builds the relative report path with `posix.join`, and `reportPath` joins it to the run dir with the native `join` for file I/O.
 
-Example (issue-788 slice 01, past history): a fix round found `reportFile` built with the native `join`, so the Next line would say `reports\01.md` on Windows. This is a reviewer judgement rule; no test enforces it.
+Example (issue-788 slice 01, past history): a fix round found `reportFile` built with the native `join`, so the Next line would say `reports\01.md` on Windows. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Plugin text cites no plugin-only paths
 
@@ -162,7 +162,7 @@ Write one of these instead:
 - Describe the thing generically, for example "the repository's test helpers".
 - Reach a plugin file through a path the agent is given, for example `<reference dir>/../known-observations.md`.
 
-Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. This is a reviewer judgement rule; no test enforces it.
+Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Test fakes return state
 
@@ -172,7 +172,7 @@ Copy `loadWithActiveTools` in `test/extension.ts`: it returns `activeTools`, and
 
 Example (issue-770 slice 01, past history): the fake's getActiveTools was exposed through a mutable `probe` out-parameter that the test read with `?? []`, and an unused `activated` array was left in `resumeSetup`.
 
-The rule covers state a new or changed fake exposes. The existing recording options of `load` and `loadWithActiveTools` (activated, sent, sentOptions, handlers, commands) are not migrated. This is a reviewer judgement rule; no test enforces it.
+The rule covers state a new or changed fake exposes. The existing recording options of `load` and `loadWithActiveTools` (activated, sent, sentOptions, handlers, commands) are not migrated. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Error-text assertions in tests
 
@@ -182,7 +182,7 @@ Copy the test 'rejects a withRun mutation that leaves an invalid value and keeps
 
 Example (issue-735 slice 01, past history): `includes('id')` also matched 'invalid' in the `saveRun` message prefix 'Refusing to save invalid factory state', so the assertion passed whatever the cause.
 
-This is a reviewer judgement rule; no test enforces it.
+`checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Object-literal type assertions
 
@@ -198,4 +198,4 @@ Every `git switch` in `src/` goes through `switchCheckout` in `src/repo.ts`, whi
 
 Two automated checkouts are outside the rule: `gh stack checkout` in `readStack` (`src/submit.ts`) and `git rebase --onto` in `restack` (`src/review.ts`). Neither is a git switch that takes these options: gh stack runs its own checkout, and rebase checks out the branch itself.
 
-This is a reviewer judgement rule; no test enforces it.
+`checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.

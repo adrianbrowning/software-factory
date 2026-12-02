@@ -40,7 +40,8 @@ export function loadWithActiveTools({ activated = [], commands = new Map(), hand
       commands.set(name, command);
     },
     registerTool(tool: Registered) {
-      tools.set(tool.name, tool);
+      const execute = tool.execute;
+      tools.set(tool.name, { ...tool, execute: (id, args, ...rest) => execute(id, checkToolArguments(tool.name, tool.parameters, args), ...rest) });
     },
     setActiveTools: async (names: string[]) => {
       active = names;

@@ -70,7 +70,13 @@ describe('tool registration', () => {
 
   it('lets only the named agent call each tool', async () => {
     const tools = load();
-    const call = (name: string, caller: TestContext) => tools.get(name)?.execute('id', {}, undefined, undefined, caller);
+    const valid: Record<string, unknown> = {
+      factory_checks: {},
+      factory_implementer_report: { behaviors: [], checks: [], commits: [], open: [] },
+      factory_review_submit: { domain: 'bug', findings: [], reviewId: 'r1' },
+      factory_review_validate: { dropped: [], downgrade: [], escalate: [], fixWarnings: [], keep: [], reviewId: 'r1' },
+    };
+    const call = (name: string, caller: TestContext) => tools.get(name)?.execute('id', valid[name], undefined, undefined, caller);
     await assert.rejects(call('factory_review_submit', ctx('sub', 'factory-implementer')) ?? Promise.resolve(), /Only the factory-reviewer agent/);
     await assert.rejects(call('factory_review_validate', ctx('sub', 'factory-reviewer')) ?? Promise.resolve(), /Only the factory-review-validator agent/);
     await assert.rejects(call('factory_checks', ctx('sub', 'factory-implementer')) ?? Promise.resolve(), /Only the main agent/);

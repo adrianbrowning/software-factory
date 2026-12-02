@@ -464,10 +464,10 @@ describe('factory_start related issue hardening', () => {
     const { call } = session(repo.root);
     const outcome = (source: unknown) => call('factory_start', { feature: 'demo', source }).catch(error => String(error));
     const refs = (count: number) => Array.from({ length: count }, (_, i) => String(i + 2));
-    assert.match(await outcome({ kind: 'github', ref: '1', related: refs(21) }), /too[ _]big|at most 20|<=\s*20|maximum/i);
-    assert.match(await outcome({ kind: 'file', ref: 'ticket.md', related: ['2'] }), /`related` is only for github sources/);
-    assert.match(await outcome({ ...SOURCE, kind: 'text', related: [{ ref: '9', title: 'x' }] }), /`related` is only for github sources/);
-    assert.match(await outcome({ ...SOURCE, kind: 'jira', related: [{ ref: '9', title: 'x' }] }), /`related` is only for github sources/);
+    assert.match(await outcome({ kind: 'github', ref: '1', related: refs(21) }), /^Error: Validation failed for tool "factory_start":[\s\S]*source/);
+    assert.match(await outcome({ kind: 'file', ref: 'ticket.md', related: ['2'] }), /^Error: Validation failed for tool "factory_start":[\s\S]*source/);
+    assert.match(await outcome({ ...SOURCE, kind: 'text', related: [{ ref: '9', title: 'x' }] }), /^Error: Validation failed for tool "factory_start":[\s\S]*source/);
+    assert.match(await outcome({ ...SOURCE, kind: 'jira', related: [{ ref: '9', title: 'x' }] }), /^Error: Validation failed for tool "factory_start":[\s\S]*source/);
     assert.match(await outcome({ kind: 'github', ref: '1', related: refs(20) }), /Run \\"demo\\"/);
   });
 });
