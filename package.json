@@ -17,11 +17,11 @@
     "node": ">=24"
   },
   "dependencies": {
+    "typescript": "^5.9.3",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@oh-my-pi/pi-coding-agent": "18.12.3",
-    "@types/node": "^26.6.3",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.3"
   }
 }

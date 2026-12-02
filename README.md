@@ -725,6 +725,8 @@ The factory only warns and does not reload the code. When it detects another loa
 `agents/` files that differ from the files it compares them with, the `factory_start` and `factory_review_start`
 replies carry a `Warning:` line and the run records a `warning` event; an identical warning is not shown or recorded
 again once an earlier `warning` event holds the list of slices not done yet (or when no slice is left to name). A
-warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. An
+warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. A
+`src/` `.ts` file that parses with no syntax error, and whose loaded copy and compared copy differ only in comments or
+indentation, does not warn (a `.ts` file with a syntax error is compared by raw content). An
 interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.

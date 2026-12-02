@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { codeHashes } from './code-form.ts';
 import { addEvent, type Run } from './run.ts';
 
 /** The checkout omp loaded this extension from, taken from this module's own location. */
@@ -11,11 +12,12 @@ export const LOADED_PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)
 /** The directories whose code omp loads once: tools and gates in src/, agent definitions in agents/. Skills and review references are read from disk each time. */
 const LOADED_DIRS = ['src', 'agents'];
 
-export type LoadedPlugin = { hashes: Record<string, string>; root: string };
+/** The plugin as omp loaded it: the checkout and the bytes of each file under src/ and agents/, keyed by path relative to the root. Bytes, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
+export type LoadedPlugin = { files: Record<string, Uint8Array>; root: string };
 
-/** A content hash per file under src/ and agents/ of `root`, keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. */
-export function pluginHashes(root: string) {
-  const hashes: Record<string, string> = {};
+/** The bytes of each file under src/ and agents/ of `root`, keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
+export function readPlugin(root: string): LoadedPlugin {
+  const files: Record<string, Uint8Array> = {};
   for (const dir of LOADED_DIRS) {
     let entries;
     try {
@@ -26,14 +28,14 @@ export function pluginHashes(root: string) {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const file = join(entry.parentPath, entry.name);
-      hashes[relative(root, file).split(sep).join('/')] = createHash('sha256').update(readFileSync(file)).digest('hex');
+      files[relative(root, file).split(sep).join('/')] = readFileSync(file);
     }
   }
-  return hashes;
+  return { files, root };
 }
 
-/** The plugin as it was when this module loaded: the checkout and its per-file hashes, which later tool calls compare against. */
-const INITIAL_LOADED_PLUGIN: LoadedPlugin = { hashes: pluginHashes(LOADED_PLUGIN_ROOT), root: LOADED_PLUGIN_ROOT };
+/** The plugin as it was when this module loaded, which later tool calls compare against. */
+const INITIAL_LOADED_PLUGIN: LoadedPlugin = readPlugin(LOADED_PLUGIN_ROOT);
 let loadedPlugin = INITIAL_LOADED_PLUGIN;
 /** Test-only: replaces the loaded plugin that tool calls compare against; no argument restores the one taken at module load. */
 export function setLoadedPlugin(plugin: LoadedPlugin = INITIAL_LOADED_PLUGIN) {
@@ -59,10 +61,10 @@ function changedSince(root: string, base: string) {
   }
 }
 
-/** The content hash of `path` at commit `base`, or undefined when the file is absent there. */
-function hashAtBase(root: string, base: string, path: string) {
+/** The bytes of `path` at commit `base`, or undefined when the file is absent there. */
+function sourceAtBase(root: string, base: string, path: string) {
   try {
-    return createHash('sha256').update(execFileSync('git', ['show', `${base}:${path}`], { cwd: root, maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] })).digest('hex');
+    return execFileSync('git', ['show', `${base}:${path}`], { cwd: root, maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     return undefined;
   }
@@ -99,7 +101,9 @@ function isPluginRepo(root: string) {
 /**
  * The warning for a run whose repository is the software-factory plugin, or undefined when there is nothing to warn about:
  * omp loaded the plugin from another checkout, or from this one while src/ or agents/ files differ from the loaded
- * content, comparing each file with the loaded content: a file the commits from `base` to HEAD changed is compared as it was
+ * content, comparing each file with the loaded content by compare hash (see codeHashes: a src/ `.ts` file that parses
+ * with no syntax error and differs only in comments or indentation counts as unchanged; a `.ts` file with a syntax error
+ * is compared by raw content). A file the commits from `base` to HEAD changed is compared as it was
  * at `base` (absent there counts as absent), any other file as it is on disk (every file is compared on disk when `base` is
  * undefined or does not resolve). It never refuses:
  * callers add it to a reply and a run event.
@@ -109,16 +113,22 @@ export function selfHostWarning(repoRoot: string, loaded: LoadedPlugin = loadedP
   if (real(repoRoot) !== real(loaded.root)) {
     return `This run's repository ${repoRoot} is the software-factory plugin, but omp loaded the plugin from ${loaded.root}. The run's gates, agents and references come from the loaded checkout, not from the code the run changes.`;
   }
-  const now = pluginHashes(loaded.root);
+  const nowFiles = readPlugin(loaded.root).files;
   const resolved = base === undefined ? undefined : resolveCommit(repoRoot, base);
-  const files = resolved === undefined ? undefined : changedSince(repoRoot, resolved);
-  const own = resolved === undefined || files === undefined ? undefined : { commit: resolved, files };
+  const changed = resolved === undefined ? undefined : changedSince(repoRoot, resolved);
+  const own = resolved === undefined || changed === undefined ? undefined : { commit: resolved, files: changed };
   const ownLoaded = [...own?.files ?? []].filter(file => LOADED_DIRS.some(dir => file.startsWith(`${dir}/`)));
-  const expectedHash = own === undefined
-    ? (file: string) => now[file]
-    : (file: string) => own.files.has(file) ? hashAtBase(repoRoot, own.commit, file) : now[file];
-  const all = [...new Set([...Object.keys(now), ...Object.keys(loaded.hashes), ...ownLoaded])]
-    .filter(file => expectedHash(file) !== loaded.hashes[file])
+  const expectedFiles: Record<string, Uint8Array> = { ...nowFiles };
+  for (const file of ownLoaded) {
+    const source = sourceAtBase(repoRoot, own!.commit, file);
+    if (source === undefined) delete expectedFiles[file];
+    else expectedFiles[file] = source;
+  }
+  const toList = (files: Record<string, Uint8Array>) => Object.entries(files).map(([path, content]) => ({ path, content }));
+  const expectedHashes = codeHashes(toList(expectedFiles));
+  const loadedHashes = codeHashes(toList(loaded.files));
+  const all = [...new Set([...Object.keys(expectedHashes), ...Object.keys(loadedHashes)])]
+    .filter(file => expectedHashes[file] !== loadedHashes[file])
     .sort();
   if (all.length === 0) return undefined;
   const vsBase = own === undefined ? [] : all.filter(file => own.files.has(file));
