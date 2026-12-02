@@ -55,7 +55,7 @@ import { renderFinding } from './finding-text.ts';
 import { domainFile, escalatedDecision, findingRecord, keptFindings, readRecorded, recordedFindings, sha256, targetingAfter, type Validation, validationFile, validationSchema } from './review-record.ts';
 import { fixAfterGreen } from './observations.ts';
 import { collectObservations, placeDefaults } from './place.ts';
-import { committedContent, diffSkips, pathSkips } from './domain-skips.ts';
+import { committedContent, diffRule, diffSkips, pathSkips } from './domain-skips.ts';
 import { changedLines, changedPaths, refusedObservations, renderChangedLines, targetedReview } from './targeted.ts';
 import { clearReport, remapReportShas, reportListsCommit, storedBehaviors, storedReport, unaccountedFixItems } from './report.ts';
 import { head, ownCommits, porcelain, requireOnBranchClean, snapshot } from './repo.ts';
@@ -281,8 +281,8 @@ async function passChecks(ws: Workspace, run: Run, slice: Slice, sha: string, re
   // The orchestrator picks the review domains from these changed files and the path skips startReview applies.
   const range = `${slice.parentBranch}...HEAD`;
   const changed = (await git(ws.root, 'diff', '--stat', range)).trimEnd();
-  const pathSkipped = await pathSkips(await changedPaths(ws.root, range), committedContent(ws.root, range, sha));
   const diffSkipped = await diffSkips(ws.root, range, slice, slice.targeting !== undefined);
+  const pathSkipped = (await pathSkips(await changedPaths(ws.root, range), committedContent(ws.root, range, sha))).filter(entry => !diffSkipped.some(skip => skip.domain === entry.domain));
   return { changed, diffSkipped, firstAttemptLogs: logs.map(log => join(runDir(ws, run.feature), log)), givenBack, passed: true as const, pathSkipped, reused, sha, summary: results };
 }
 
@@ -299,11 +299,12 @@ function fullAfterTargetedSection(targetedGreen: { id: string } | undefined, ski
 /**
  * Opens a review of the slice diff. Domains the changed paths rule out are skipped by the factory unless `keep`
  * names them. The factory also skips domains by diff rules, decided from the content of the whole slice diff
- * (a whitespace-only diff of a slice with no seams skips testing); `keep` reviews such a domain after all, and the
+ * (a whitespace-only diff of a slice with no seams skips testing; a tiny test-only diff skips every domain but bug and
+ * test-validity, and `skip` cannot drop those two); `keep` reviews such a domain after all, and the
  * `factory_checks` reply names them on its `Diff rules skip` line. Diff rules apply only to a full review of a slice
  * that is not a Record deferred items slice and has no pending fix item and no unresolved item. `skip` leaves out
  * further domains the diff gives nothing to review, each with a reason. The required
- * domains always run, except in the full review after a targeted green review of the same commit: it leaves out
+ * domains always run unless a diff rule drops them, except in the full review after a targeted green review of the same commit: it leaves out
  * every domain that review ran, required ones included, and when none is left opens no review (the reply has
  * `standing: true`, `fullGreen` is set and the targeted green review stands as the full review; no domain is left
  * when each ran in that review or was skipped by path rules, diff rules or the orchestrator). That limit holds only after a
@@ -335,12 +336,13 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const record = isRecordSlice(slice);
   // A Record slice's light review is exactly bug, scope and comments: its seams (a resliced child may carry some) do not bring testing back, and none of the three can be skipped.
   const required: Domain[] = record ? [...REQUIRED_REVIEW_DOMAINS, 'comments'] : [...REQUIRED_REVIEW_DOMAINS, ...(slice.seams.length > 0 ? (['testing'] as const) : [])];
-  const refused = skippedNames.filter(domain => required.includes(domain));
+  const range = `${slice.parentBranch}...HEAD`;
+  const rule = await diffRule(ws.root, range, slice, targeting !== undefined);
+  const refused = skippedNames.filter(domain => required.includes(domain) || rule.reviewed.includes(domain));
   if (refused.length > 0) throw new Error(`These domains always review this slice: ${refused.join(', ')}.`);
   if (new Set(skippedNames).size !== skippedNames.length) throw new Error('A skipped domain appears twice.');
   const both = kept.filter(domain => skippedNames.includes(domain));
   if (both.length > 0) throw new Error(`A domain cannot be both skipped and kept: ${both.join(', ')}.`);
-  const range = `${slice.parentBranch}...HEAD`;
   const diff = await git(ws.root, '-c', 'core.quotePath=false', 'diff', '--no-ext-diff', range);
   if (diff.trim() === '') throw new Error(`No changes in ${range}; the implementer committed nothing.`);
   const files = await changedPaths(ws.root, range);
@@ -362,11 +364,9 @@ export async function startReview(ws: Workspace, run: Run, skip: unknown = [], k
   const afterTargeted = targetedGreen === undefined ? [] : reviewDomains(targetedGreen.skipped).filter(domain => !lightBase.some(entry => entry.domain === domain)).map(domain => ({ domain, reason: `Ran in targeted green review ${targetedGreen.id} on this commit` }));
   const light = [...lightBase, ...afterTargeted];
   const lightNames = light.map(entry => entry.domain);
+  const byDiff = rule.skips.filter(entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain));
   const byPath = (targeting !== undefined ? [] : await pathSkips(files, committedContent(ws.root, range, checked.sha))).filter(
-    entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
-  );
-  const byDiff = (await diffSkips(ws.root, range, slice, targeting !== undefined)).filter(
-    entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain),
+    entry => !kept.includes(entry.domain) && !skippedNames.includes(entry.domain) && !lightNames.includes(entry.domain) && !rule.skips.some(skip => skip.domain === entry.domain),
   );
   const skipped = [...byPath, ...byDiff, ...chosen.filter(entry => !lightNames.includes(entry.domain)), ...light];
   const { section: targetedSection, targeted } = targeting === undefined ? { section: fullAfterTargetedSection(targetedGreen, skipped), targeted: undefined } : await targetedReview(ws, targeting, checked.sha, slice.fullGreen === true);
