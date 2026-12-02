@@ -557,9 +557,10 @@ function isTestCallStatement(node: ts.Node): boolean {
 export function testLayoutProblems(files: { name: string; source: string }[]): string[] {
   return files.flatMap(({ name, source }) => {
     const sf = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
-    const lines = source.split('\n');
+    const starts = sf.getLineStarts();
+    const lines = starts.map((start, i) => source.slice(start, starts[i + 1] ?? source.length).replace(/[\r\n\u2028\u2029]+$/, ''));
     const found: { line: number; order: number; message: string }[] = [];
-    const indent = (line: number) => /^[ \t]*/.exec(lines[line] ?? '')![0];
+    const indent = (line: number) => /^[^\S\r\n]*/.exec(lines[line] ?? '')![0];
     const visit = (node: ts.Node) => {
       const kids = node.getChildren(sf);
       const open: ts.Node[] = [];
@@ -608,6 +609,13 @@ describe('testLayoutProblems', () => {
     assert.deepEqual(one('f(\n  1,\n );'), ['test/a.test.ts:3: closing ) is indented 1, but the line of its opening ( is indented 0']);
     assert.deepEqual(one('const a = [\n  1,\n ];'), ['test/a.test.ts:3: closing ] is indented 1, but the line of its opening [ is indented 0']);
     assert.deepEqual(one(' \tf(\n  1,\n  );'), ['test/a.test.ts:3: closing ) is indented 2, but the line of its opening ( is indented 2']);
+  });
+
+  it('counts every leading whitespace character other than a line break, such as a no-break space', () => {
+    assert.deepEqual(one("it('a', () => {\n\u00a0 x();\n\u00a0});"), ['test/a.test.ts:3: closing } is indented 1, but the line of its opening { is indented 0']);
+    assert.deepEqual(one("\u00a0it('a', () => {\n\u00a0 x();\n});"), ['test/a.test.ts:3: closing } is indented 0, but the line of its opening { is indented 1']);
+    assert.deepEqual(one("\u00a0it('a', () => {\n\u00a0 x();\n\u00a0});"), []);
+    assert.deepEqual(one("it('a', () => {\n  x();\u2028 });"), ['test/a.test.ts:3: closing } is indented 1, but the line of its opening { is indented 0']);
   });
 
   it('ignores closers that do not start their line, one-line pairs, template spans and bracket text in strings and comments', () => {
