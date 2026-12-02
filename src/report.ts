@@ -13,34 +13,51 @@ import { activeSlice, needsFullReview, addEvent, greenCommit, reportPath, review
 
 // Guards only items sent through the factory_implementer_report tool: each item is one line (no \r, \n, U+2028, U+2029 or U+0085),
 // so it cannot add lines that read as factory output in the factory_checks reply. A reports/<slice>.md written directly is not checked.
+// The tool advertises `implementerReportInputSchema`, which leaves out this line rule and the checks form so omp's argument check
+// lets such input through; `execute` parses with `implementerReportSchema`, which refuses it with the factory's own messages.
 const reportItem = z.string().min(1).regex(/^[^\r\n\u2028\u2029\u0085]+$/, 'one line per item');
+const inputItem = z.string().min(1);
 
 const checkLine = z.string().regex(/^[^\r\n\u2028\u2029\u0085]+ → exit \d+$/, 'expected `<command> → exit <code>`, for example `pnpm run typecheck → exit 0`');
 
-const behaviorSchema = z
-  .object({
-    test: reportItem.describe('The test name'),
-    behavior: reportItem.describe('The behavior the test proves'),
+function behaviorShape<I extends z.ZodString>(item: I) {
+  return {
+    test: item.describe('The test name'),
+    behavior: item.describe('The behavior the test proves'),
     seenRed: z.boolean().describe('Whether you watched this test fail before its code existed; false when you never saw it fail'),
-    red: reportItem.optional().describe('One line: the failing run you observed. Required when seenRed is true; omit when seenRed is false'),
-  })
+    red: item.optional().describe('One line: the failing run you observed. Required when seenRed is true; omit when seenRed is false'),
+  };
+}
+
+const behaviorSchema = z
+  .object(behaviorShape(reportItem))
   .superRefine((entry, ctx) => {
     if (entry.seenRed && entry.red === undefined) ctx.addIssue({ code: 'custom', message: 'red is required when seenRed is true', path: ['red'] });
     if (!entry.seenRed && entry.red !== undefined) ctx.addIssue({ code: 'custom', message: 'omit red when seenRed is false', path: ['red'] });
   });
 
+const behaviorsDescription = 'Each test, the behavior it proves, and whether you saw it fail first; an empty list is accepted in fix mode, for a slice without test seams, or when Open names a stop report (NEEDS SEAM, SLICE TOO BIG, MISSING DEPENDENCY); a build-mode report for a slice with seams is refused with an empty list';
+const commitsDescription = 'Each commit you made, as `<short sha> <subject>`; empty when you made none';
+const checksDescription = 'One `<command> → exit <code>` line per check command you ran (its last run, with the exit code you read), for example `pnpm run typecheck → exit 0`; empty when you ran none. The factory shows these lines and does not verify them';
+const fixItemsDescription = 'Required in fix mode with at least one item: each id from the fix file\'s "## Fix items", exactly as listed, with `fixed in <sha>`, `already fixed`, or `not a defect: <why>`. A line may also name an observation of the slice that is still unplaced (its id, or `<review>:<id>` when two reviews kept the same id, at the start of the line) with `fixed in <sha>` for a commit of the slice: the factory then records that observation as fixed, adds it to this round\'s fix items, and the next review\'s scope reviewer gives it a verdict; it is recorded as fixed but added to no fix item only when the slice is in phase ready, no full review is needed (its last green was full, or a full green still stands after a targeted one), and the slice branch tip is still the green commit; after a targeted green that still needs a full review, or once the branch has moved past the green commit, the fix item is added. In build mode, optional and accepted only on a slice with carried keys, each line `<carried key> fixed in <sha>` for a commit of the slice; otherwise leave it out';
+const openDescription = 'Anything unfinished, any stop report (NEEDS SEAM, SLICE TOO BIG, MISSING DEPENDENCY), and any question about a change to a shared helper outside the ticket (code that callers outside the ticket use) that you left out of the commit; empty when nothing is open';
+
+function reportFields<I extends z.ZodString, B extends z.ZodType, C extends z.ZodType>(item: I, behavior: B, check: C) {
+  return {
+    behaviors: z.array(behavior).describe(behaviorsDescription),
+    checks: z.array(check).describe(checksDescription),
+    commits: z.array(item).describe(commitsDescription),
+    fixItems: z.array(item).optional().describe(fixItemsDescription),
+    open: z.array(item).describe(openDescription),
+  };
+}
+
 /** The implementer's final report. The factory keeps it, so a follow-up turn (an advisor note) cannot lose it. */
-export const implementerReportSchema = z.object({
-  behaviors: z.array(behaviorSchema).describe('Each test, the behavior it proves, and whether you saw it fail first; an empty list is accepted in fix mode, for a slice without test seams, or when Open names a stop report (NEEDS SEAM, SLICE TOO BIG, MISSING DEPENDENCY); a build-mode report for a slice with seams is refused with an empty list'),
-  commits: z.array(reportItem).describe('Each commit you made, as `<short sha> <subject>`; empty when you made none'),
-  checks: z.array(checkLine).describe('One `<command> → exit <code>` line per check command you ran (its last run, with the exit code you read), for example `pnpm run typecheck → exit 0`; empty when you ran none. The factory shows these lines and does not verify them'),
-  fixItems: z
-    .array(reportItem)
-    .optional()
-    .describe('Required in fix mode with at least one item: each id from the fix file\'s "## Fix items", exactly as listed, with `fixed in <sha>`, `already fixed`, or `not a defect: <why>`. A line may also name an observation of the slice that is still unplaced (its id, or `<review>:<id>` when two reviews kept the same id, at the start of the line) with `fixed in <sha>` for a commit of the slice: the factory then records that observation as fixed, adds it to this round\'s fix items, and the next review\'s scope reviewer gives it a verdict; it is recorded as fixed but added to no fix item only when the slice is in phase ready, no full review is needed (its last green was full, or a full green still stands after a targeted one), and the slice branch tip is still the green commit; after a targeted green that still needs a full review, or once the branch has moved past the green commit, the fix item is added. In build mode, optional and accepted only on a slice with carried keys, each line `<carried key> fixed in <sha>` for a commit of the slice; otherwise leave it out'),
-  open: z.array(reportItem).describe('Anything unfinished, any stop report (NEEDS SEAM, SLICE TOO BIG, MISSING DEPENDENCY), and any question about a change to a shared helper outside the ticket (code that callers outside the ticket use) that you left out of the commit; empty when nothing is open'),
-});
+export const implementerReportSchema = z.object(reportFields(reportItem, behaviorSchema, checkLine));
 export type ImplementerReport = z.infer<typeof implementerReportSchema>;
+
+/** The report as the factory_implementer_report tool advertises it: no one-line rule and no checks form, so the tool argument check cannot refuse them before the factory's own messages; `execute` parses with `implementerReportSchema`. */
+export const implementerReportInputSchema = z.object(reportFields(inputItem, z.object(behaviorShape(inputItem)), z.string()));
 
 function renderBehavior({ test, behavior, red }: z.infer<typeof behaviorSchema>) {
   return `${test} → ${behavior} (seen red: ${red === undefined ? 'no' : `yes — ${red}`})`;

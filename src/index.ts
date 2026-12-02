@@ -35,7 +35,7 @@ import {
   type Workspace,
 } from './run.ts';
 import { missingTypecheckLine, observeTypecheck } from './typecheck.ts';
-import { implementerReportSchema, startImplementerSession, submitImplementerReport } from './report.ts';
+import { implementerReportInputSchema, implementerReportSchema, startImplementerSession, submitImplementerReport } from './report.ts';
 import { boundAt, cachedRoot, NO_ACTIVE_RUN, resetRoots, type RootEntry, toolRegistrar } from './tool-scope.ts';
 import { submitHeadless } from './headless-submit.ts';
 import { submitStack } from './submit.ts';
@@ -508,9 +508,9 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       'Submit your final report for the active slice: commits, checks (one `<command> → exit <code>` line per check command you ran), fix file items (required in fix mode; in build mode only `<carried key> fixed in <sha>` lines, on a slice with carried keys), behaviors, and open items, one line per item. Call it before your final message, and again after every follow-up turn; each call replaces the stored report. The orchestrator reads the stored report file, which the factory_next and factory_checks replies name.',
     label: 'Factory: implementer report',
     name: 'factory_implementer_report',
-    schema: implementerReportSchema,
+    schema: implementerReportInputSchema,
     async run(params, { feature, ws }) {
-      const result = await withRun(ws, feature, run => submitImplementerReport(ws, run, params));
+      const result = await withRun(ws, feature, run => submitImplementerReport(ws, run, implementerReportSchema.parse(params)));
       const recorded = result.fixed.length === 0 ? '' : result.afterGreen
         ? `\nRecorded as fixed in the ledger: ${result.fixed.join(', ')}. No fix item was added because the slice's review is green.`
         : `\nRecorded as fixed in the ledger and added to this round's fix items for the next review's verdict: ${result.fixed.join(', ')}.`;
