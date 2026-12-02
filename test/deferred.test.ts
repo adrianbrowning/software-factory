@@ -93,12 +93,13 @@ describe('deferred item from a finding names symbol, location at filing time and
   it('file: factory_defer queues an item with the same symbol, location and commit lines', async () => {
     using repo = tempRepo('factory-defer-', CHECKS_OK);
     const { call, ws } = await sinkRun(repo.root, { kind: 'file' });
-    await call('factory_defer', { observations: ['thermo-naming'] });
+    await call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] });
     const run = readRun(ws, 'demo');
     const sha = run.slices[0]?.review?.sha ?? assert.fail('no review');
     const body = run.deferred[0]?.body ?? '';
     symbolic(body, sha, 'naming');
     assert.ok(body.startsWith(`Run: demo\nSlice: 01 "Feature"\nReview: ${run.deferred[0]?.review}\nCategory: naming\nReviewed commit: ${sha}\n${NOTE}\n\n`));
+    assert.match(run.deferred[1]?.body ?? '', /\nReview: [^\n]+\nCategory: style\nReviewed commit: /);
   });
 
   it('factory_place defer files the same lines, with the commit of the review that kept the observation', async () => {
