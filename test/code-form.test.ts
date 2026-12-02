@@ -239,5 +239,20 @@ describe('codeHashes', () => {
       assert.notEqual(importer("import { a } from './a.ts';\nexport const x = a;", moved), importer("import { a } from './u.ts';\nexport const x = a;", moved));
       assert.notEqual(importer("import './t.ts';"), importer("import './u.ts';"));
     });
+
+    it('gives the same hash for functions, classes, types and a default export imported through a re-export or from the declaring module', () => {
+      const d = { 'src/d.ts': 'export function f() {}\nexport class C {}\nexport type Ty = number;\nexport default 1;' };
+      const w = { ...d, 'src/w.ts': "export { f, C, Ty } from './d.ts';\nexport { default as dflt } from './d.ts';" };
+      const body = (from: string, dflt: string) => `import { f, C } from '${from}';\nimport type { Ty } from '${from}';\n${dflt}\nexport const x = [f, C, dv] as unknown as Ty;`;
+      assert.equal(
+        importer(body('./w.ts', "import { dflt as dv } from './w.ts';"), w),
+        importer(body('./d.ts', "import dv from './d.ts';"), w),
+      );
+    });
+
+    it('tells apart an `import type` from an `import` of the same name', () => {
+      const d = { 'src/d.ts': 'export type Ty = number;' };
+      assert.notEqual(importer("import type { Ty } from './d.ts';\nexport const x: Ty = 1;", d), importer("import { Ty } from './d.ts';\nexport const x: Ty = 1;", d));
+    });
   });
 });

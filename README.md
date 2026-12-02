@@ -727,7 +727,7 @@ replies carry a `Warning:` line and the run records a `warning` event; an identi
 again once an earlier `warning` event holds the list of slices not done yet (or when no slice is left to name). A
 warning first recorded before the plan has no slice list, so it is shown and recorded once more when slices exist. A
 `src/` `.ts` file that parses with no syntax error, and whose loaded copy and compared copy differ only in comments or
-indentation, or only in prose strings (string or template text that holds a space, outside module specifiers, property
+indentation, or only in prose strings (string or template text that holds a space, outside the module specifiers of `export * from` and `import()`, property
 names, element access arguments, comparison operands and `case` labels), does not warn (a `.ts` file with a syntax error
 is compared by raw content). An import move does not warn either: importing a name from its declaring module instead of
 through a re-export, merging or reordering imports, and removing an `export { ... } from` re-export. Moving a

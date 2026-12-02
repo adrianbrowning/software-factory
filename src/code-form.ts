@@ -129,7 +129,7 @@ function externalStars(tree: Tree, path: string, seen = new Set<string>(), found
   return found;
 }
 
-/** Each name the src/ module at `path` exports: declared, re-exported by name, or reached through `export * from` (never `default`, never a name an explicit export shadows). */
+/** Each name the src/ module at `path` exports: declared, re-exported by name, or reached through `export * from` (a module's own `default` export is included; `default` is never taken from an `export * from` target, and a name an explicit export shadows is listed once). */
 function exportNames(tree: Tree, path: string, seen = new Set<string>(), names = new Set<string>()) {
   if (seen.has(path)) return names;
   seen.add(path);
@@ -213,7 +213,7 @@ function printedHash(tree: Tree, path: string, content: Uint8Array) {
 /** The text printed for every prose literal. A kept-position literal can hold the same text, but it sits in a different position, so the printed structure still tells the two apart. */
 const PROSE = ' ';
 
-/** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. */
+/** A transformer that replaces the text of each prose literal (a string, no-substitution template, or template head, middle or tail holding a space) outside the positions whose text is code. It also removes each import declaration and each `export { ... } from` declaration (`importEntries` holds their information instead). */
 function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeScript.SourceFile> {
   const comparisons = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
   /** True when the literal's text is code: a module specifier, property name, element access argument, comparison operand or case label. */
@@ -253,7 +253,7 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
  * The compare hash per path for the files of one tree. A `.ts` file under src/ that is valid UTF-8 and parses with no syntax error is hashed
  * from its printed form without comments, so a change only to comments or indentation keeps the hash. The text of a string literal,
  * no-substitution template literal, or template head, middle or tail that holds a space is left out of that form, so a change only
- * in prose strings keeps the hash too; the text stays in a module specifier (import or export declaration, `import()`), a property
+ * in prose strings keeps the hash too; the text stays in the module specifier of an `export * from` or `export * as` declaration and of an `import()` call (import declarations and `export { ... } from` declarations are left out of the printed form, and their specifiers are kept through the import entries below), a property
  * name, an element access argument, an operand of `===`, `!==`, `==` or `!=`, and a `case` label, and a literal text with no space
  * keeps its text. A module's import declarations and `export { ... } from` declarations are left out of that form; the hash holds
  * instead the sorted list of its imports, each as the local name, the src/ path of the module that declares the imported name and
