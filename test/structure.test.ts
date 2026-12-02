@@ -626,6 +626,9 @@ describe('testLayoutProblems', () => {
     assert.deepEqual(one("t.test('a', f);\nt.test('b', g);"), []);
     assert.deepEqual(one("describe('d', () => {\n  it('a', f);\n\n  it('b', g);\n});"), []);
     assert.deepEqual(one("describe('d', () => {\n  it('a', f);\n  it('b', g);\n});"), ['test/a.test.ts:3: no blank line between this call and the it, test or describe call above it']);
+    assert.deepEqual(one("it('a', () => {\n  x();\n});\nit('b', g);"), ['test/a.test.ts:4: no blank line between this call and the it, test or describe call above it']);
+    assert.deepEqual(one("it('a', () => {\n  x();\n});\n\nit('b', g);"), []);
+    assert.deepEqual(one("it('a', f);\n  \nit('b', g);"), []);
   });
 
   it('names each file and orders problems by file then line', () => {
@@ -636,6 +639,13 @@ describe('testLayoutProblems', () => {
       'test/a.test.ts:2: no blank line between this call and the it, test or describe call above it',
       'test/a.test.ts:3: no blank line between this call and the it, test or describe call above it',
       'test/b.test.ts:2: no blank line between this call and the it, test or describe call above it',
+    ]);
+  });
+
+  it('orders a closer slip after the earlier-line blank-line slip the walk finds later', () => {
+    assert.deepEqual(one("describe('d', () => {\n  it('a', f);\n  it('b', g);\n });"), [
+      'test/a.test.ts:3: no blank line between this call and the it, test or describe call above it',
+      'test/a.test.ts:4: closing } is indented 1, but the line of its opening { is indented 0',
     ]);
   });
 });
