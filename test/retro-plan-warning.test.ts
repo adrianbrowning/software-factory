@@ -86,7 +86,11 @@ describe('factory_plan retro warning', () => {
       assert.ok(!reply.includes('Warning:'), reply);
       const dialog = confirms.at(-1) ?? '';
       assert.ok(!dialog.includes('Warning:'), dialog);
-      assert.match(dialog, /^Slice 01 branches from [^\n]*\.\n\n[^\n]*(Docs|Code)/);
+      const list = (slices as readonly { title: string; noTestReason?: string; seams: string[] }[])
+        .map((s, i) => `0${i + 1}. ${s.title}\n   blocked by: none\n   seams: ${s.seams.join('; ') || `none (${s.noTestReason})`}\n   ~500 tokens`)
+        .join('\n');
+      assert.match(dialog, /^Slice 01 branches from [^\n]*\.\n\n/);
+      assert.equal(dialog.slice(dialog.indexOf('\n\n') + 2), list);
     }
   });
 
