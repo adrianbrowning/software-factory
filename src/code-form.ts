@@ -309,7 +309,7 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
     else {
       const bindings = clause.namedBindings;
-      // An import with empty braces still loads the module, like a bare import.
+      // An import with empty braces, also `import type {}`, is hashed as a bare side-effect import, so adding, removing or retargeting it changes the hash (a convention: `import type {}` is erased at run time).
       if (!clause.name && bindings && ts.isNamedImports(bindings) && bindings.elements.length === 0) entries.push(JSON.stringify([target ?? specifier]));
       if (clause.name) add('default', clause.isTypeOnly);
       if (bindings && ts.isNamespaceImport(bindings)) add('*', clause.isTypeOnly);
