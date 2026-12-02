@@ -78,7 +78,9 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       // Passes only when the slice has committed a file named `ok`.
       checks: ['test -f ok'],
       checkPath: [],
-      checkTimeoutMs: 10_000,
+      // The production default: a test that does not time out a check on purpose gets no
+      // load-sensitive timeout; a test that does sets its own checkTimeoutMs.
+      checkTimeoutMs: parseConfig({}).checkTimeoutMs,
       factoryRepo: 'acme/factory',
       headless: parseConfig({}).headless,
       headlessMaxRounds: 3,
