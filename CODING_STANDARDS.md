@@ -191,3 +191,11 @@ Top-level TypeScript files directly in `src/` never assert an object literal wit
 ## Test file layout
 
 Two layout rules hold in every top-level `test/*.ts` file. A closing `}`, `)` or `]` that starts its line has exactly the same leading whitespace, character for character, as the line of its opening bracket; the message shows only the counts, so equal counts mean the same width made of different characters (for example a tab against a space). Two sibling `it`, `test` or `describe` calls (member forms such as `it.skip` included) have a blank line between them. `test/layout.test.ts` enforces both, and both `pnpm run lint` and `pnpm run test` run it; it fails with a `test/<name>:<line>` message. `src/` is not scanned.
+
+## Safe git switch in src/
+
+Every `git switch` in `src/` goes through `switchCheckout` in `src/repo.ts`, which passes `--no-guess` and `--no-overwrite-ignore`. So no automated checkout creates a local branch from a same-named remote-tracking branch or overwrites an ignored local file.
+
+Two automated checkouts are outside the rule: `gh stack checkout` in `readStack` (`src/submit.ts`) and `git rebase --onto` in `restack` (`src/review.ts`). Neither is a git switch that takes these options: gh stack runs its own checkout, and rebase checks out the branch itself.
+
+This is a reviewer judgement rule; no test enforces it.

@@ -58,7 +58,7 @@ import { collectObservations, placeDefaults } from './place.ts';
 import { committedContent, diffRule, diffSkips, pathSkips } from './domain-skips.ts';
 import { changedLines, changedPaths, refusedObservations, renderChangedLines, targetedReview } from './targeted.ts';
 import { clearReport, remapReportShas, reportListsCommit, storedBehaviors, storedReport, unaccountedFixItems } from './report.ts';
-import { head, ownCommits, porcelain, requireOnBranchClean, snapshot } from './repo.ts';
+import { head, ownCommits, porcelain, requireOnBranchClean, snapshot, switchCheckout } from './repo.ts';
 import {
   type FixRecord,
   pauseRun,
@@ -824,7 +824,7 @@ async function restack(ws: Workspace, run: Run, reopened: Slice, doneSha: string
       } catch (error) {
         await git(ws.root, 'rebase', '--abort').catch(() => {});
         // No restacked branch may be checked out while its ref is reset.
-        await git(ws.root, 'switch', reopened.branch);
+        await switchCheckout(ws.root, reopened.branch);
         // Compare-and-swap: reset a branch only while it is still at the tip the restack gave it. A branch that moved,
         // or a reset that failed, keeps every backup ref so the user can recover the old tips.
         const stuck: string[] = [];
@@ -856,7 +856,7 @@ async function restack(ws: Workspace, run: Run, reopened: Slice, doneSha: string
     parentNew = (await git(ws.root, 'rev-parse', `refs/heads/${child.slice.branch}`)).trim();
   }
   for (const { slice, sha } of cuts) slice.cutSha = sha;
-  await git(ws.root, 'switch', reopened.branch);
+  await switchCheckout(ws.root, reopened.branch);
   for (const { slice } of later) await git(ws.root, 'update-ref', '-d', backup(slice));
   for (const entry of moved) {
     const pairs = await pairCommits(ws, entry);
