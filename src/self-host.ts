@@ -160,7 +160,7 @@ function isPluginRepo(root: string) {
  * undefined or does not resolve). After the comparison clauses it sorts the stale files into three groups, reading the
  * loaded copy (loaded.files): loaded gate code (src/ files that the loaded src/index.ts reaches through static imports:
  * non-type imports, including `import { type A } from`, non-type `export ... from`, and `import('...')` with a string or
- * no-substitution template literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file).
+ * no-substitution template literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file; a computed import() argument is not followed, so a file reached only that way is also listed as not loaded).
  * It never refuses:
  * callers add it to a reply and a run event.
  */
