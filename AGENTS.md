@@ -31,7 +31,7 @@ A `src/` function is often tested in more than one test file. Its unit tests sit
 
 Lint with `pnpm run lint`, which runs shellcheck on `scripts/*.sh`; no ESLint config exists, so do not run eslint directly.
 
-When a change makes a `src/` file longer, adds a `src/` file, or moves code between `src/` modules, run `sh scripts/test.sh test/structure.test.ts` before committing. It enforces the 1000-line limit per `src/` file, no ticket decision citations in comments, no runtime import cycles, and no re-export shims between `src/` modules. It also checks that the backticked `src/` paths and camelCase names of CODING_STANDARDS.md still exist; paragraphs marked "past history" are exempt.
+When a change makes a `src/` file longer, adds a `src/` file, or moves code between `src/` modules, run `sh scripts/test.sh test/structure.test.ts` before committing. It enforces the 1000-line limit per `src/` file, no ticket decision citations in comments, no runtime import cycles, no re-export shims between `src/` modules, and no object-literal type assertions in `src/`. It also checks that the backticked `src/` paths and camelCase names of CODING_STANDARDS.md still exist; paragraphs marked "past history" are exempt.
 
 README.md prose lines and `scripts/*.sh` comment lines stay at most 120 characters. Fenced code blocks and table rows are exempt, and `test/structure.test.ts` fails for a longer line.
 
