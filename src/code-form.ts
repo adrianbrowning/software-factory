@@ -119,7 +119,7 @@ class Tree {
     return index === undefined ? undefined : `${path}#${index}`;
   }
 
-  /** The name-free id for an identifier that resolves to a binding declared in the tree; undefined when it keeps its text (a property name, a constructor parameter property name, the name in a shorthand property or an object destructuring element, a name after `.`, or a name declared outside src/). */
+  /** The name-free id for an identifier that resolves to a binding declared in the tree; undefined when it keeps its text (a property name, a constructor parameter property name, the name in a shorthand property or in an object destructuring element that has no property name (`const { x } = o`), a name after `.`, or a name declared outside src/). */
   nameFree(node: TypeScript.Identifier) {
     const ts = this.ts;
     const parent = node.parent;
@@ -377,8 +377,8 @@ function blankProse(ts: typeof TypeScript, tree: Tree): TypeScript.TransformerFa
  * declaration, changes it. A pure rename keeps the hash too: each identifier that the TypeScript checker (over an in-memory program of the
  * tree's src/ `.ts` files) resolves to a binding declared in src/ (a function, class, variable, parameter, type alias, interface, enum, or
  * the local name of an import) is printed as an id of that declaration (its path and its position among the file's bindings), not its name,
- * so renaming a binding at its declaration and every reference changes nothing. A property name, the name in a shorthand property or an
- * object destructuring element, a name after `.`, and a name declared outside src/ keep their text, so renaming a property still
+ * so renaming a binding at its declaration and every reference changes nothing. A property name, the name in a shorthand property or in an
+ * object destructuring element that has no property name (`const { x } = o`), a name after `.`, and a name declared outside src/ keep their text, so renaming a property still
  * changes the hash, and so does moving or renaming a file, or a rename that makes a reference resolve to another declaration. Every other file
  * (agents/, other src/ files, a `.ts` file with invalid UTF-8 or a syntax error) is hashed from its raw bytes (sha256 of the file content).
  */

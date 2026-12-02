@@ -275,6 +275,14 @@ describe('codeHashes', () => {
       assert.deepEqual(tree('x'), tree('y'));
     });
 
+    it('keeps the hash when a class, an interface, an enum, a destructured element with a property name or an `export { a as v }` variable is renamed with its uses', () => {
+      assert.equal(one('class A {} export const v = new A();'), one('class B {} export const v = new B();'));
+      assert.equal(one('interface I { n: number } declare const o: I; export const v: I = o;'), one('interface J { n: number } declare const o: J; export const v: J = o;'));
+      assert.equal(one('enum E { A } export const v = E.A;'), one('enum F { A } export const v = F.A;'));
+      assert.equal(one('declare const o: any; const { p: x } = o; export const v = x + x;'), one('declare const o: any; const { p: y } = o; export const v = y + y;'));
+      assert.equal(one('const a = 1; export { a as v };'), one('const b = 1; export { b as v };'));
+    });
+
     it('changes the hash for a renamed property, shorthand property, destructured name, shadowing rename and outside name', () => {
       assert.notEqual(one('interface R { slices: number }\ndeclare const run: R; export const v = run.slices;'), one('interface R { items: number }\ndeclare const run: R; export const v = run.items;'));
       assert.notEqual(one('const x = 1; export const o = { x };'), one('const y = 1; export const o = { y };'));
