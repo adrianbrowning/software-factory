@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { z } from 'zod';
-import { recordReviewerEnd, recordReviewerStart } from './reviewer-sessions.ts';
+import { recordReviewerEnd, recordReviewerStart, runningReviewers } from './reviewer-sessions.ts';
 import { bindRun } from './active-run.ts';
 import { auditChild, IMPLEMENTER, resetAudit, REVIEWER, SPAWN_ROLES } from './agents.ts';
 import { CONFIG_PATH, describeModels, loadConfig, requireAvailableModels, requireOrchestrator, type RoleModels, routeSpawn } from './config.ts';
@@ -310,7 +310,8 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     await pi.setActiveTools([...new Set([...pi.getActiveTools(), ...ORCHESTRATION_TOOLS])]);
     const summary = summarize(ws, run);
     const open = summary.openReview;
-    const running = open?.runningReviewers ?? [];
+    const openRecord = activeSlice(run)?.review;
+    const running = open === undefined || openRecord === undefined ? [] : runningReviewers(openRecord);
     const runningText = running.length === 0 ? '' : `; still running in this omp process (do not spawn again): ${running.map(entry => `${entry.domain} (agent ${entry.agentId})`).join(', ')}`;
     const openText =
       open === undefined
@@ -321,7 +322,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     const activeRounds = active === undefined || active.roundLimit === rounds ? '' : ` (active slice ${active.id}: ${active.roundLimit})`;
     return reply(
       `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
-      summary,
+      { ...summary, openReview: open === undefined ? undefined : { ...open, runningReviewers: running } },
     );
   }
 

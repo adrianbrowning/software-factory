@@ -198,6 +198,25 @@ describe('resume names the reviewers of an open review that still run', () => {
     assert.doesNotMatch(text, /still running/);
   });
 
+  it('records the end of a reviewer after another main session resumed the run, and keeps runningReviewers out of factory_status', async () => {
+    using repo = tempRepo('factory-reviewers-rebind-', FILES);
+    const { reviewId } = await openReview(repo.root);
+    await resumed(repo.root);
+    const hooks = reviewerHooks(repo.root);
+    const bug = hooks.child('rev-bug');
+    await hooks.start(bug, promptFor(reviewId, 'bug'));
+    await startIn(repo.root, { resume: 'demo' }, 'main-second');
+    resetModuleState();
+    const later = reviewerHooks(repo.root);
+
+    const base = ctx('main', 'main');
+    const status = await load().get('factory_status')?.execute('id', {}, undefined, undefined, { ...base, cwd: repo.root });
+    assert.doesNotMatch(JSON.stringify(status), /runningReviewers/);
+    await later.end(bug);
+
+    assert.deepEqual((await startIn(repo.root, { resume: 'demo' }, 'main-third')).details.openReview?.runningReviewers, []);
+  });
+
   it('leaves the reply as before when no reviewer runs', async () => {
     using repo = tempRepo('factory-reviewers-none-', FILES);
     const { reviewId } = await openReview(repo.root);

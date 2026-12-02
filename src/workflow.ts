@@ -15,7 +15,7 @@ import {
   requireActive, keptLastRound, requireNotStalled, reportFile, stallNotice, writeAtomic,
   filed, needsFullReview,
 } from './run.ts';
-import { reviewAction, runningReviewers } from './reviewer-sessions.ts';
+import { reviewAction } from './reviewer-sessions.ts';
 import { rerunChecksAfterStall } from './given-back.ts';
 import { moveCarried } from './legacy-observations.ts';
 import { copyPauseCause } from './pause-cause.ts';
@@ -942,7 +942,7 @@ function openReviewOf(ws: Workspace, run: Run) {
   const review = slice?.phase === 'review' ? slice.review : undefined;
   if (review === undefined) return undefined;
   const missing = reviewDomains(review.skipped).filter(domain => review.submissions[domain] === undefined);
-  return { ...reviewPaths(ws, run, review.id), missingDomains: missing, reviewId: review.id, runningReviewers: runningReviewers(review), validated: review.validation !== undefined };
+  return { ...reviewPaths(ws, run, review.id), missingDomains: missing, reviewId: review.id, validated: review.validation !== undefined };
 }
 
 export function summarize(ws: Workspace, run: Run) {

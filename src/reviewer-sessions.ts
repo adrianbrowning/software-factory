@@ -79,9 +79,13 @@ export async function recordReviewerStart(ctx: ExtensionContext, prompt: string,
   }
 }
 
-/** Records the end of the factory-reviewer session on the active slice's review. Silent outside a run and on any state error. */
+/**
+ * Records the end of the factory-reviewer session on the active slice's review, matched by its recorded session id: no
+ * parent check, so a resume by another main session meanwhile does not leave the record running. Silent outside a run
+ * and on any state error.
+ */
 export async function recordReviewerEnd(ctx: ExtensionContext, active: Active | undefined) {
-  if (!isRunReviewer(ctx, active)) return;
+  if (active === undefined || ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
   const sessionId = ctx.sessionManager.getSessionId();
   try {
     const open = activeSlice(readRun(active.ws, active.feature))?.review;
