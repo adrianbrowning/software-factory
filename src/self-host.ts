@@ -118,7 +118,7 @@ function loadedGateFiles(files: Record<string, Uint8Array>) {
   return reached;
 }
 
-/** One sentence per non-empty group of the stale files, in order: loaded gate code, loaded agent definitions, not loaded. typescript loads only when a stale src/ file is to be sorted. */
+/** One sentence per non-empty group of the stale files, in order: loaded gate code, loaded agent definitions, not reached through static imports. typescript loads only when a stale src/ file is to be sorted. */
 function groupSentences(loaded: Record<string, Uint8Array>, stale: string[]) {
   const reached = stale.some(file => file.startsWith('src/')) ? loadedGateFiles(loaded) : new Set<string>();
   const gate = stale.filter(file => reached.has(file));
@@ -160,7 +160,8 @@ function isPluginRepo(root: string) {
  * undefined or does not resolve). After the comparison clauses it sorts the stale files into three groups, reading the
  * loaded copy (loaded.files): loaded gate code (src/ files that the loaded src/index.ts reaches through static imports:
  * non-type imports, including `import { type A } from`, non-type `export ... from`, and `import('...')` with a string or
- * no-substitution template literal, by relative specifier), loaded agent definitions (agents/ files), and not loaded (every other src/ file; a computed import() argument is not followed, so a file reached only that way is also listed as not loaded).
+ * no-substitution template literal, by relative specifier), loaded agent definitions (agents/ files), and not reached
+ * through static imports (every other src/ file; only a computed import() specifier could load such a file).
  * It never refuses:
  * callers add it to a reply and a run event.
  */
