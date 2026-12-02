@@ -31,7 +31,7 @@ async function startIn(root: string, params: unknown, mainId: string) {
 /** A resume reply (a new extension copy, main agent `main-resume`) of the run "demo" bound in `root`. */
 const resume = (root: string) => startIn(root, { resume: 'demo' }, RESUME_MAIN);
 
-/** The run "demo" with one slice that has an open review covering every domain, bound to the main session `main-start`. */
+/** The run "demo" with one slice that has an open review covering every domain except those in `skip` (none by default), bound to the main session `main-start`. */
 async function openReview(root: string, skip: { domain: (typeof REVIEW_DOMAINS)[number]; reason: string }[] = []) {
   await startIn(root, { feature: 'demo', source: SOURCE }, 'main-start');
   const ws = { config: loadConfig(root), root };
