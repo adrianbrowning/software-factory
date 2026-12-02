@@ -180,7 +180,7 @@ Tell the user the branches in stack order and what `/factory submit` does: it op
 
 When an issue the run covers (the primary issue, a related issue, or a comment the run uses) asks to add a check command, for example a new lint, typecheck or test script or CI step meant to run on each change, also tell the user the following. An issue that only asks to change or remove a check does not need this note.
 
-- The run kept the checks it started with. New runs take their checks from "checks" in `.omp/factory.json` when that key is set, else from the list saved in the scratch dir. So the slices' PRs do not change the factory check list, except when the repository tracks `.omp/factory.json` and a slice changes its "checks", which the `factory_checks` reply names and this run does not run.
+- The run kept the checks it started with. New runs take their checks from "checks" in `.omp/factory.json` when that key is set, else from the list saved in the scratch dir. So the slices' PRs do not change the factory check list, except when the repository tracks `.omp/factory.json` and a slice changes its "checks" (adds, removes or reorders commands), where the `factory_checks` reply names only the added commands and this run does not run them.
 - Name the check commands the slices added for the issue (for example a new `package.json` script), and tell the user to add them with `/factory checks`, or by editing "checks" in `.omp/factory.json` when that key is set. Do not change the check list yourself.
 
 ## Headless runs
