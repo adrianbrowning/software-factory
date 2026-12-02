@@ -89,6 +89,31 @@ describe('targeted re-review', () => {
     assert.match(data, /add second\.txt/, 'the commits of the fix diff are listed');
   });
 
+  it('starts the data file of a full review and of a targeted review with one advisor note that scopes notes to the watched role', async () => {
+    using dir = repo();
+    const { call, open, red, ws } = await setup(dir.root);
+    const first = await red(finding('security', 'high', 'leak'));
+    const full = readFileSync(first.dataFile, 'utf8');
+    commit(ws, 'second.txt', 'a\nb\n');
+    await call('factory_checks', {});
+    const targeted = readFileSync((await open()).dataFile, 'utf8');
+    for (const data of [full, targeted]) {
+      assert.ok(data.startsWith('## FOR THE ADVISOR\n'));
+      assert.equal(data.split('## FOR THE ADVISOR').length, 2);
+      assert.ok(data.indexOf('## FOR THE ADVISOR') < data.indexOf('## PR METADATA'));
+      const note = /## FOR THE ADVISOR\n([\s\S]*?)\n## PR METADATA/.exec(data)?.[1] ?? '';
+      assert.match(note, /factory-reviewer/);
+      assert.match(note, /factory-review-validator/);
+      assert.match(note, /Scope each note to the role/);
+      assert.match(note, /factory_review_submit/);
+      assert.match(note, /fixItems/);
+      assert.match(note, /skill:\/\/<name>/);
+      assert.match(note, /~\/\.claude\/skills\/<name>/);
+      assert.match(note, /factory_review_validate/);
+      assert.match(note, /empty findings list is a valid submission/);
+    }
+  });
+
   it('a fresh slice review is full', async () => {
     using dir = repo();
     const { open } = await setup(dir.root);
