@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { beforeEach, describe, it } from 'node:test';
 import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { forgetRun, readRun, runDir, saveRun, statePath } from '../src/run.ts';
 import { loadSource } from '../src/gates.ts';
-import { fetchGithubIssue, githubSource, sourceInputSchema } from '../src/source.ts';
+import { fetchGithubIssue, githubSource, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
 import { resetModuleState } from '../src/index.ts';
 import { baseCommitsSection, headlessTarget } from '../src/headless-target.ts';
 import { issueGh, prependPath, sh, slice, tempDir, tempRepo } from './helpers.ts';
@@ -473,6 +474,16 @@ describe('factory_start related issue hardening', () => {
     const before = readRun(ws, 'demo').events.length;
     assert.match(await call('factory_start', { resume: 'demo', source: { kind: 'file', ref: 'ticket.md', related: ['2'] } }).catch(error => String(error)), /`related` is only for github sources/);
     assert.equal(readRun(ws, 'demo').events.length, before);
+  });
+});
+
+describe('factory_start advertised source schema', () => {
+  it('tells the model `related` is github-only on the file, jira and text branches', () => {
+    const json = z.toJSONSchema(sourceAdvertisedSchema, { io: 'input' }) as { oneOf?: unknown[]; anyOf?: unknown[] };
+    const branches = (json.oneOf ?? json.anyOf ?? []) as Array<{ properties: { kind: { const?: string; enum?: string[] }; related: { description?: string } } }>;
+    const nonGithub = branches.filter(b => b.properties.kind.const !== 'github');
+    assert.ok(nonGithub.length >= 2);
+    for (const b of nonGithub) assert.match(b.properties.related.description ?? '', /only for github sources/i);
   });
 });
 
