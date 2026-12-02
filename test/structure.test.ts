@@ -168,6 +168,35 @@ export function reExportsOf(file: string, source: string) {
   });
 }
 
+const OBJECT_LITERAL_ASSERTION_FIX = 'give the type with an annotation or satisfies instead';
+
+/** One message per `{...} as T` or `<T>{...}` assertion (parentheses around the literal allowed), at the line the assertion starts. `as const`, `as unknown` and `as any` are allowed. */
+export function objectLiteralAssertions(file: string, source: string) {
+  const sf = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
+  const messages: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+      let operand = node.expression;
+      while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
+      const type = node.type;
+      const allowed = type.kind === ts.SyntaxKind.UnknownKeyword || type.kind === ts.SyntaxKind.AnyKeyword
+        || (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'const');
+      if (ts.isObjectLiteralExpression(operand) && !allowed) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        messages.push(`${file}:${line}: object literal asserted as ${type.getText(sf).replace(/\s+/g, ' ')}; ${OBJECT_LITERAL_ASSERTION_FIX}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return messages;
+}
+
+/** The objectLiteralAssertions messages for each {name, source} file, prefixed `src/<name>`. */
+export function objectLiteralAssertionsOf(files: { name: string; source: string }[]) {
+  return files.flatMap(file => objectLiteralAssertions(`src/${file.name}`, file.source));
+}
+
 /** The first import cycle reachable from each file of `graph`, as `a.ts -> b.ts -> a.ts`. */
 export function cyclesOf(graph: Map<string, string[]>) {
   const cycles = new Map<string, string>();
@@ -562,6 +591,84 @@ describe('structure of test/', () => {
   });
 });
 
+describe('objectLiteralAssertions', () => {
+  const fix = 'give the type with an annotation or satisfies instead';
+  it('flags each asserted object-literal form, in source order, at the line the assertion starts', () => {
+    const source = [
+      "const a = { kind: 'end' } as CarryDestination;",
+      'const b = ({ a: 1 }) as T;',
+      'const c = (({ a: 1 })) as T;',
+      'const d = <T>{ a: 1 };',
+      'const e = {} as never;',
+      'f({ a: 1 } as T);',
+      'function g() {',
+      '  return { a: 1 } as T;',
+      '}',
+    ].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [
+      `src/x.ts:1: object literal asserted as CarryDestination; ${fix}`,
+      `src/x.ts:2: object literal asserted as T; ${fix}`,
+      `src/x.ts:3: object literal asserted as T; ${fix}`,
+      `src/x.ts:4: object literal asserted as T; ${fix}`,
+      `src/x.ts:5: object literal asserted as never; ${fix}`,
+      `src/x.ts:6: object literal asserted as T; ${fix}`,
+      `src/x.ts:8: object literal asserted as T; ${fix}`,
+    ]);
+  });
+
+  it('reports the line of the opening brace or parenthesis of a multi-line literal', () => {
+    const source = ['const a = {', '  a: 1,', '} as T;', 'const b = ({', '  a: 1,', '}) as U;'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [
+      `src/x.ts:1: object literal asserted as T; ${fix}`,
+      `src/x.ts:4: object literal asserted as U; ${fix}`,
+    ]);
+  });
+
+  it('reports the line of the opening parenthesis when the brace is on a later line', () => {
+    const source = ['const c = (', '  {', '    a: 1,', '  }', ') as V;'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:1: object literal asserted as V; ${fix}`]);
+  });
+
+  it('reports the line of the < of an angle-bracket assertion', () => {
+    const source = ['const a =', '  <T>{', '    a: 1,', '  };'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:2: object literal asserted as T; ${fix}`]);
+  });
+
+  it('collapses each whitespace run of a multi-line asserted type to one space', () => {
+    const source = ['const a = { a: 1 } as {', '  a: number;', '  b?: string;', '};'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:1: object literal asserted as { a: number; b?: string; }; ${fix}`]);
+  });
+
+  it('lets const, unknown and any assertions, satisfies, annotations, non-object operands and comment or string text through', () => {
+    const source = [
+      'const a = { a: 1 } as const;',
+      'const b = <const>{ a: 1 };',
+      'const c = { a: 1 } as unknown;',
+      'const d = {} as any;',
+      'const e = { a: 1 } as unknown as T;',
+      'const f = { a: 1 } satisfies T;',
+      'const g: T = { a: 1 };',
+      'const h = [1] as T;',
+      'const i = value as T;',
+      '// { a: 1 } as T',
+      '/* { a: 1 } as T */',
+      "const j = '{ a: 1 } as T';",
+      'const k = `{ a: 1 } as T`;',
+    ].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), []);
+  });
+
+  it('objectLiteralAssertionsOf prefixes src/<name> for every given file', () => {
+    assert.deepEqual(
+      objectLiteralAssertionsOf([
+        { name: 'bad.ts', source: 'const a = 1;\nconst b = { a: 1 } as T;' },
+        { name: 'ok.ts', source: 'const a = { a: 1 } as const;' },
+      ]),
+      [`src/bad.ts:2: object literal asserted as T; ${fix}`],
+    );
+  });
+});
+
 describe('structure of src/', () => {
   it('has no comment that cites a ticket decision number', () => {
     assert.deepEqual(files.flatMap(file => decisionCitations(`src/${file.name}`, file.source)), []);
@@ -579,6 +686,10 @@ describe('structure of src/', () => {
 
   it('has no re-export shim between its modules', () => {
     assert.deepEqual(files.flatMap(file => reExportsOf(`src/${file.name}`, file.source)), []);
+  });
+
+  it('has no object literal asserted with as T or <T>', () => {
+    assert.deepEqual(objectLiteralAssertionsOf(files), []);
   });
 });
 

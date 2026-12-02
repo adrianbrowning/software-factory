@@ -183,3 +183,7 @@ Copy the test 'rejects a withRun mutation that leaves an invalid value and keeps
 Example (issue-735 slice 01, past history): `includes('id')` also matched 'invalid' in the `saveRun` message prefix 'Refusing to save invalid factory state', so the assertion passed whatever the cause.
 
 This is a reviewer judgement rule; no test enforces it.
+
+## Object-literal type assertions
+
+Top-level TypeScript files directly in `src/` never assert an object literal with `as T` or `<T>`. `as const`, `as unknown` and `as any` are allowed. Give the type with an annotation or `satisfies` instead, for example `{ kind: 'end' } satisfies CarryDestination`. Test files are not scanned. `test/structure.test.ts` enforces the rule with a file:line message.
