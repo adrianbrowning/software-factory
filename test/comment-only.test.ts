@@ -38,6 +38,7 @@ const FIRES: Record<string, [Record<string, string>, (root: string) => void]> = 
   'a deleted comment line in a test file (the #913 case)': [{ 'a.test.ts': 'const a = 1;\n// old note\nconst b = 2;\n' }, root => write(root, 'a.test.ts', 'const a = 1;\nconst b = 2;\n')],
   'changed JSDoc text in a src file': [{ 'src/a.ts': '/** Returns one. */\nexport const one = () => 1;\n' }, root => write(root, 'src/a.ts', '/** Returns the number one. */\nexport const one = () => 1;\n')],
   'a re-indented code line in a .mts file': [{ 'a.mts': 'export const a = [\n  1,\n];\n' }, root => write(root, 'a.mts', 'export const a = [\n      1,\n];\n')],
+  'a changed comment in a .d.ts declaration file': [{ 'a.d.ts': '// old\nexport declare const a: number;\n' }, root => write(root, 'a.d.ts', '// new\nexport declare const a: number;\n')],
   'a changed explanation line in a .cts file': [{ 'a.cts': 'let n = 0;\n// explains the retry\nn++;\n' }, root => write(root, 'a.cts', 'let n = 0;\n// explains the backoff\nn++;\n')],
 };
 

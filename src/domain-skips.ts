@@ -128,7 +128,7 @@ function sameCode(files: { after: string; before: string; path: string }[]) {
   const ts = loadTs();
   const printer = ts.createPrinter({ removeComments: true });
   const printed = (path: string, source: string) => {
-    if (ts.transpileModule(source, { fileName: path, reportDiagnostics: true }).diagnostics?.length) return undefined;
+    if (ts.transpileModule(source, { fileName: 'source.ts', reportDiagnostics: true }).diagnostics?.length) return undefined;
     return printer.printFile(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false));
   };
   return files.every(({ after, before, path }) => {
