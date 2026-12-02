@@ -757,6 +757,53 @@ describe('pause and resume', () => {
       assert.match(note ?? '', new RegExp(`${branch}.*but other is checked out`));
     });
 
+    /** Tracks secret.env on `branch` (cut from HEAD), then leaves `other` checked out with secret.env ignored and a local copy on disk. */
+    function ignoredLocalFile(ws: Workspace, branch: string) {
+      const base = sh(ws.root, 'branch', '--show-current');
+      sh(ws.root, 'switch', '-c', branch);
+      writeFileSync(join(ws.root, 'secret.env'), 'tracked\n');
+      sh(ws.root, 'add', 'secret.env');
+      sh(ws.root, 'commit', '-qm', 'track secret');
+      sh(ws.root, 'switch', base);
+      sh(ws.root, 'switch', '-c', 'other');
+      writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+      sh(ws.root, 'add', '.gitignore');
+      sh(ws.root, 'commit', '-qm', 'ignore secret');
+      writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+    }
+
+    it('nextSlice refuses to overwrite an ignored local file when switching to an existing slice branch', async () => {
+      using ws = workspace();
+      await newRun(ws, [slice('Feature')]);
+      const branch = readRun(ws, 'demo').slices[0]!.branch;
+      ignoredLocalFile(ws, branch);
+      await assert.rejects(step(ws, run => nextSlice(ws, run)), /overwritten/);
+      assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+      assert.equal(sh(ws.root, 'branch', '--show-current'), 'other');
+      assert.equal(readRun(ws, 'demo').slices[0]?.status, 'pending');
+    });
+
+    it('nextSlice refuses to overwrite an ignored local file when creating the slice branch from its parent', async () => {
+      using ws = workspace();
+      await newRun(ws, [slice('Feature')]);
+      const run = readRun(ws, 'demo');
+      const { branch, parentBranch } = run.slices[0]!;
+      sh(ws.root, 'switch', parentBranch);
+      writeFileSync(join(ws.root, 'secret.env'), 'tracked\n');
+      sh(ws.root, 'add', 'secret.env');
+      sh(ws.root, 'commit', '-qm', 'track secret');
+      sh(ws.root, 'switch', '-c', 'other', 'HEAD~1');
+      writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+      sh(ws.root, 'add', '.gitignore');
+      sh(ws.root, 'commit', '-qm', 'ignore secret');
+      writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+      await assert.rejects(step(ws, current => nextSlice(ws, current)), /overwritten/);
+      assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+      assert.equal(sh(ws.root, 'branch', '--show-current'), 'other');
+      assert.equal(sh(ws.root, 'branch', '--list', branch), '');
+      assert.equal(readRun(ws, 'demo').slices[0]?.status, 'pending');
+    });
+
     it('names the short sha when resuming from a clean detached HEAD', async () => {
       using ws = workspace();
       const branch = await pausedOnSliceBranch(ws);
@@ -1225,6 +1272,27 @@ describe('reopen', () => {
     else commit(ws, 'first.txt', third);
     return readRun(ws, 'demo').slices.map(item => item.branch) as [string, string, string];
   }
+
+  it('refuses to overwrite an ignored local file when switching to the reopened branch', async () => {
+    using ws = workspace();
+    await newRun(ws, [slice('First'), slice('Second', ['First'])]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'ok');
+    commit(ws, 'secret.env', 'tracked\n');
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+    await step(ws, run => nextSlice(ws, run));
+    sh(ws.root, 'rm', '-q', 'secret.env');
+    writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+    sh(ws.root, 'add', '.gitignore');
+    sh(ws.root, 'commit', '-qm', 'drop and ignore secret');
+    writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+    const checkedOut = sh(ws.root, 'branch', '--show-current');
+    await assert.rejects(step(ws, run => reopenSlice(ws, run, '01', 'bug')), /overwritten/);
+    assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+    assert.equal(sh(ws.root, 'branch', '--show-current'), checkedOut);
+    assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
+  });
 
   it('fixes a done slice and restacks every later slice on the fix', async () => {
     using ws = workspace({ maxRounds: 2 });
