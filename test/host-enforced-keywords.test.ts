@@ -46,16 +46,17 @@ function compare(actual: Located[], inventory: (Located & { reason: string })[])
   if (lines.length > 0) throw new Error(`Host-enforced schema keywords differ from the audited inventory:\n${lines.join('\n')}`);
 }
 
+const SLICE_ID = 'the id must match /^\\d{2,}$/ (sliceIdSchema); a string that fails it names no slice, and the only factory message lost is "No slice <id>. Slices: ..." for an id that could not exist';
 const INVENTORY: (Located & { reason: string })[] = [
-  { tool: 'factory_start', pointer: '/properties/source', keyword: 'oneOf', reason: 'tag-selected union on kind; omp repairs inside the selected branch and a wrong kind has no factory message to keep' },
-  { tool: 'factory_decide', pointer: '/properties/decisions/items', keyword: 'anyOf', reason: 'union of decision entry shapes; omp refusing a malformed entry is as good as the factory message' },
-  { tool: 'factory_decide', pointer: '/properties/decisions/items/anyOf/1/properties/slice', keyword: 'pattern', reason: 'slice-id format the factory has no own message for' },
-  { tool: 'factory_review_submit', pointer: '/properties/findings/items/properties/id', keyword: 'pattern', reason: 'finding-id format the factory has no own message for' },
-  { tool: 'factory_review_submit', pointer: '/properties/fixItems/items', keyword: 'oneOf', reason: 'string-or-object fix item union; no factory message depends on which branch fails' },
-  { tool: 'factory_place', pointer: '/properties/placements/items/properties/to', keyword: 'pattern', reason: 'slice-id format the factory has no own message for' },
-  { tool: 'factory_carry', pointer: '/properties/to', keyword: 'anyOf', reason: 'slice id or a fixed word; the union has no factory message to keep' },
-  { tool: 'factory_carry', pointer: '/properties/to/anyOf/0', keyword: 'pattern', reason: 'slice-id format the factory has no own message for' },
-  { tool: 'factory_reopen', pointer: '/properties/slice', keyword: 'pattern', reason: 'slice-id format the factory has no own message for' },
+  { tool: 'factory_start', pointer: '/properties/source', keyword: 'oneOf', reason: 'union tag-selected on kind (const/enum), so omp repairs unknown keys inside the branch; execute parses with sourceInputSchema and no factory message depends on which branch fails, and `related` is advertised permissive so its own message stays reachable' },
+  { tool: 'factory_decide', pointer: '/properties/decisions/items', keyword: 'anyOf', reason: 'string-or-object union with no tag; planDecisions parses it with decisionInputSchema (zod default message, no factory message), and the factory checks (slice, supersedes) run on the parsed value' },
+  { tool: 'factory_decide', pointer: '/properties/decisions/items/anyOf/1/properties/slice', keyword: 'pattern', reason: SLICE_ID },
+  { tool: 'factory_review_submit', pointer: '/properties/findings/items/properties/id', keyword: 'pattern', reason: 'the finding id format /^[a-z0-9-]+$/ comes from findingSchema, which submitDomain parses with zod default messages; its own id messages (domain prefix, duplicate) run only on ids that already match' },
+  { tool: 'factory_review_submit', pointer: '/properties/fixItems/items', keyword: 'oneOf', reason: 'fixVerdictSchema is a discriminated union on status (tag-selected); submitDomain parses it with the same schema, and its own messages (unknown or missing id, decision number) run on the parsed verdicts' },
+  { tool: 'factory_place', pointer: '/properties/placements/items/properties/to', keyword: 'pattern', reason: SLICE_ID },
+  { tool: 'factory_carry', pointer: '/properties/to', keyword: 'anyOf', reason: 'slice id or "end"; planCarry accepts only those two, and for any other string its message is "No slice <to>.", which a refusal by the union replaces without losing a rule' },
+  { tool: 'factory_carry', pointer: '/properties/to/anyOf/0', keyword: 'pattern', reason: SLICE_ID },
+  { tool: 'factory_reopen', pointer: '/properties/slice', keyword: 'pattern', reason: SLICE_ID },
 ];
 
 const sortKey = (entry: Located) => render(entry);
