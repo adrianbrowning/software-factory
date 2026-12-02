@@ -107,12 +107,26 @@ function declaration(tree: Tree, path: string, name: string, seen = new Set<stri
   }
   if (locals.has(name)) return { path, name, viaStar: false };
   if (name === 'default') return undefined;
+  let external: string | undefined;
   for (const star of stars) {
     const target = resolveSpecifier(tree, path, star);
+    if (target === undefined) external ??= star;
     const found = target === undefined ? undefined : declaration(tree, target, name, seen);
     if (found !== undefined) return { ...found, viaStar: true };
   }
-  return undefined;
+  return external === undefined ? undefined : { path: undefined, specifier: external, name, viaStar: true };
+}
+
+/** The specifier of each package or `node:` module the src/ module at `path` star-exports, directly or through `export * from` of src/ modules. */
+function externalStars(tree: Tree, path: string, seen = new Set<string>(), found = new Set<string>()) {
+  if (seen.has(path)) return found;
+  seen.add(path);
+  for (const star of tree.exports(path).stars) {
+    const target = resolveSpecifier(tree, path, star);
+    if (target === undefined) found.add(star);
+    else externalStars(tree, target, seen, found);
+  }
+  return found;
 }
 
 /** Each name the src/ module at `path` exports: declared, re-exported by name, or reached through `export * from` (never `default`, never a name an explicit export shadows). */
@@ -138,6 +152,7 @@ function exportTable(tree: Tree, path: string) {
     const reexport = reexports.get(name);
     rows.push(JSON.stringify(declared?.path !== undefined ? [name, declared.path, declared.name] : declared?.specifier !== undefined ? [name, 'ext', declared.specifier, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
   }
+  for (const specifier of externalStars(tree, path)) rows.push(JSON.stringify(['*', 'ext', specifier]));
   return rows.sort();
 }
 

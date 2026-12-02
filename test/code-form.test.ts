@@ -209,6 +209,13 @@ describe('codeHashes', () => {
       }
     });
 
+    it('tells apart an `export *` of a package retargeted, directly or through a src/ chain, for named, namespace and dynamic importers', () => {
+      const bodies = ["import { t } from './w.ts';\nexport const x = t;", "import * as ns from './w.ts';\nexport const x = ns.t;", "export const x = import('./w.ts').then(m => m.t);"];
+      const direct = (pkg: string) => ({ 'src/w.ts': `export * from '${pkg}';` });
+      const chained = (pkg: string) => ({ 'src/w.ts': "export * from './v.ts';", 'src/v.ts': `export * from '${pkg}';` });
+      for (const files of [direct, chained]) for (const body of bodies) assert.notEqual(importer(body, files('pkg-a')), importer(body, files('pkg-b')));
+    });
+
     it('lets an explicit export shadow a star export of the same name in a namespace importer', () => {
       const ns = "import * as ns from './w.ts';\nexport const x = ns.t;";
       const shadowed = (star: string) => ({ 'src/w.ts': "export * from './v.ts';\nexport const t = 5;", 'src/v.ts': star });
