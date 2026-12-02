@@ -99,6 +99,15 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded) ?? '', /loaded copy differs from the file on disk: src\/x\.ts/);
     });
 
+    it('a prose-string change on disk does not warn, a change in a short string does', () => {
+      using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': "export const a = 'Run the checks.';\nexport const b = 'warning';\n" });
+      const loaded = readPlugin(repo.root);
+      write(repo.root, 'src/x.ts', "export const a = 'Run every check.';\nexport const b = 'warning';\n");
+      assert.equal(selfHostWarning(repo.root, loaded), undefined);
+      write(repo.root, 'src/x.ts', "export const a = 'Run the checks.';\nexport const b = 'warn';\n");
+      assert.match(selfHostWarning(repo.root, loaded) ?? '', /loaded copy differs from the file on disk: src\/x\.ts/);
+    });
+
     it('a comment-only change does not warn in a file with a non-ASCII identifier', () => {
       using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/x.ts': 'const x = 0;\n' });
       writeFileSync(join(repo.root, 'src/x.ts'), 'const café = 1;\n');
