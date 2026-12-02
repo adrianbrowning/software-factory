@@ -87,7 +87,7 @@ describe('self-host warning', () => {
       write(repo.root, 'skills/s.md', 'edited skill');
       write(repo.root, 'README.md', 'docs');
       write(repo.root, 'agents/b.md', 'new agent');
-      assert.deepEqual(readPlugin(repo.root).files, { 'agents/a.md': 'agent', 'agents/b.md': 'new agent', 'src/index.ts': 'one' });
+      assert.deepEqual(Object.fromEntries(Object.entries(readPlugin(repo.root).files).map(([path, bytes]) => [path, Buffer.from(bytes).toString()])), { 'agents/a.md': 'agent', 'agents/b.md': 'new agent', 'src/index.ts': 'one' });
     });
 
     it('a comment-only change on disk does not warn, a token change does', () => {
@@ -395,7 +395,7 @@ describe('self-host warning', () => {
     assert.equal(warningsOf(repo.root, 'demo').length, 2);
     writeFileSync(join(repo.root, 'src/new.ts'), 'x');
     const plugin = readPlugin(repo.root);
-    setLoadedPlugin({ files: { ...plugin.files, 'src/new.ts': 'old' }, root: repo.root });
+    setLoadedPlugin({ files: { ...plugin.files, 'src/new.ts': Buffer.from('old') }, root: repo.root });
     assert.match(await call('factory_start', { resume: 'demo' }), /\nWarning: .*loaded copy differs from the file on disk: src\/new\.ts/);
     assert.equal(warningsOf(repo.root, 'demo').length, 3);
     assert.doesNotMatch(await call('factory_start', { resume: 'demo' }), /Warning:/);

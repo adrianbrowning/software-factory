@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { codeHashes } from '../src/code-form.ts';
 import './git-env-guard.ts';
 
-const hash = (path: string, source: string) => codeHashes([{ path, source }])[path];
+const hash = (path: string, source: string | Uint8Array) => codeHashes([{ path, content: typeof source === 'string' ? Buffer.from(source) : source }])[path];
 
 describe('codeHashes', () => {
   it('ignores comments and indentation in a src/ .ts file', () => {
@@ -29,5 +29,10 @@ describe('codeHashes', () => {
 
   it('tells apart non-ASCII token changes', () => {
     assert.notEqual(hash('src/x.ts', "const a = 'é';"), hash('src/x.ts', "const a = 'ê';"));
+  });
+
+  it('tells invalid UTF-8 apart from valid text with the same latin1 reading, and hashes the raw bytes', () => {
+    assert.notEqual(hash('src/x.ts', Buffer.from([0xff])), hash('src/x.ts', Buffer.from([0xc3, 0xbf])));
+    assert.equal(hash('agents/a.md', 'a'), 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
   });
 });

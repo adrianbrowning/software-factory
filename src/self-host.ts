@@ -12,23 +12,12 @@ export const LOADED_PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)
 /** The directories whose code omp loads once: tools and gates in src/, agent definitions in agents/. Skills and review references are read from disk each time. */
 const LOADED_DIRS = ['src', 'agents'];
 
-/** The plugin as omp loaded it: the checkout and the content of each file under src/ and agents/, keyed by path relative to the root. Content, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
-export type LoadedPlugin = { files: Record<string, string>; root: string };
+/** The plugin as omp loaded it: the checkout and the bytes of each file under src/ and agents/, keyed by path relative to the root. Bytes, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
+export type LoadedPlugin = { files: Record<string, Uint8Array>; root: string };
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-/** The text of `bytes`: decoded as UTF-8 when they are valid UTF-8 (so non-ASCII TypeScript parses), otherwise as latin1 behind a lone surrogate (which valid UTF-8 never decodes to), so no invalid byte sequence equals the text of a valid one. */
-function decodeSource(bytes: Uint8Array) {
-  try {
-    return UTF8.decode(bytes);
-  } catch {
-    return `\uD800${Buffer.from(bytes).toString('latin1')}`;
-  }
-}
-
-/** The content of each file under src/ and agents/ of `root` (decoded by decodeSource), keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
+/** The bytes of each file under src/ and agents/ of `root`, keyed by path relative to `root`: committed, checked-out and uncommitted edits alike, because it reads the files on disk. Skills are not read. */
 export function readPlugin(root: string): LoadedPlugin {
-  const files: Record<string, string> = {};
+  const files: Record<string, Uint8Array> = {};
   for (const dir of LOADED_DIRS) {
     let entries;
     try {
@@ -39,7 +28,7 @@ export function readPlugin(root: string): LoadedPlugin {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const file = join(entry.parentPath, entry.name);
-      files[relative(root, file).split(sep).join('/')] = decodeSource(readFileSync(file));
+      files[relative(root, file).split(sep).join('/')] = readFileSync(file);
     }
   }
   return { files, root };
@@ -72,10 +61,10 @@ function changedSince(root: string, base: string) {
   }
 }
 
-/** The content of `path` at commit `base` (decoded by decodeSource), or undefined when the file is absent there. */
+/** The bytes of `path` at commit `base`, or undefined when the file is absent there. */
 function sourceAtBase(root: string, base: string, path: string) {
   try {
-    return decodeSource(execFileSync('git', ['show', `${base}:${path}`], { cwd: root, maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] }));
+    return execFileSync('git', ['show', `${base}:${path}`], { cwd: root, maxBuffer: Infinity, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     return undefined;
   }
@@ -129,13 +118,13 @@ export function selfHostWarning(repoRoot: string, loaded: LoadedPlugin = loadedP
   const changed = resolved === undefined ? undefined : changedSince(repoRoot, resolved);
   const own = resolved === undefined || changed === undefined ? undefined : { commit: resolved, files: changed };
   const ownLoaded = [...own?.files ?? []].filter(file => LOADED_DIRS.some(dir => file.startsWith(`${dir}/`)));
-  const expectedFiles: Record<string, string> = { ...nowFiles };
+  const expectedFiles: Record<string, Uint8Array> = { ...nowFiles };
   for (const file of ownLoaded) {
     const source = sourceAtBase(repoRoot, own!.commit, file);
     if (source === undefined) delete expectedFiles[file];
     else expectedFiles[file] = source;
   }
-  const toList = (files: Record<string, string>) => Object.entries(files).map(([path, source]) => ({ path, source }));
+  const toList = (files: Record<string, Uint8Array>) => Object.entries(files).map(([path, content]) => ({ path, content }));
   const expectedHashes = codeHashes(toList(expectedFiles));
   const loadedHashes = codeHashes(toList(loaded.files));
   const all = [...new Set([...Object.keys(expectedHashes), ...Object.keys(loadedHashes)])]
