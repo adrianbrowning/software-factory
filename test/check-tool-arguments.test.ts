@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { z } from 'zod';
 import './git-env-guard.ts';
-import { checkToolArguments } from './extension.ts';
+import { checkToolArguments, load } from './extension.ts';
 
 const entry = z.union([z.strictObject({ decision: z.string() }), z.strictObject({ criterion: z.string() })]);
 const parameters = z.toJSONSchema(z.strictObject({ name: z.string(), escalate: z.array(entry), items: z.array(z.strictObject({ id: z.string() })) }), { io: 'input' });
@@ -34,5 +34,22 @@ describe('checkToolArguments', () => {
   it('throws for a parameters schema with a not keyword other than { not: {} }', () => {
     assert.throws(() => checkToolArguments('factory_x', { type: 'object', properties: { a: { not: { type: 'string' } } } }, {}), /not is not supported/);
     assert.deepEqual(checkToolArguments('factory_x', { type: 'object', properties: { a: { not: {} } } }, {}), {});
+  });
+
+  it('does not delete an unknown key in a strict object reached through additionalProperties, one or two levels deep', () => {
+    const strict = z.strictObject({ id: z.string() });
+    const one = z.toJSONSchema(z.strictObject({ rec: z.record(z.string(), strict) }), { io: 'input' });
+    const two = z.toJSONSchema(z.strictObject({ rec: z.record(z.string(), z.record(z.string(), strict)) }), { io: 'input' });
+    assert.throws(() => checkToolArguments('factory_x', one, { rec: { a: { id: '1', extra: 1 } } }), (error: Error) => error.message.startsWith('Validation failed for tool "factory_x":'));
+    assert.throws(() => checkToolArguments('factory_x', two, { rec: { a: { b: { id: '1', extra: 1 } } } }), (error: Error) => error.message.startsWith('Validation failed for tool "factory_x":'));
+  });
+
+  it('rejects a registered tool call with refused arguments instead of throwing', async () => {
+    const execute = load().get('factory_leave')?.execute;
+    assert.ok(execute);
+    let returned: unknown;
+    assert.doesNotThrow(() => { returned = execute('id', { observations: [] }, undefined, undefined, undefined); });
+    assert.ok(returned instanceof Promise);
+    await assert.rejects(returned, (error: Error) => error.message.startsWith('Validation failed for tool "factory_leave":'));
   });
 });

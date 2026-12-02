@@ -41,7 +41,7 @@ export function loadWithActiveTools({ activated = [], commands = new Map(), hand
     },
     registerTool(tool: Registered) {
       const execute = tool.execute;
-      tools.set(tool.name, { ...tool, execute: (id, args, ...rest) => execute(id, checkToolArguments(tool.name, tool.parameters, args), ...rest) });
+      tools.set(tool.name, { ...tool, execute: async (id, args, ...rest) => execute(id, checkToolArguments(tool.name, tool.parameters, args), ...rest) });
     },
     setActiveTools: async (names: string[]) => {
       active = names;
@@ -61,14 +61,14 @@ type Issue = z.core.$ZodIssue;
 
 type SchemaNode = { anyOf?: unknown; oneOf?: unknown; properties?: Record<string, SchemaNode>; items?: SchemaNode };
 
-/** Whether the object at `path` is, or sits inside, a union (anyOf/oneOf) of the JSON schema, so it is a union branch. */
+/** Whether the object at `path` is, or sits inside, a union (anyOf/oneOf) of the JSON schema, so it is a union branch. A path the walk cannot resolve (a step through additionalProperties, $ref or allOf, where properties/items give no node), mid-path or at the last step, counts as a union branch, so the unknown key is not deleted and the check refuses the input. */
 function inUnion(parameters: unknown, path: PropertyKey[]): boolean {
   let node = parameters as SchemaNode | undefined;
   for (const key of path) {
     if (!node || node.anyOf || node.oneOf) return true;
     node = typeof key === 'number' ? node.items : node.properties?.[String(key)];
   }
-  return Boolean(node?.anyOf || node?.oneOf);
+  return !node || Boolean(node.anyOf || node.oneOf);
 }
 
 const issuePath = (path: PropertyKey[]) => (path.length === 0 ? 'root' : path.map(String).join('.'));
