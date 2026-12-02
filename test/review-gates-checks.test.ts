@@ -142,6 +142,7 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.equal((await step(ws, run => runChecks(ws, run))).passed, false);
     assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
   });
+
   it('retries a failed check once: a pass on rerun is flaky, uses no fix round, and a second failure keeps the rerun output', async () => {
     using counter = tempDir('factory-flaky-');
     const flaky = `if [ -f '${counter.root}/seen' ]; then exit 0; fi; touch '${counter.root}/seen'; exit 1`;
@@ -550,6 +551,7 @@ describe('checks that time out on an idle host', () => {
     assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
     assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
   });
+
   it('reports a check that runs past its timeout', async () => {
     using _quiet = quietHost();
     using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });

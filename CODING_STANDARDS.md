@@ -187,3 +187,7 @@ This is a reviewer judgement rule; no test enforces it.
 ## Object-literal type assertions
 
 Top-level TypeScript files directly in `src/` never assert an object literal with `as T` or `<T>`. `as const`, `as unknown` and `as any` are allowed. Give the type with an annotation or `satisfies` instead, for example `{ kind: 'end' } satisfies CarryDestination`. Test files are not scanned. `test/structure.test.ts` enforces the rule with a file:line message.
+
+## Test file layout
+
+Two layout rules hold in every top-level `test/*.ts` file. A closing `}`, `)` or `]` that starts its line is indented like the line of its opening bracket. Two sibling `it`, `test` or `describe` calls (member forms such as `it.skip` included) have a blank line between them. `test/structure.test.ts` enforces both with `testLayoutProblems` and fails with a `test/<name>:<line>` message. `src/` is not scanned.

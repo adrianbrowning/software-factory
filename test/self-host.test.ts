@@ -494,6 +494,7 @@ describe('self-host warning', () => {
       assert.doesNotMatch(clause, /src\/f\.ts|src\/index\.ts/);
     });
   });
+
   it('a headless run records a start warning, and its resume and review warn without being refused or paused', async () => {
     using repo = tempRepo('factory-selfhost-', { ...FACTORY, 'package.json': PLUGIN, 'ticket.md': '# Add the widget\n\nBuild it.\n' });
     const commands = new Map<string, Command>();
