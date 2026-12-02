@@ -47,6 +47,13 @@ describe('codeHashes', () => {
       same('const m = `one two`;', 'const m = `three four`;');
     });
 
+    it('ignores a change in a literal type or import type argument that holds a space', () => {
+      same("type M = 'Run the checks.';", "type M = 'Run every check.';");
+      same("type M = 'a b' | 'c d';", "type M = 'a x' | 'c y';");
+      same("type T = import('./a b.ts').X;", "type T = import('./a c.ts').X;");
+      same("type T = U['a b'];", "type T = U['a c'];");
+    });
+
     it('keeps text without a space, a changed substitution, and a space added or removed', () => {
       differ("const m = 'warning';", "const m = 'warn';");
       differ("const m = '--no-renames';", "const m = '-M';");

@@ -41,7 +41,7 @@ function blankProse(ts: typeof TypeScript): TypeScript.TransformerFactory<TypeSc
     if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === node;
     if (ts.isBinaryExpression(parent)) return comparisons.has(parent.operatorToken.kind);
     if (ts.isCaseClause(parent)) return parent.expression === node;
-    if (ts.isExternalModuleReference(parent) || ts.isComputedPropertyName(parent) || ts.isLiteralTypeNode(parent)) return true;
+    if (ts.isExternalModuleReference(parent) || ts.isComputedPropertyName(parent)) return true;
     return 'name' in parent && parent.name === node;
   };
   return (context) => {
