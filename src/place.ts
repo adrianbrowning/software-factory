@@ -117,7 +117,7 @@ export async function placeObservationBatch(ws: Workspace, run: Run, { items, sl
   for (const group of byReview(items.filter(item => item.choice === 'leave'))) placeObservations(run, group.review, slice, group.findings, 'left');
 
   const deferred = items.filter(item => item.choice === 'defer');
-  const drafts = deferred.map(({ entry }) => draftOf(run, slice, entry.review, { commit: entry.sha, detail: renderFinding(entry.finding, run.decisions, '###', true), id: entry.finding.id, key: itemKey(entry.review, entry.finding.id), kind: 'observation', title: entry.finding.title }));
+  const drafts = deferred.map(({ entry }) => draftOf(run, slice, entry.review, { category: entry.category, commit: entry.sha, detail: renderFinding(entry.finding, run.decisions, '###', true), id: entry.finding.id, key: itemKey(entry.review, entry.finding.id), kind: 'observation', title: entry.finding.title }));
   const before = run.deferred.length;
   const failure = await deferItems(ws, run, drafts);
   const filed = run.deferred.slice(before);
