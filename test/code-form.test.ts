@@ -102,6 +102,11 @@ describe('codeHashes', () => {
       differ("const v = kind === ('a b' as const);", "const v = kind === ('a c' as const);");
       differ("const v = o[('a b')];", "const v = o[('a c')];");
       differ("switch (k) { case ('a b'): break; }", "switch (k) { case ('a c'): break; }");
+      differ("const v = kind === ('a b' satisfies string);", "const v = kind === ('a c' satisfies string);");
+      differ("const v = kind === <string>'a b';", "const v = kind === <string>'a c';");
+      differ("const v = o['a b'!];", "const v = o['a c'!];");
+      differ("const v = kind === (('a b' as const)!);", "const v = kind === (('a c' as const)!);");
+      same("const m = (('a b' as const));", "const m = (('a c' as const));");
     });
   });
 });
