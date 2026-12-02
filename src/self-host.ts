@@ -15,14 +15,14 @@ const LOADED_DIRS = ['src', 'agents'];
 /** The plugin as omp loaded it: the checkout and the content of each file under src/ and agents/, keyed by path relative to the root. Content, not hashes, because the loaded copy's compare hash is computed later, after the files on disk may have changed. */
 export type LoadedPlugin = { files: Record<string, string>; root: string };
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-/** The text of `bytes`: decoded as UTF-8 when they are valid UTF-8 (so non-ASCII TypeScript parses), otherwise as latin1, so every invalid byte sequence stays distinct. */
+/** The text of `bytes`: decoded as UTF-8 when they are valid UTF-8 (so non-ASCII TypeScript parses), otherwise as latin1 behind a lone surrogate (which valid UTF-8 never decodes to), so no invalid byte sequence equals the text of a valid one. */
 function decodeSource(bytes: Uint8Array) {
   try {
     return UTF8.decode(bytes);
   } catch {
-    return Buffer.from(bytes).toString('latin1');
+    return `\uD800${Buffer.from(bytes).toString('latin1')}`;
   }
 }
 

@@ -130,6 +130,14 @@ describe('self-host warning', () => {
       assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /src\/data\.bin/);
     });
 
+    it('tells apart a non-ts src/ file whose bytes change from invalid UTF-8 to valid UTF-8 with the same latin1 reading', () => {
+      using repo = tempRepo('factory-selfhost-', { 'package.json': PLUGIN, 'src/data.bin': 'x' });
+      writeFileSync(join(repo.root, 'src/data.bin'), Buffer.from([0xff]));
+      const loaded = readPlugin(repo.root);
+      writeFileSync(join(repo.root, 'src/data.bin'), Buffer.from([0xc3, 0xbf]));
+      assert.match(selfHostWarning(repo.root, loaded) ?? assert.fail('no warning'), /src\/data\.bin/);
+    });
+
     it('gives no warning when only skills/ changed or nothing changed', () => {
       using repo = tree();
       const loaded = readPlugin(repo.root);

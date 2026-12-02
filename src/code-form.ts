@@ -16,13 +16,13 @@ function printedHash({ path, source }: SourceFile) {
 /**
  * The compare hash per path for the files of one tree. A `.ts` file under src/ that parses with no syntax error is hashed
  * from its printed form without comments, so a change only to comments or indentation keeps the hash; every other file
- * (agents/, other src/ files, a `.ts` file with a syntax error) is hashed from its raw content.
+ * (agents/, other src/ files, a `.ts` file with a syntax error) is hashed from its raw content (its UTF-16 code units, so a lone surrogate stays distinct).
  */
 export function codeHashes(files: SourceFile[]) {
   const hashes: Record<string, string> = {};
   for (const file of files) {
     const isCode = file.path.startsWith('src/') && file.path.endsWith('.ts');
-    hashes[file.path] = (isCode ? printedHash(file) : undefined) ?? createHash('sha256').update(file.source).digest('hex');
+    hashes[file.path] = (isCode ? printedHash(file) : undefined) ?? createHash('sha256').update(file.source, 'utf16le').digest('hex');
   }
   return hashes;
 }
