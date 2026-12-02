@@ -31,20 +31,48 @@ describe('codeHashes', () => {
     assert.notEqual(hash('src/x.ts', "const a = 'é';"), hash('src/x.ts', "const a = 'ê';"));
   });
 
-  it('tells invalid UTF-8 apart from valid text with the same latin1 reading, and hashes the raw bytes', () => {
-    assert.notEqual(hash('src/x.ts', Buffer.from([0xff])), hash('src/x.ts', Buffer.from([0xc3, 0xbf])));
+  it('tells invalid UTF-8 apart from other invalid UTF-8 in a valid string literal, and hashes the raw bytes', () => {
+    const withByte = (byte: number) => Buffer.concat([Buffer.from("const x = '"), Buffer.from([byte]), Buffer.from("';")]);
+    assert.notEqual(hash('src/x.ts', withByte(0xff)), hash('src/x.ts', withByte(0xfe)));
     assert.equal(hash('agents/a.md', 'a'), 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
   });
 
   describe('prose strings', () => {
     const same = (a: string, b: string) => assert.equal(hash('src/x.ts', a), hash('src/x.ts', b), `${a} vs ${b}`);
-    const differ = (a: string, b: string) => assert.notEqual(hash('src/x.ts', a), hash('src/x.ts', b), `${a} vs ${b}`);
+    const differ = (a: string, b: string) => {
+      // a source that fails to parse falls back to its raw bytes, which would make the pair differ for the wrong reason
+      for (const source of [a, b]) assert.equal(hash('src/x.ts', `${source}\n// c`), hash('src/x.ts', source), `${source} is hashed from its printed form`);
+      assert.notEqual(hash('src/x.ts', a), hash('src/x.ts', b), `${a} vs ${b}`);
+    };
 
     it('ignores a change in string or template text that holds a space', () => {
       same("const m = 'Run the checks.';", "const m = 'Run every check.';");
       same('const m = `Review ${id} is open.`;', 'const m = `Review ${id} opened.`;');
       same('const m = `a ${x} b ${y} c`;', 'const m = `d ${x} e ${y} f`;');
       same('const m = `one two`;', 'const m = `three four`;');
+    });
+
+    it('ignores prose in call arguments, new Error arguments, object values, returns, array elements, assignments and non-comparison operands', () => {
+      const wrap: ((t: string) => string)[] = [
+        (t) => `f(${t});`,
+        (t) => `throw new Error(${t});`,
+        (t) => `const o = { msg: ${t} };`,
+        (t) => `function g() { return ${t}; }`,
+        (t) => `const a = [${t}];`,
+        (t) => `let x; x = ${t};`,
+        (t) => `const y = z || ${t};`,
+        (t) => `const w = ${t} + n;`,
+      ];
+      for (const w of wrap) {
+        same(w("'Run the checks.'"), w("'Run every check.'"));
+        differ(w("'warning'"), w("'warn'"));
+      }
+    });
+
+    it('keeps the key of a destructuring pattern and the property name of an import or export specifier', () => {
+      differ("declare const o: any; const { 'a b': x } = o; export const v = x;", "declare const o: any; const { 'a c': x } = o; export const v = x;");
+      differ("import { 'a b' as x } from './m.ts'; export const v = x;", "import { 'a c' as x } from './m.ts'; export const v = x;");
+      differ("const x = 1; export { x as 'a b' };", "const x = 1; export { x as 'a c' };");
     });
 
     it('ignores a change in a literal type or import type argument that holds a space', () => {
@@ -253,6 +281,58 @@ describe('codeHashes', () => {
     it('tells apart an `import type` from an `import` of the same name', () => {
       const d = { 'src/d.ts': 'export type Ty = number;' };
       assert.notEqual(importer("import type { Ty } from './d.ts';\nexport const x: Ty = 1;", d), importer("import { Ty } from './d.ts';\nexport const x: Ty = 1;", d));
+    });
+  });
+
+  describe('compare-hash gaps', () => {
+    type Tree = Record<string, string>;
+    const hashes = (tree: Tree) => codeHashes(Object.entries(tree).map(([path, source]) => ({ path, content: Buffer.from(source) })));
+
+    it('tells apart an import with empty braces that is added, removed or retargeted, also type-only', () => {
+      const importer = (source: string) => hashes({ 'src/x.ts': 'export const x = 1;', 'src/y.ts': 'export const y = 1;', 'src/i.ts': `${source}\nexport const v = 1;` })['src/i.ts'];
+      for (const kind of ['import', 'import type']) {
+        const base = importer(`${kind} {} from './x.ts';`);
+        assert.notEqual(base, importer(''));
+        assert.notEqual(base, importer(`${kind} {} from './y.ts';`));
+      }
+      assert.equal(importer("import {} from './x.ts';"), importer("import './x.ts';"));
+    });
+
+    it('gives the same importer hash through `export { y } from` and from the module with a local `export { x as y }`', () => {
+      const t = 'const x = 1; export { x as y };';
+      const through = hashes({ 'src/t.ts': t, 'src/w.ts': "export { y } from './t.ts';", 'src/i.ts': "import { y } from './w.ts';\nexport const v = y;" })['src/i.ts'];
+      const direct = hashes({ 'src/t.ts': t, 'src/w.ts': "export { y } from './t.ts';", 'src/i.ts': "import { y } from './t.ts';\nexport const v = y;" })['src/i.ts'];
+      assert.equal(through, direct);
+    });
+
+    it('tells apart one of two `export *` branches retargeted, for namespace and named importers', () => {
+      const importer = (body: string, b: string) => hashes({
+        'src/t.ts': 'export const t = 1;',
+        'src/u.ts': 'export const u = 1;',
+        'src/a.ts': "export { t } from './t.ts';",
+        'src/b.ts': b,
+        'src/w.ts': "export * from './a.ts'; export * from './b.ts';",
+        'src/i.ts': body,
+      })['src/i.ts'];
+      for (const body of ["import * as ns from './w.ts';\nexport const v = ns.t;", "import { t } from './w.ts';\nexport const v = t;"]) {
+        assert.notEqual(importer(body, "export { t } from './t.ts';"), importer(body, "export { u as t } from './u.ts';"));
+      }
+    });
+
+    it('treats two `export *` branches that reach one binding through different aliases as the same, and keeps hashes across a rename', () => {
+      const tree = (name: string, other: string, w = "export * from './a.ts'; export * from './b.ts';") => hashes({
+        'src/t.ts': `const ${name} = 1; export { ${name} as p, ${name} as q };`,
+        'src/u.ts': `export const ${other} = 1;`,
+        'src/a.ts': "export { p as t } from './t.ts';",
+        'src/b.ts': "export { q as t } from './t.ts';",
+        'src/c.ts': `export { ${other} as t } from './u.ts';`,
+        'src/w.ts': w,
+        'src/v.ts': "export * from './a.ts'; export * from './c.ts';",
+        'src/i.ts': "import { t } from './w.ts';\nimport * as ns from './v.ts';\nexport const r = [t, ns.t];",
+      });
+      assert.deepEqual(tree('x', 'u'), tree('y', 'u'));
+      assert.deepEqual(tree('x', 'u'), tree('x', 'v'));
+      assert.equal(tree('x', 'u')['src/i.ts'], tree('x', 'u', "export * from './a.ts';")['src/i.ts']);
     });
   });
 
