@@ -8,7 +8,7 @@ import { resetModuleState } from '../src/index.ts';
 import { readRun, withRun, type Workspace } from '../src/run.ts';
 import { completeSlice, recordReview, runChecks, startReview } from '../src/review.ts';
 import { approvePlan, nextSlice, planSlices, reopenSlice } from '../src/workflow.ts';
-import { CHECKS_OK, commit, review, sh, slice, tempRepo } from './helpers.ts';
+import { CHECKS_OK, commit, listInReport, review, sh, slice, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
 
@@ -84,7 +84,11 @@ describe('completeSlice restack final switch', () => {
     sh(repo.root, 'commit', '-qm', 'drop and ignore secret');
     await withRun(ws, 'demo', run => reopenSlice(ws, run, '01', 'bug'));
     const first = sh(repo.root, 'branch', '--show-current');
-    commit(ws, 'secret.env', 'tracked\n');
+    // Same content as slice 02's commit but another message, so the two commits never share a sha.
+    writeFileSync(join(repo.root, 'secret.env'), 'tracked\n');
+    sh(repo.root, 'add', 'secret.env');
+    sh(repo.root, 'commit', '-qm', 'fix: track secret.env');
+    listInReport(ws);
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
     await review(ws, reviewId, []);
