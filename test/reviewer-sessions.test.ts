@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { ctx, type Handler, load } from './extension.ts';
@@ -157,7 +157,7 @@ describe('resume names the reviewers of an open review that still run', () => {
 
   it('records a reviewer only for the one domain and review its prompt names, and reads CRLF prompts', async () => {
     using repo = tempRepo('factory-reviewers-prompts-', FILES);
-    const { reviewId } = await openReview(repo.root, [{ domain: 'security', reason: 'no input handling' }]);
+    const { reviewId, ws } = await openReview(repo.root, [{ domain: 'security', reason: 'no input handling' }]);
     await resumed(repo.root);
     const hooks = reviewerHooks(repo.root);
     const rejected = [
@@ -172,6 +172,7 @@ describe('resume names the reviewers of an open review that still run', () => {
     await hooks.start(hooks.child('rev-other-name', RESUME_MAIN, 'factory-implementer'), promptFor(reviewId, 'bug'));
     await hooks.start(hooks.child('rev-other-parent', 'someone-else'), promptFor(reviewId, 'bug'));
     assert.deepEqual((await resume(repo.root)).details.openReview?.runningReviewers, []);
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.review?.reviewers, []);
 
     await hooks.start(hooks.child('rev-crlf'), `Review id: ${reviewId}\r\nDomain: bug\r\n`);
     assert.deepEqual((await resume(repo.root)).details.openReview?.runningReviewers, [{ agentId: 'rev-crlf', domain: 'bug' }]);
@@ -245,6 +246,9 @@ describe('resume names the reviewers of an open review that still run', () => {
       await hooks.shutdown(child);
     }
     assert.equal(readRunOrUndefined(plain.root), undefined);
+    assert.equal(readRunOrUndefined(gone.root), undefined);
+    assert.equal(existsSync(join(plain.root, loadConfig(plain.root).scratchDir)), false);
+    assert.equal(existsSync(join(gone.root, loadConfig(gone.root).scratchDir, 'demo')), false);
   });
 });
 

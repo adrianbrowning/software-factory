@@ -789,9 +789,6 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       await trackImplementer(ctx, found, false);
     }
   });
-  // Notes each unfiltered typecheck run of a factory-implementer session on the active slice, for the Factory-observed
-  // typecheck section of its report. Outside a factory run, with no active slice, or for any other session or tool, it
-  // does nothing and never throws.
   // Records a factory-reviewer child session on the open review at the start of its agent loop, from its task prompt,
   // and its end at agent_end (unless it continues) or session_shutdown. Outside a factory run it does nothing and never throws.
   pi.on('before_agent_start', async (event, ctx) => {
@@ -806,6 +803,9 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
     await recordReviewerEnd(ctx, await runForCwd(ctx.cwd));
   });
+  // Notes each unfiltered typecheck run of a factory-implementer session on the active slice, for the Factory-observed
+  // typecheck section of its report. Outside a factory run, with no active slice, or for any other session or tool, it
+  // does nothing and never throws.
   pi.on('tool_result', async (event, ctx) => {
     if (ctx.agent.kind !== 'sub' || ctx.agent.name !== IMPLEMENTER) return;
     try {
