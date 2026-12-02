@@ -737,6 +737,7 @@ enum, or the local name of an import) at its declaration and at every reference 
 a constructor parameter property, and the name in a shorthand property or in an object destructuring element
 that has no property name (`const { x } = o`)), renaming
 or moving a file, a rename that changes which declaration a reference resolves to, and a rename that also changes a
-string without a space still warn. Moving a
+string without a space still warn. Retargeting an `export { ... } from` re-export that no `src/` file imports does not
+warn. Moving a
 declaration between modules still warns. An interactive run can start a new omp session to load the
 files on disk and continue with `/factory resume <feature>`; a headless run goes on with the gates it loaded.
