@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { diffSkips } from '../src/domain-skips.ts';
+import { diffRule, diffSkips } from '../src/domain-skips.ts';
+import { gitBytes } from '../src/exec.ts';
 import { activeSlice, readRun, REVIEW_DOMAINS, type Slice, type Workspace } from '../src/run.ts';
 import { runChecks, startReview, submitDomain } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
@@ -322,4 +323,53 @@ describe('tiny test-only diff rule', { concurrency: 4 }, () => {
     assert.match(checks, /\nDiff rules skip: .*scope \(tiny test-only diff.* \(factory diff rule\)\).*\. Pass a domain in factory_review_start keep/);
     assert.match(await call('factory_review_start', { skip: [] }), /\nSkipped by diff rule: .*scope \(tiny test-only diff.* \(factory diff rule\)\)/);
   });
+});
+
+describe('diffRule blob reads', { concurrency: 4 }, () => {
+  const failing = async () => {
+    throw new Error('read failed');
+  };
+  const counting = () => {
+    const reader = async () => {
+      reader.calls++;
+      return Buffer.from('x\n');
+    };
+    reader.calls = 0;
+    return reader;
+  };
+  const rule = async (ws: Workspace, read: (root: string, blob: string) => Promise<Buffer>) => {
+    const target = activeSlice(readRun(ws, 'demo')) as Slice;
+    return diffRule(ws.root, `${target.parentBranch}...HEAD`, target, false, read);
+  };
+  const none = { reviewed: [], skips: [] };
+  const seams = () => slice('Demo');
+
+  it('matches no rule when a blob read fails for a whitespace-only diff', async () => {
+    using ws = await open({ 'a.txt': 'one  \n' }, root => write(root, 'a.txt', 'one\n'));
+    assert.deepEqual(await rule(ws, failing), none);
+    assert.equal((await rule(ws, (root, blob) => gitBytes(root, 'cat-file', 'blob', blob))).skips.length, 1);
+  });
+
+  it('matches no rule when a blob read fails for a comment-only diff', async () => {
+    using ws = await open({ 'a.ts': 'const a = 1;\n// x\n' }, root => write(root, 'a.ts', 'const a = 1;\n// y\n'), seams());
+    assert.deepEqual(await rule(ws, failing), none);
+    assert.deepEqual((await rule(ws, (root, blob) => gitBytes(root, 'cat-file', 'blob', blob))).reviewed, ['comments', 'scope']);
+  });
+
+  const cheap: Record<string, [Record<string, string>, (root: string) => void]> = {
+    'a non-test, non-TypeScript file': [{ 'README.md': 'one\n' }, root => write(root, 'README.md', 'two\n')],
+    'a non-TypeScript test file over the line limit': [{ 'a.test.js': 'x\n' }, root => write(root, 'a.test.js', lines(5))],
+    'a modified and an added file': [{ 'a.ts': 'x\n' }, root => {
+      write(root, 'a.ts', 'y\n');
+      write(root, 'new.ts', 'z\n');
+    }],
+  };
+  for (const [name, [base, change]] of Object.entries(cheap)) {
+    it(`reads no blob and matches no rule for ${name}`, async () => {
+      using ws = await open(base, change, seams());
+      const read = counting();
+      assert.deepEqual(await rule(ws, read), none);
+      assert.equal(read.calls, 0);
+    });
+  }
 });

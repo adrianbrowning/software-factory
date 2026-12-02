@@ -74,21 +74,37 @@ function textOf(bytes: Buffer) {
   }
 }
 
+type BlobReader = (root: string, blob: string) => Promise<Buffer>;
+const readBlob: BlobReader = (root, blob) => gitBytes(root, 'cat-file', 'blob', blob);
+
 /**
- * The text of both sides of each file of `range` when every file is modified in place (no added, deleted, renamed, copied,
- * mode-changed or binary file); undefined otherwise, and for an empty diff.
+ * The changed files of `range` with their old and new blob ids when every file is modified in place (no added,
+ * deleted, renamed, copied, mode-changed or non-regular file); undefined otherwise, and for an empty diff. Reads no blob.
  */
-async function modifiedTexts(root: string, range: string) {
+async function modifiedEntries(root: string, range: string) {
   const raw = (await git(root, 'diff', '--raw', '--no-renames', '--no-ext-diff', '-z', range)).split('\0');
-  const files: { after: string; before: string; path: string }[] = [];
+  const entries: { newBlob: string; oldBlob: string; path: string }[] = [];
   for (let index = 0; index + 1 < raw.length; index += 2) {
     const [oldMode, newMode, oldBlob, newBlob, status] = (raw[index] ?? '').slice(1).split(' ');
     if (status !== 'M' || oldMode !== newMode || !(oldMode ?? '').startsWith('100') || oldBlob === undefined || newBlob === undefined) return undefined;
-    const [before, after] = await Promise.all([oldBlob, newBlob].map(async blob => textOf(await gitBytes(root, 'cat-file', 'blob', blob))));
-    if (before === undefined || after === undefined) return undefined;
-    files.push({ after, before, path: raw[index + 1] ?? '' });
+    entries.push({ newBlob, oldBlob, path: raw[index + 1] ?? '' });
   }
-  return files.length === 0 ? undefined : files;
+  return entries.length === 0 ? undefined : entries;
+}
+
+/** The text of both sides of each entry; undefined when a side is binary or invalid UTF-8, or when a blob read fails. */
+async function textsOf(root: string, entries: { newBlob: string; oldBlob: string; path: string }[], read: BlobReader) {
+  try {
+    const files: { after: string; before: string; path: string }[] = [];
+    for (const { newBlob, oldBlob, path } of entries) {
+      const [before, after] = await Promise.all([oldBlob, newBlob].map(async blob => textOf(await read(root, blob))));
+      if (before === undefined || after === undefined) return undefined;
+      files.push({ after, before, path });
+    }
+    return files;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the whole slice diff `range` adds at most `limit` lines and removes at most `limit` lines. */
@@ -144,24 +160,33 @@ function sameCode(files: { after: string; before: string; path: string }[]) {
  * with no syntax error and no changed directive comment; exactly comments and scope review it. Tiny test-only diff: every changed file is a modified test
  * file and the diff adds at most 2 and removes at most 2 lines; exactly bug and test-validity review it. Whitespace-only
  * diff: on a slice with no seams the testing domain is skipped. Matches no rule when diff rules do not apply to `slice`
- * (see `diffRulesApply`); `targeted` says the review is targeted.
+ * (see `diffRulesApply`); `targeted` says the review is targeted. Blobs are read through `read` (default:
+ * `git cat-file blob`) only when the raw entries are all modified in place and at least one rule's own cheap filter
+ * passes (comment-only: every path is .ts, .mts or .cts; tiny test-only: every path is a test path and the diff is
+ * within the line limit; whitespace-only: the slice has no seams); a failed blob read matches no rule.
  */
-export async function diffRule(root: string, range: string, slice: Slice, targeted: boolean) {
+export async function diffRule(root: string, range: string, slice: Slice, targeted: boolean, read: BlobReader = readBlob) {
   const none = { reviewed: [] as Domain[], skips: [] as { domain: Domain; reason: string }[] };
   if (!diffRulesApply(slice, targeted)) return none;
-  const files = await modifiedTexts(root, range);
+  const entries = await modifiedEntries(root, range);
+  if (entries === undefined) return none;
+  const commentCandidate = entries.every(entry => COMMENT_ONLY_PATH.test(entry.path));
+  const tinyCandidate = entries.every(entry => TEST_PATH.test(entry.path)) && (await withinLines(root, range, 2));
+  const whitespaceCandidate = slice.seams.length === 0;
+  if (!commentCandidate && !tinyCandidate && !whitespaceCandidate) return none;
+  const files = await textsOf(root, entries, read);
   if (files === undefined) return none;
-  if (files.every(file => COMMENT_ONLY_PATH.test(file.path)) && sameCode(files) && !(await changesDirective(root, range))) {
+  if (commentCandidate && sameCode(files) && !(await changesDirective(root, range))) {
     const reviewed: Domain[] = ['comments', 'scope'];
     const reason = 'comment-only diff: only modified .ts, .mts or .cts files whose code is unchanged (factory diff rule)';
     return { reviewed, skips: REVIEW_DOMAINS.filter(domain => !reviewed.includes(domain)).map(domain => ({ domain, reason })) };
   }
-  if (files.every(file => TEST_PATH.test(file.path)) && (await withinLines(root, range, 2))) {
+  if (tinyCandidate) {
     const reviewed: Domain[] = ['bug', 'test-validity'];
     const reason = 'tiny test-only diff: only modified test files, at most 2 lines added and 2 removed (factory diff rule)';
     return { reviewed, skips: REVIEW_DOMAINS.filter(domain => !reviewed.includes(domain)).map(domain => ({ domain, reason })) };
   }
-  if (slice.seams.length === 0 && files.every(file => file.before.replace(ASCII_WHITESPACE, '') === file.after.replace(ASCII_WHITESPACE, ''))) {
+  if (whitespaceCandidate && files.every(file => file.before.replace(ASCII_WHITESPACE, '') === file.after.replace(ASCII_WHITESPACE, ''))) {
     return { ...none, skips: [{ domain: 'testing' as Domain, reason: 'whitespace-only diff: every changed file differs only in ASCII whitespace (factory diff rule)' }] };
   }
   return none;
