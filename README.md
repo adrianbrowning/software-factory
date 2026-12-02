@@ -202,6 +202,9 @@ omp -p --wait-async --no-extensions -e <plugin dir> --max-cost 25 --max-time 540
 numbers, `#numbers` or issue URLs (at most 20), given after the primary issue. The run is still named after the primary
 issue. It needs a GitHub primary issue, not an issue file.
 
+Several style deferred issues can be built in one run: name one as the issue and the others with `--related`, found by
+their body line `Category: style`. The run then plans them in one slice.
+
 ```text
 /factory headless 294 --related 260,#285,https://github.com/o/r/issues/209
 ```
