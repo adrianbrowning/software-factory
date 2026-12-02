@@ -177,6 +177,9 @@ Resume also moves a running run's active slice in a fix round to checks when its
 commit) are all in the stored report's Commits and Open names no stop report.
 Resume also copies the latest pause cause, redacted, once into the open fix file of an active slice in fix, as a
 `## Pause cause` section; it adds no fix item.
+Resume also names, on the reply's Open review line, each domain with no submission whose reviewer session still runs in
+this omp process, with its agent id, so the orchestrator waits for it instead of spawning it again; a reviewer
+recorded by another or an earlier omp process counts as not running.
 
 ### Headless runs
 

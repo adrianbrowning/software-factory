@@ -15,6 +15,7 @@ import {
   requireActive, keptLastRound, requireNotStalled, reportFile, stallNotice, writeAtomic,
   filed, needsFullReview,
 } from './run.ts';
+import { reviewAction, runningReviewers } from './reviewer-sessions.ts';
 import { rerunChecksAfterStall } from './given-back.ts';
 import { moveCarried } from './legacy-observations.ts';
 import { copyPauseCause } from './pause-cause.ts';
@@ -747,16 +748,6 @@ export function pauseRun(run: Run, reason: string) {
   markPaused(run, reason);
 }
 
-/** The next step of an open review: only the domains with no submission get a reviewer, then the validator. */
-function reviewAction(review: NonNullable<Slice['review']>, where: string) {
-  const missing = reviewDomains(review.skipped).filter(domain => review.submissions[domain] === undefined);
-  if (missing.length > 0) {
-    return `Finish review ${review.id} of ${where}: spawn only the reviewers for the domains with no submission (${missing.join(', ')}), then the validator, then call factory_review_record.`;
-  }
-  if (review.validation === undefined) return `Finish review ${review.id} of ${where}: every domain has submitted; spawn the validator, then call factory_review_record.`;
-  return `Review ${review.id} of ${where} has every domain and the validation submitted: call factory_review_record.`;
-}
-
 /**
  * Pauses a run with a recorded reason, whatever its status. A stop gate pauses from intake, running or done;
  * factory_pause from intake or running; `/factory pause` goes through `pauseRun`, which stays running-only.
@@ -892,8 +883,11 @@ const reportNote = (slice: Slice) => `${reportFile(slice)} in the run directory`
 const afterImplementer = (slice: Slice) =>
   `, then read its report file (${reportNote(slice)}) and handle any stop report in its Open list, then call factory_checks.`;
 
-/** The one thing the orchestrator should do next, in words a model can act on. */
-export function nextAction(run: Run): string {
+/**
+ * The one thing the orchestrator should do next, in words a model can act on. `running` names the domains of an open
+ * review whose reviewer still runs; only the resume reply passes it, every other caller lists every domain with no submission.
+ */
+export function nextAction(run: Run, running: readonly string[] = []): string {
   if (run.status === 'intake') {
     const step = run.mode === 'headless' ? 'Ask the user no questions: take the narrower, conservative reading of each ambiguity and record it with factory_decide, then propose' : 'Clarify the issue with the user, then propose';
     return `The issue text is in issue.md in the run directory: read it there, do not fetch the issue again with gh. ${step} slices with factory_plan.`;
@@ -926,7 +920,7 @@ export function nextAction(run: Run): string {
       if (slice.review === undefined && slice.targeting !== undefined) return `The review of ${where} is a targeted review after ${slice.targeting.from}: call factory_review_start with no skips; the factory picks the domains.`;
       return slice.review === undefined
         ? `Pick the review domains for ${where} from its changed files, then call factory_review_start with the domains to skip.`
-        : reviewAction(slice.review, where);
+        : reviewAction(slice.review, where, running);
     case 'ready':
       if (needsFullReview(slice)) return `The last green review of ${where} was targeted: call factory_review_start for a full review of the same commit (no new checks), then factory_complete_slice.`;
       if (run.mode !== 'headless' && slice.unplaced.length > 0) {
@@ -948,7 +942,7 @@ function openReviewOf(ws: Workspace, run: Run) {
   const review = slice?.phase === 'review' ? slice.review : undefined;
   if (review === undefined) return undefined;
   const missing = reviewDomains(review.skipped).filter(domain => review.submissions[domain] === undefined);
-  return { ...reviewPaths(ws, run, review.id), missingDomains: missing, reviewId: review.id, validated: review.validation !== undefined };
+  return { ...reviewPaths(ws, run, review.id), missingDomains: missing, reviewId: review.id, runningReviewers: runningReviewers(review), validated: review.validation !== undefined };
 }
 
 export function summarize(ws: Workspace, run: Run) {
