@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { resetModuleState } from '../src/index.ts';
 import { submitStack } from '../src/submit.ts';
@@ -59,5 +61,18 @@ describe('submit: returning to the starting branch after a gh failure', () => {
     // s2.txt exists only on slice 02; a local change to it blocks the switch back to main.
     using _gh = fakeGh({ fail: 'stack init', onFail: 'echo changed > s2.txt; echo "init exploded" >&2', stack: undefined });
     await assert.rejects(step(ws, run => submitStack(ws, run)), /init exploded[\s\S]*Switching back to main also failed/);
+  });
+
+  it('does not overwrite an ignored local file when switching back to the starting branch', async () => {
+    using ws = workspace();
+    await doneRun(ws, 2);
+    // main tracks secret.env, which the slice branches lack and the checkout ignores; the failing gh leaves a local copy there.
+    appendFileSync(join(ws.root, '.git', 'info', 'exclude'), 'secret.env\n');
+    writeFileSync(join(ws.root, 'secret.env'), 'tracked\n');
+    sh(ws.root, 'add', '-f', 'secret.env');
+    sh(ws.root, 'commit', '-qm', 'track secret');
+    using _gh = fakeGh({ fail: 'stack init', onFail: 'echo local > secret.env; echo "init exploded" >&2', stack: undefined });
+    await assert.rejects(step(ws, run => submitStack(ws, run)), /init exploded[\s\S]*Switching back to main also failed/);
+    assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
   });
 });
