@@ -71,7 +71,7 @@ import {
   summarize,
 } from './workflow.ts';
 import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
-import { sourceInputSchema } from './source.ts';
+import { sourceAdvertisedSchema, sourceInputSchema } from './source.ts';
 
 const DEFAULT_FACTORY_REPO = 'adrianbrowning/software-factory';
 /** Tools `factory_start` activates; they stay out of every other session's tool list. */
@@ -101,7 +101,7 @@ export const MAX_IDLE_STOP_ATTEMPTS = 3;
 const startSchema = z.object({
   feature: z.string().optional().describe('kebab-case run name for a new run'),
   resume: z.string().optional().describe('Feature name of an existing run to resume instead of starting one'),
-  source: sourceInputSchema.optional().describe('The issue, required for a new run: github or file by ref (the tool loads it), jira or text in full'),
+  source: sourceAdvertisedSchema.optional().describe('The issue, required for a new run: github or file by ref (the tool loads it), jira or text in full'),
 });
 const decisionsSchema = z.object({
   decisions: z
@@ -291,7 +291,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const pinned = params.base === undefined ? undefined : { branch: params.base, sha: await localBranchSha(ws, params.base) };
       requireAvailableModels(ws.config.models, spec => ctx.models.resolve(spec));
       requireOrchestratorSession(ws.config.models, ctx, 'start');
-      const loaded = await loadSource(ctx, ws, params.source, mode);
+      const loaded = await loadSource(ctx, ws, sourceInputSchema.parse(params.source), mode);
       notes.push(...loaded.notes, ...(await ensureChecks(ctx, ws, mode)));
       run = await startRun(ws, {
         annotate: created => {
