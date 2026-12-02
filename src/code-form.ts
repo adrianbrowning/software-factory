@@ -107,8 +107,26 @@ function declaration(tree: Tree, path: string, name: string, seen = new Set<stri
   }
   return locals.has(name) ? { path, name } : undefined;
 }
+/** The export table of the src/ module at `path`: each name it exports directly (declared or re-exported by name), with its declaring src/ path and declared name, or with the specifier and name it ends at outside src/; sorted, as JSON. */
+function exportTable(tree: Tree, path: string) {
+  const { reexports, locals } = tree.exports(path);
+  const rows: string[] = [];
+  for (const name of new Set([...locals, ...reexports.keys()])) {
+    const declared = declaration(tree, path, name);
+    const reexport = reexports.get(name);
+    rows.push(JSON.stringify(declared !== undefined ? [name, declared.path, declared.name] : [name, 'ext', reexport?.specifier, reexport?.name]));
+  }
+  return rows.sort();
+}
 
-/** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a side-effect import is its resolved path (or specifier). */
+/** The literal specifier of each `import('...')` call in `node`. */
+function dynamicImports(ts: Ts, node: TypeScript.Node, found: string[] = []) {
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0]!)) found.push(node.arguments[0].text);
+  ts.forEachChild(node, child => void dynamicImports(ts, child, found));
+  return found;
+}
+
+/** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a side-effect import is its resolved path (or specifier). A namespace import and an `import('...')` of a src/ module also hold that module's export table, so pointing one of its re-exports at another declaration changes the importer's entries. */
 function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.SourceFile) {
   const entries: string[] = [];
   for (const statement of file.statements) {
@@ -120,6 +138,7 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
       entries.push(JSON.stringify(declared === undefined ? [local, 'ext', specifier, imported, typeOnly] : [local, 'src', declared.path, declared.name, typeOnly]));
     };
+    if (target !== undefined && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) entries.push(JSON.stringify(['ns', target, exportTable(tree, target)]));
     if (clause === undefined) entries.push(JSON.stringify([target ?? specifier]));
     else {
       if (clause.name) add(clause.name.text, 'default', clause.isTypeOnly);
@@ -127,6 +146,10 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
       if (bindings && ts.isNamespaceImport(bindings)) add(bindings.name.text, '*', clause.isTypeOnly);
       else if (bindings) for (const element of bindings.elements) add(element.name.text, (element.propertyName ?? element.name).text, clause.isTypeOnly || element.isTypeOnly);
     }
+  }
+  for (const specifier of dynamicImports(ts, file)) {
+    const target = resolveSpecifier(tree, path, specifier);
+    if (target !== undefined) entries.push(JSON.stringify(['dyn', target, exportTable(tree, target)]));
   }
   return entries.sort();
 }

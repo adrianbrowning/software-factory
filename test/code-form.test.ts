@@ -157,6 +157,16 @@ describe('codeHashes', () => {
       assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
     });
 
+    it('tells apart a re-export pointed at another declaration for a namespace importer', () => {
+      const body = "import * as ns from './w.ts';\nexport const x = ns.t;";
+      assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
+    });
+
+    it('tells apart a re-export pointed at another declaration for a dynamic importer', () => {
+      const body = "export const x = import('./w.ts').then(m => m.t);";
+      assert.notEqual(importer(body, { 'src/w.ts': "export { t } from './t.ts';" }), importer(body, { 'src/w.ts': "export { u as t } from './u.ts';" }));
+    });
+
     it('keeps the specifier of an external module, and of an import reached only through export *', () => {
       assert.notEqual(importer("import { readFile } from 'node:fs';"), importer("import { readFile } from 'node:fs/promises';"));
       const star = { 'src/w.ts': "export * from './t.ts';", 'src/v.ts': "export * from './t.ts';" };
