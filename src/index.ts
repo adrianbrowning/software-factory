@@ -254,6 +254,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     let warned = '';
     let branchNote = '';
     const mode = params.mode ?? 'interactive';
+    const source = params.source === undefined ? undefined : sourceInputSchema.parse(params.source);
     if (params.resume !== undefined) {
       const feature = requireFeatureName(params.resume);
       if (!existsSync(statePath(ws, feature))) throw new Error(`No run named "${feature}".`);
@@ -283,7 +284,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         return latest;
       });
     } else {
-      if (params.feature === undefined || params.source === undefined) throw new Error('A new run needs feature and source.');
+      if (params.feature === undefined || source === undefined) throw new Error('A new run needs feature and source.');
       const bound = boundAt(entry);
       if (bound !== undefined && isRunning(bound)) {
         throw new Error(`Run "${bound.feature}" is still running in this repository. Finish or /factory pause it first.`);
@@ -291,7 +292,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const pinned = params.base === undefined ? undefined : { branch: params.base, sha: await localBranchSha(ws, params.base) };
       requireAvailableModels(ws.config.models, spec => ctx.models.resolve(spec));
       requireOrchestratorSession(ws.config.models, ctx, 'start');
-      const loaded = await loadSource(ctx, ws, sourceInputSchema.parse(params.source), mode);
+      const loaded = await loadSource(ctx, ws, source, mode);
       notes.push(...loaded.notes, ...(await ensureChecks(ctx, ws, mode)));
       run = await startRun(ws, {
         annotate: created => {

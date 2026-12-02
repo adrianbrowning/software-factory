@@ -468,6 +468,7 @@ describe('factory_start related issue hardening', () => {
     assert.match(await outcome({ kind: 'file', ref: 'ticket.md', related: ['2'] }), /`related` is only for github sources/);
     assert.match(await outcome({ ...SOURCE, kind: 'text', related: [{ ref: '9', title: 'x' }] }), /`related` is only for github sources/);
     assert.match(await outcome({ ...SOURCE, kind: 'jira', related: [{ ref: '9', title: 'x' }] }), /`related` is only for github sources/);
+    assert.match(await call('factory_start', { resume: 'demo', source: { kind: 'file', ref: 'ticket.md', related: ['2'] } }).catch(error => String(error)), /`related` is only for github sources/);
     assert.match(await outcome({ kind: 'github', ref: '1', related: refs(20) }), /Run \\"demo\\"/);
   });
 });
