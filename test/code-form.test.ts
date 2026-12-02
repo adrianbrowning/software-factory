@@ -289,5 +289,23 @@ describe('codeHashes', () => {
       assert.notEqual(importerOf('a'), importerOf('c'));
       assert.notEqual(one("declare function addEvent(r: unknown, k: string): void; addEvent(1, 'fix-observations');"), one("declare function addEvent(r: unknown, k: string): void; addEvent(1, 'fix-after-green');"));
     });
+
+    it('changes the hash for a renamed constructor parameter property but not for an ordinary parameter', () => {
+      assert.notEqual(one('export class C { constructor(public x: number) {} }'), one('export class C { constructor(public y: number) {} }'));
+      assert.notEqual(one('export class C { constructor(readonly x: number) {} }'), one('export class C { constructor(readonly y: number) {} }'));
+      assert.equal(one('export class C { constructor(x: number) { this.v = x; } v = 0; }'), one('export class C { constructor(y: number) { this.v = y; } v = 0; }'));
+    });
+
+    it('keeps every hash when a function is renamed at its declaration, import and uses through an `export *` barrel', () => {
+      const tree = (name: string) => hashes({ 'src/a.ts': `export function ${name}() {}`, 'src/w.ts': "export * from './a.ts';", 'src/b.ts': `import { ${name} } from './w.ts';\n${name}();` });
+      assert.deepEqual(tree('go'), tree('run'));
+    });
+
+    it('changes the importer hash when the barrel is retargeted or the starred declaration is replaced', () => {
+      const tree = (barrel: string, a: string) => hashes({ 'src/a.ts': a, 'src/c.ts': 'export function run() {}', 'src/w.ts': barrel, 'src/b.ts': "import { run } from './w.ts';\nrun();" })['src/b.ts'];
+      const base = tree("export * from './a.ts';", 'export function run() {}');
+      assert.notEqual(tree("export * from './c.ts';", 'export function run() {}'), base);
+      assert.notEqual(tree("export * from './a.ts';", 'export function other() {} export function run() {}'), base);
+    });
   });
 });

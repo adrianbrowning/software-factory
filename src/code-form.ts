@@ -119,12 +119,13 @@ class Tree {
     return index === undefined ? undefined : `${path}#${index}`;
   }
 
-  /** The name-free id for an identifier that resolves to a binding declared in the tree; undefined when it keeps its text (a property name, the name in a shorthand property or an object destructuring element, a name after `.`, or a name declared outside src/). */
+  /** The name-free id for an identifier that resolves to a binding declared in the tree; undefined when it keeps its text (a property name, a constructor parameter property name, the name in a shorthand property or an object destructuring element, a name after `.`, or a name declared outside src/). */
   nameFree(node: TypeScript.Identifier) {
     const ts = this.ts;
     const parent = node.parent;
     if ((ts.isPropertyAccessExpression(parent) && parent.name === node) || (ts.isQualifiedName(parent) && parent.right === node)) return undefined;
     if (ts.isBindingElement(parent) && parent.name === node && !parent.propertyName && ts.isObjectBindingPattern(parent.parent)) return undefined;
+    if (ts.isParameter(parent) && parent.name === node && ts.isParameterPropertyDeclaration(parent, parent.parent)) return undefined;
     return this.symbolId(this.checker().getSymbolAtLocation(node));
   }
 
@@ -239,7 +240,7 @@ function declaredName(tree: Tree, declared: { path: string | undefined; name: st
   return declared.path === undefined ? declared.name : tree.declarationId(declared.path, declared.name);
 }
 
-/** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and declared name, or with the specifier and name it ends at outside src/; sorted, as JSON. */
+/** The export table of the src/ module at `path`: each name it exports (declared, re-exported by name, or reached through `export * from`), with its declaring src/ path and the declaration's name-free id (see `declaredName`), or with the specifier and name it ends at outside src/; sorted, as JSON. */
 function exportTable(tree: Tree, path: string) {
   const { reexports } = tree.exports(path);
   const rows: string[] = [];
@@ -259,7 +260,7 @@ function dynamicImports(ts: Ts, node: TypeScript.Node, found: string[] = []) {
   return found;
 }
 
-/** The sorted entries of the imports of the module at `path`, each as JSON: the local name with the declaring src/ path and declared name, or with the module specifier and imported name when the import does not resolve to a src/ declaration; a name reached through `export * from` keeps its specifier and imported name and also holds the declaration it resolves to; a side-effect import is its resolved path (or specifier). A namespace import and an `import('...')` of a src/ module also hold that module's export table (star exports included), so pointing one of its re-exports at another declaration changes the importer's entries. */
+/** The sorted entries of the imports of the module at `path`, each as JSON: the declaring src/ path and the declaration's name-free id (the local name is not part of the entry), plus the type-only flag, or the module specifier and imported name when the import does not resolve to a src/ declaration; a name reached through `export * from` keeps its module specifier and holds the declaration id in place of the imported name (an unresolved name keeps its imported name); a side-effect import is its resolved path (or specifier). A namespace import and an `import('...')` of a src/ module also hold that module's export table (star exports included), so pointing one of its re-exports at another declaration changes the importer's entries. */
 function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.SourceFile) {
   const entries: string[] = [];
   for (const statement of file.statements) {
@@ -271,7 +272,7 @@ function importEntries(ts: Ts, tree: Tree, path: string, file: TypeScript.Source
       const declared = target === undefined || imported === '*' ? undefined : declaration(tree, target, imported);
       const slot = declared === undefined ? [] : [declared.path ?? declared.specifier, declaredName(tree, declared)];
       // The local name is not part of the entry: a use of the binding is printed as this key instead.
-      const key = declared === undefined ? ['ext', specifier, imported] : declared.viaStar || declared.path === undefined ? ['ext', specifier, imported, ...slot] : ['src', ...slot];
+      const key = declared === undefined ? ['ext', specifier, imported] : declared.viaStar && declared.path !== undefined ? ['ext', specifier, ...slot] : declared.path === undefined ? ['ext', specifier, imported, ...slot] : ['src', ...slot];
       tree.importIds.set(local, JSON.stringify(key));
       entries.push(JSON.stringify([...key, typeOnly]));
     };
