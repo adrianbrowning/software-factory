@@ -28,6 +28,7 @@ describe('checkToolArguments', () => {
 
   it('does not delete an unknown key inside a union branch', () => {
     assert.throws(() => checkToolArguments('factory_x', parameters, { ...valid, escalate: [{ decision: 'x', criterion: 'y' }] }), (error: Error) => error.message.startsWith('Validation failed for tool "factory_x":'));
+    assert.throws(() => checkToolArguments('factory_x', parameters, { ...valid, escalate: [{ decision: 'x', extra: 1 }] }), (error: Error) => error.message.startsWith('Validation failed for tool "factory_x":'));
   });
 
   it('throws for a parameters schema with a not keyword other than { not: {} }', () => {
