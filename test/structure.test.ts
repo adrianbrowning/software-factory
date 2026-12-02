@@ -624,6 +624,11 @@ describe('objectLiteralAssertions', () => {
     ]);
   });
 
+  it('reports the line of the opening parenthesis when the brace is on a later line', () => {
+    const source = ['const c = (', '  {', '    a: 1,', '  }', ') as V;'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:1: object literal asserted as V; ${fix}`]);
+  });
+
   it('reports the line of the < of an angle-bracket assertion', () => {
     const source = ['const a =', '  <T>{', '    a: 1,', '  };'].join('\n');
     assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:2: object literal asserted as T; ${fix}`]);
