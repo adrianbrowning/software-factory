@@ -160,8 +160,10 @@ function sameCode(files: { after: string; before: string; path: string }[]) {
  * with no syntax error and no changed directive comment; exactly comments and scope review it. Tiny test-only diff: every changed file is a modified test
  * file and the diff adds at most 2 and removes at most 2 lines; exactly bug and test-validity review it. Whitespace-only
  * diff: on a slice with no seams the testing domain is skipped. Matches no rule when diff rules do not apply to `slice`
- * (see `diffRulesApply`); `targeted` says the review is targeted. Blobs are read only after the cheap filters (the raw
- * entries, the paths, the line counts) pass, through `read` (default: `git cat-file blob`); a failed blob read matches no rule.
+ * (see `diffRulesApply`); `targeted` says the review is targeted. Blobs are read through `read` (default:
+ * `git cat-file blob`) only when the raw entries are all modified in place and at least one rule's own cheap filter
+ * passes (comment-only: every path is .ts, .mts or .cts; tiny test-only: every path is a test path and the diff is
+ * within the line limit; whitespace-only: the slice has no seams); a failed blob read matches no rule.
  */
 export async function diffRule(root: string, range: string, slice: Slice, targeted: boolean, read: BlobReader = readBlob) {
   const none = { reviewed: [] as Domain[], skips: [] as { domain: Domain; reason: string }[] };
