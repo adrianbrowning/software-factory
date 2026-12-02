@@ -52,6 +52,7 @@ const HOLDS: Record<string, [Record<string, string>, (root: string) => void]> = 
   'a changed triple-slash reference': [{ 'a.ts': '/// <reference types="node" />\nconst a = 1;\n' }, root => write(root, 'a.ts', '/// <reference types="vite" />\nconst a = 1;\n')],
   'a shebang line': [{ 'a.ts': 'const a = 1;\n' }, root => write(root, 'a.ts', '#!/usr/bin/env node\nconst a = 1;\n')],
   'an added c8 ignore comment': [{ 'a.ts': 'const a = 1;\n' }, root => write(root, 'a.ts', '/* c8 ignore next */\nconst a = 1;\n')],
+  'an added @ts-expect-error line in a file marked -diff by .gitattributes': [{ '.gitattributes': '*.ts -diff\n', 'a.ts': 'const a = 1;\n' }, root => write(root, 'a.ts', '  // @ts-expect-error wrong type\nconst a = 1;\n')],
   'a .tsx file': [{ 'a.tsx': 'const a = 1; // x\n' }, root => write(root, 'a.tsx', 'const a = 1; // y\n')],
   'a .js file': [{ 'a.js': 'const a = 1; // x\n' }, root => write(root, 'a.js', 'const a = 1; // y\n')],
   'a README next to a comment-only .ts change': [

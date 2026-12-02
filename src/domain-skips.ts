@@ -115,7 +115,7 @@ const DIRECTIVE = /@ts-|eslint-|\/\/\/\s*<|^\s*#!|\b(?:c8|istanbul|v8)\s+ignore\
 /** Whether any added or removed line of the diff `range`, without its leading + or -, is a directive comment or shebang. */
 async function changesDirective(root: string, range: string) {
   let inHunk = false;
-  for (const line of (await git(root, '-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-renames', '--no-ext-diff', range)).split('\n')) {
+  for (const line of (await git(root, '-c', 'core.quotePath=false', 'diff', '-U0', '--text', '--no-textconv', '--no-color', '--no-renames', '--no-ext-diff', range)).split('\n')) {
     if (line.startsWith('diff --git ')) inHunk = false;
     else if (line.startsWith('@@')) inHunk = true;
     else if (inHunk && (line.startsWith('+') || line.startsWith('-')) && DIRECTIVE.test(line.slice(1))) return true;
