@@ -70,7 +70,7 @@ import {
   startRun,
   summarize,
 } from './workflow.ts';
-import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
+import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroPlanWarning, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
 import { sourceAdvertisedSchema, sourceInputSchema } from './source.ts';
 
 const DEFAULT_FACTORY_REPO = 'adrianbrowning/software-factory';
@@ -377,14 +377,16 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const slices = planSlices(ws, current, params.slices, base);
       const target = base.landOn === undefined ? `PRs target ${base.trunk}` : `/factory submit fast-forwards ${base.landOn} to the top slice; no PRs`;
       const where = `Slice 01 branches from ${base.baseRef} (${base.baseSha.slice(0, 12)}); ${target}.`;
-      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${planSummary(slices)}`))) {
+      const warning = retroPlanWarning(current.source, slices);
+      const note = warning === undefined ? '' : `${warning}\n\n`;
+      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${planSummary(slices)}`))) {
         return reply('The user rejected the plan. Ask what to change, then call factory_plan again.');
       }
       const run = await withRun(ws, feature, current => {
         approvePlan(ws, current, planSlices(ws, current, params.slices, base), base);
         return current;
       });
-      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\nNext: ${nextAction(run)}`);
+      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}Next: ${nextAction(run)}`);
     },
   });
 
