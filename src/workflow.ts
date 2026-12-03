@@ -248,7 +248,7 @@ export function renderTicket(run: Run, slice: Slice, budget: number) {
   const pinning =
     slice.noTestReason === undefined
       ? ''
-      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false.`;
+      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false. Exception: when this slice's commits change only test files (for example a slice that strengthens a test's assertion), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red.`;
   const seams =
     slice.seams.length > 0
       ? `${slice.seams.map(seam => `- ${seam}`).join('\n')}\n\nEach seam is the public interface the tests go through. A file named in a seam is a location hint: where that interface lived at plan time. When this slice moves the interface, test it at its new place and keep no re-export only to match the seam.${pinning}`

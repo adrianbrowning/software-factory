@@ -279,10 +279,94 @@ describe('implementer sessions', () => {
       assert.match(await call('factory_implementer_report', { behaviors: [{ ...behavior, seenRed: false, red: undefined }, behavior], checks: [], commits: [], open: [] }, implementer), /Replaced the stored report/);
     });
 
-    it('stores an all-unseen-red report for a slice that has seams and a noTestReason', async () => {
+    describe('a test-only slice with a noTestReason', () => {
+      const unseen = { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] as string[] };
+      const refusal = (parent: string) =>
+        `Nothing stored. Slice 01 has test seams (cli) but its commits past ${parent} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`;
+      const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
+        try {
+          await call('factory_implementer_report', args, who as never);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return 'stored';
+      };
+
+      it('refuses an all-unseen-red report with the exact full text, and writes no report file', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        const parent = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(await message(call, unseen, implementer), refusal(parent));
+        assert.equal(existsSync(file(repo.root)), false);
+      });
+
+      it('refuses when the commits change two test files, and keeps the earlier stored report byte for byte', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        const parent = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await call('factory_implementer_report', { ...unseen, open: ['NEEDS SEAM: x'] }, implementer);
+        const before = readFileSync(file(repo.root), 'utf8');
+        commitFile(repo.root, 'test/a.test.ts');
+        commitFile(repo.root, 'test/b.test.ts');
+        assert.equal(await message(call, unseen, implementer), refusal(parent));
+        assert.equal(readFileSync(file(repo.root), 'utf8'), before);
+      });
+
+      it('stores the report when one behavior is seen red and another is not', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [...unseen.behaviors, behavior] }, implementer), /Stored the report/);
+      });
+
+      it('still refuses a report with no behavior with the existing empty-behaviors text, not the test-only one', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(
+          await message(call, { ...unseen, behaviors: [] }, implementer),
+          'Nothing stored. Slice 01 has test seams (cli) but the report lists no behavior. List the test that pins the code (an existing one is fine) in behaviors with seenRed false, or report NEEDS SEAM in Open.',
+        );
+      });
+
+      it('stores an all-unseen-red report when Open names any stop report', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        for (const stop of ['NEEDS SEAM: x', 'SLICE TOO BIG: y', 'MISSING DEPENDENCY: z']) {
+          assert.match(await call('factory_implementer_report', { ...unseen, open: [stop] }, implementer), /Stored the report|Replaced the stored report/);
+        }
+      });
+
+      it('stores an all-unseen-red report in fix mode', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        const sha = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await withRun({ config: loadConfig(repo.root), root: repo.root }, 'demo', run => { run.slices[0]!.fixFromSha = sha; });
+        assert.match(await call('factory_implementer_report', { ...unseen, fixItems: ['bug-f1: not a defect: x'] }, implementer), /Stored the report/);
+      });
+
+      it('stores an all-unseen-red report for a slice without seams', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'tests only', seams: [] });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+    });
+
+    it('stores an all-unseen-red report for a slice with a noTestReason whose commits change a test file and a non-test file', async () => {
       using repo = emptyRepo();
       const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
       commitFile(repo.root, 'test/a.test.ts');
+      commitFile(repo.root, 'src/a.ts');
+      assert.match(await call('factory_implementer_report', { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] }, implementer), /Stored the report/);
+    });
+
+    it('stores an all-unseen-red report for a slice with a noTestReason that has no commits past its parent', async () => {
+      using repo = emptyRepo();
+      const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
       assert.match(await call('factory_implementer_report', { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] }, implementer), /Stored the report/);
     });
 
@@ -518,18 +602,18 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'behavior stays the same' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\.\n\n## Checks/);
+    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\.\n\n## Checks/);
     using plain = emptyRepo();
     const normal = await startedRun(plain.root);
     const normalTicket = readFileSync(/Ticket: ([^\\]+)/.exec(normal.next)?.[1] ?? '', 'utf8');
-    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red/);
+    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red|change only test files/);
   });
 
   it('renders one period after a noTestReason that already ends with a period', async () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'Behavior stays the same.' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\.\n\n## Checks/);
+    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\.\n\n## Checks/);
   });
 
   it('says in the factory_next reply that factory_checks runs the full checks and the implementer runs only what it touched', async () => {

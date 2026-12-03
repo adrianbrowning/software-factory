@@ -140,7 +140,14 @@ function recordFixedObservations(run: Run, slice: Slice, fixItems: string[], own
 
 const STOP_REPORT = /NEEDS SEAM|SLICE TOO BIG|MISSING DEPENDENCY/;
 
-/** Counts a test file by the shared TEST_PATH rule, which the review's test-validity path skip also uses. */
+/**
+ * Build-mode gate for a slice with seams, by the shared TEST_PATH rule (which the review's test-validity path skip also
+ * uses). Stop reports in Open, fix mode and a slice without seams are exempt. A report that lists no behavior is refused
+ * first, with advice that depends on the noTestReason. Without a noTestReason the slice's commits past its parent must
+ * change a test file and one behavior must be seen red. With a noTestReason the changed-test-file rule stays off and the
+ * seen-red rule applies only to a test-only slice: its commits change at least one path and every path matches TEST_PATH.
+ * A slice whose commits change a non-test path or no path keeps the exemption from the seen-red rule.
+ */
 async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: ImplementerReport, fixMode: boolean) {
   if (fixMode || slice.seams.length === 0 || report.open.some(item => STOP_REPORT.test(item))) return;
   const prefix = `Nothing stored. Slice ${slice.id} has test seams (${slice.seams.join('; ')}) but`;
@@ -148,12 +155,22 @@ async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: Im
     ? 'List the test that pins the code (an existing one is fine) in behaviors with seenRed false, or report NEEDS SEAM in Open.'
     : 'Commit a red-first test through one of these seams and report it in behaviors, or report NEEDS SEAM in Open.';
   if (report.behaviors.length === 0) throw new Error(`${prefix} the report lists no behavior. ${advice}`);
-  if (slice.noTestReason !== undefined) return;
+  const seenRed = report.behaviors.some(entry => entry.seenRed);
+  if (slice.noTestReason !== undefined) {
+    if (seenRed) return;
+    const changed = await changedPaths(ws.root, `${slice.parentBranch}...refs/heads/${slice.branch}`);
+    if (changed.length > 0 && changed.every(file => TEST_PATH.test(file))) {
+      throw new Error(
+        `${prefix} its commits past ${slice.parentBranch} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`,
+      );
+    }
+    return;
+  }
   const changed = await changedPaths(ws.root, `${slice.parentBranch}...refs/heads/${slice.branch}`);
   if (!changed.some(file => TEST_PATH.test(file))) {
     throw new Error(`${prefix} its commits past ${slice.parentBranch} change no test file. ${advice}`);
   }
-  if (!report.behaviors.some(entry => entry.seenRed)) {
+  if (!seenRed) {
     throw new Error(
       `${prefix} no behavior was seen red. To see a test red honestly: revert the production change for that test, run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red.`,
     );
