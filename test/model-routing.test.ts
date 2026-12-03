@@ -212,6 +212,49 @@ describe('model routing', () => {
     assert.deepEqual(await repo.statusModels(), expected);
   });
 
+  it('records the session thinking level for spawned agents, shows it in factory_start and factory_status, and keeps it on resume', async () => {
+    using repo = routedRepo(undefined);
+    const spawnThinking = async () => (JSON.parse(await repo.call('factory_status', {})) as { details: { spawnThinking: unknown } }).details.spawnThinking;
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    repo.live.thinking = 'low';
+    const started = await repo.call('factory_start', { feature: 'demo', source: SOURCE });
+    assert.match(started, /Models: [^.]*inherit\. Spawned agents thinking: low\. Slice budget/);
+    assert.equal(readRun(ws, 'demo').spawnThinking, 'low');
+    assert.equal(await spawnThinking(), 'low');
+    repo.live.thinking = 'high';
+    assert.match(await repo.call('factory_start', { resume: 'demo' }), /Spawned agents thinking: low\./);
+    assert.equal(readRun(ws, 'demo').spawnThinking, 'low');
+    assert.equal(await spawnThinking(), 'low');
+  });
+
+  it('records unset when the session has no thinking level', async () => {
+    using repo = routedRepo(undefined);
+    repo.live.thinking = undefined;
+    assert.match(await repo.call('factory_start', { feature: 'demo', source: SOURCE }), /Spawned agents thinking: unset\./);
+    assert.equal(readRun({ config: loadConfig(repo.root), root: repo.root }, 'demo').spawnThinking, 'unset');
+  });
+
+  it('records the level for a run started through /factory headless', async () => {
+    using repo = routedRepo(undefined);
+    writeFileSync(join(repo.root, 'ticket.md'), '# Add the widget\n\nBuild it.\n');
+    repo.live.thinking = 'medium';
+    await repo.command('headless ticket.md');
+    assert.equal(readRun({ config: loadConfig(repo.root), root: repo.root }, 'ticket').spawnThinking, 'medium');
+  });
+
+  it('loads a run without spawnThinking and shows it as not recorded', async () => {
+    using repo = routedRepo(undefined);
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    await repo.call('factory_start', { feature: 'demo', source: SOURCE });
+    const path = statePath(ws, 'demo');
+    const state = JSON.parse(readFileSync(path, 'utf8'));
+    delete state.spawnThinking;
+    writeFileSync(path, JSON.stringify(state));
+    repo.live.thinking = 'high';
+    assert.match(await repo.call('factory_start', { resume: 'demo' }), /Spawned agents thinking: not recorded\./);
+    assert.equal((JSON.parse(await repo.call('factory_status', {})) as { details: { spawnThinking: unknown } }).details.spawnThinking, 'not recorded');
+  });
+
   it('shows every role as inherit without a models key', async () => {
     using repo = routedRepo(undefined);
     await repo.call('factory_start', { feature: 'demo', source: SOURCE });

@@ -155,7 +155,7 @@ export async function saveChecks(ws: Workspace, checks: string[]) {
 }
 
 /** Creates the run and saves it once; `annotate` adds events to it before that first save, so they exist whenever the run does. */
-export async function startRun(ws: Workspace, input: { annotate?: ((run: Run) => void) | undefined; feature: string; maxRounds?: number | undefined; mode?: Run['mode'] | undefined; sessionId: string; source: Source; base?: { branch: string; sha: string } | undefined }) {
+export async function startRun(ws: Workspace, input: { annotate?: ((run: Run) => void) | undefined; feature: string; maxRounds?: number | undefined; mode?: Run['mode'] | undefined; sessionId: string; source: Source; spawnThinking?: string | undefined; base?: { branch: string; sha: string } | undefined }) {
   requireFeatureName(input.feature);
   if (existsSync(statePath(ws, input.feature))) {
     throw new Error(`Run "${input.feature}" already exists. Use /factory resume ${input.feature}.`);
@@ -186,6 +186,7 @@ export async function startRun(ws: Workspace, input: { annotate?: ((run: Run) =>
     retroRecorded: false,
     slices: [],
     source,
+    ...(input.spawnThinking === undefined ? {} : { spawnThinking: input.spawnThinking }),
     splitTitles: [],
     status: 'intake',
     trunk,
@@ -952,6 +953,8 @@ export function summarize(ws: Workspace, run: Run) {
     feature: run.feature,
     /** Each role's model from the run snapshot, or `inherit`. */
     models: effectiveModels(run.models),
+    /** The thinking level recorded for spawned agents when the run started, or `not recorded`. */
+    spawnThinking: run.spawnThinking ?? 'not recorded',
     /** The observation ledger: every observation the run carried, deferred, fixed or left, with its placement. */
     observations: run.observations,
     mode: run.mode,

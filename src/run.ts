@@ -441,6 +441,8 @@ const runSchema = z.object({
    * It shares the factory.json input schema, so any change to modelsSchema must still accept every stored run.
    */
   models: modelsSchema.default({}),
+  /** Thinking level of the orchestrator session when the run started (`unset` when it had none), kept for every spawned agent. Absent in runs from before it was kept. */
+  spawnThinking: text.optional(),
   /** Whether the run asks the user at its gates or decides alone. Runs from before it was kept are interactive. */
   mode: z.enum(['headless', 'interactive']).default('interactive'),
   /** Every observation the run has handled (carried, deferred, fixed or left), in order. A state file from before it was kept has none: its entries come from `carriedObservations` and its deferred items (see legacyObservations). */

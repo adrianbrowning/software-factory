@@ -559,7 +559,9 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
 - `factory_start` resolves every configured model and fallback in the omp session. One that does not resolve stops
   the start with an error that names the role, for example `models.implementer`.
 - The run keeps the mapping it started with, as it keeps its checks. `factory_start` and `factory_status` show it per
-  role (`inherit` for a role with no entry). Editing `.omp/factory.json` or resuming does not change a running run:
+  role (`inherit` for a role with no entry). They also show the spawn thinking level the run recorded when it started:
+  the orchestrator session's thinking level, or `unset` when it had none (`not recorded` for a run from before it was
+  kept). Resume keeps the recorded level. Editing `.omp/factory.json` or resuming does not change a running run:
   spawn routing, the agent audit, implementer context tracking, the stop gate, `/factory status` and `pause`, and every
   factory tool except `factory_start` find the run through the workspace it started or resumed with and never reread
   `.omp/factory.json`, so an invalid edit, new models or a new `scratchDir` leave them as they were when the run
@@ -586,9 +588,10 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
   eval `agent()`) and each `scout` records, from inside its own session when its first turn ends, the model and
   thinking level omp actually runs it on, with its session id, agent id, name and role. A child that omp ran on a
   configured fallback is recorded with the fallback. omp's spawn event names no child, so the record states what
-  actually ran, not whether the spawn hook routed it; compare it with the run's snapshot model in `factory_status` to
-  see a mismatch. A child is recorded when the main session that started or resumed the run spawned it and its first
-  turn ends while this omp process remembers the run, whatever the run's status: a scout spawned while the run is
+  actually ran, not whether the spawn hook routed it; compare it with the run's snapshot model and its recorded
+  spawn thinking level in `factory_status` (a record's `thinking` against that level) to see a mismatch. A child is
+  recorded when the main session that started or resumed the run spawned it and its first turn ends while this omp
+  process remembers the run, whatever the run's status: a scout spawned while the run is
   paused, or a child whose first turn ends after the run is done, is recorded too. A child whose first turn ended
   before the run started, or outside any run or git repo, is not recorded. Each session is recorded once, checked
   against the run's stored records by session id.

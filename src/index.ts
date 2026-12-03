@@ -305,6 +305,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         mode,
         sessionId,
         source: loaded.source,
+        spawnThinking: pi.getThinkingLevel() ?? 'unset',
       });
     }
     bindRun(entry.pointer, { feature: run.feature, mainId: ctx.agent.id, ws });
@@ -322,7 +323,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     const active = activeSlice(run);
     const activeRounds = active === undefined || active.roundLimit === rounds ? '' : ` (active slice ${active.id}: ${active.roundLimit})`;
     return reply(
-      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
+      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Spawned agents thinking: ${run.spawnThinking ?? 'not recorded'}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
       { ...summary, openReview: open === undefined ? undefined : { ...open, runningReviewers: running } },
     );
   }
