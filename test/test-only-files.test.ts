@@ -225,6 +225,13 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
+
+  it('when the slice has a commit that changes no path', async () => {
+    const t = await setup();
+    using _ws = t.ws;
+    sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty');
+    await assertWholeCommandOnly(t);
+  });
 });
 
 describe('factory_checks test-only mode: a test-only run that does not pass falls back to the whole command', () => {
