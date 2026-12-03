@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { runFirstCheck } from '../src/check-rerun.ts';
+import type { CommandResult } from '../src/exec.ts';
 import { runChecks } from '../src/review.ts';
 import { readRun, type Workspace } from '../src/run.ts';
 import { nextSlice } from '../src/workflow.ts';
@@ -105,7 +108,38 @@ describe('factory_checks test-only mode: the test-only run decides', () => {
   });
 });
 
+describe('factory_checks test-only mode: accepted test file names', () => {
+  for (const file of ['test/index.test.ts', 'src/a_test.go', 'src/a-spec.ts', 'pkg/test_x.py', 'x.spec.js']) {
+    it(`runs the template for a slice that changes only ${file}`, async () => {
+      const t = await setup();
+      using ws = t.ws;
+      commitFile(ws, file);
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(result.passed);
+      assert.deepEqual(t.targetedArgs(), [file]);
+      assert.deepEqual(t.checkRuns(), []);
+    });
+  }
+});
+
 describe('factory_checks test-only mode: the whole command runs and never the template', () => {
+  for (const file of ['test/fixtures/a.json', '__tests__/setup.js', 'src/index.ts', 'README.md']) {
+    it(`when the slice also changes ${file}`, async () => {
+      const t = await setup();
+      commitFile(t.ws, 'test/a.test.ts');
+      commitFile(t.ws, file);
+      using _ws = t.ws;
+      await assertWholeCommandOnly(t);
+    });
+
+    it(`when the slice changes only ${file}`, async () => {
+      const t = await setup();
+      commitFile(t.ws, file);
+      using _ws = t.ws;
+      await assertWholeCommandOnly(t);
+    });
+  }
+
   it('when the slice also changes a non-test path', async () => {
     const t = await setup();
     commitFile(t.ws, 'test/a.test.ts');
@@ -190,5 +224,50 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
     assert.equal(t.targetedRuns(), 1);
     assert.deepEqual(t.checkRuns(), ['one']);
     assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
+  });
+});
+
+describe('factory_checks test-only mode: a start that throws and an aborted signal', () => {
+  const passed = { clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode: 0, loadEnd: 0, lastStream: undefined, loadStart: 0, stderr: '', stdout: '', timedOut: false } satisfies CommandResult;
+
+  it('discards a template start that throws, and the whole command decides', async () => {
+    using ws = workspace({ testOnlyFiles: { [CHECK]: TEMPLATE } });
+    const commands: string[] = [];
+    const shell = async (command: string) => {
+      commands.push(command);
+      if (commands.length === 1) throw new Error('E2BIG');
+      return passed;
+    };
+    const entry = await runFirstCheck(ws, CHECK, ['test/a.test.ts'], {}, undefined, shell);
+    assert.equal(commands.length, 2);
+    assert.match(commands[0] ?? '', /^set -- 'test\/a\.test\.ts'; sh \.git\/targeted\.sh "\$@"$/);
+    assert.equal(commands[1], CHECK);
+    assert.deepEqual(entry, { command: CHECK, result: passed, testOnly: { files: ['test/a.test.ts'], passed: false } });
+  });
+
+  it('rejects with the error of a template start that throws while the signal is aborted, and runs no whole command', async () => {
+    using ws = workspace({ testOnlyFiles: { [CHECK]: TEMPLATE } });
+    const controller = new AbortController();
+    const commands: string[] = [];
+    const shell = async (command: string) => {
+      commands.push(command);
+      controller.abort();
+      throw new Error('boom');
+    };
+    await assert.rejects(runFirstCheck(ws, CHECK, ['test/a.test.ts'], {}, controller.signal, shell), /boom/);
+    assert.equal(commands.length, 1);
+  });
+
+  it('rejects when the signal aborts during the template run, and the whole command never runs', async () => {
+    const t = await setup({ targetedSleep: 30 });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    const controller = new AbortController();
+    const running = step(ws, run => runChecks(ws, run, controller.signal));
+    // Handshake: the template script has started once it recorded its run.
+    while (t.targetedRuns() === 0) await sleep(20);
+    controller.abort();
+    await assert.rejects(running, { name: 'AbortError' });
+    assert.deepEqual(t.checkRuns(), []);
   });
 });
