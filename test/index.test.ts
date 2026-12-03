@@ -356,6 +356,88 @@ describe('implementer sessions', () => {
       });
     });
 
+    describe('a seamed slice with a noTestReason whose acceptance criteria name test files', () => {
+      const pinned = { behavior: 'b', seenRed: false, test: 'test/b.test.ts' };
+      const report = (behaviors: unknown[], open: string[] = []) => ({ behaviors, checks: [], commits: [], open });
+      const refusal = (missing: string[]) =>
+        `Nothing stored. Slice 01 has test seams (cli) but its acceptance criteria name test files that no behavior names in its test field:\n${missing.join('\n')}\nRun each one and list it in behaviors with its path in test (seenRed false for an existing test that pins the code), or report NEEDS SEAM in Open.`;
+      const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
+        try {
+          await call('factory_implementer_report', args, who as never);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return 'stored';
+      };
+      const three = { acceptance: ['test/a.test.ts pins x', 'also test/b.test.ts and test/c.test.ts.'], noTestReason: 'behavior stays the same' };
+
+      it('refuses a report that leaves out two acceptance-named test files, lists them in acceptance order, and keeps the earlier stored report', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        await call('factory_implementer_report', report([], ['NEEDS SEAM: x']), implementer);
+        const before = readFileSync(file(repo.root), 'utf8');
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.equal(readFileSync(file(repo.root), 'utf8'), before);
+      });
+
+      it('stores a report whose one behavior names two files after a criterion that ends in a period', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/a.test.ts and test/b.test.ts.'], noTestReason: 'behavior stays the same' });
+        assert.match(await call('factory_implementer_report', report([{ ...pinned, test: 'test/a.test.ts, test/b.test.ts' }]), implementer), /Stored the report/);
+      });
+
+      for (const named of ['test/a*.test.ts', 'a.test.ts']) {
+        it(`refuses a report that names test/a.test.ts only as '${named}'`, async () => {
+          using repo = emptyRepo();
+          const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/a.test.ts and test/b.test.ts.'], noTestReason: 'behavior stays the same' });
+          assert.equal(await message(call, report([{ ...pinned, test: `${named}, test/b.test.ts` }]), implementer), refusal(['test/a.test.ts']));
+          assert.equal(existsSync(file(repo.root)), false);
+        });
+      }
+
+      it('refuses a report that has a behavior seen red', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        assert.equal(await message(call, report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+      });
+
+      it('gives the new refusal, not the test-only seen-red one, on a test-only slice, and keeps the existing no-behavior refusal', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.match(await message(call, report([]), implementer), /^Nothing stored\. Slice 01 has test seams \(cli\) but the report lists no behavior\. /);
+      });
+
+      it('stores the report when Open names NEEDS SEAM', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        assert.match(await call('factory_implementer_report', report([pinned], ['NEEDS SEAM: x']), implementer), /Stored the report/);
+      });
+
+      it('stores the report in fix mode', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        commitFile(repo.root, 'src/a.ts');
+        const sha = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await withRun({ config: loadConfig(repo.root), root: repo.root }, 'demo', run => { run.slices[0]!.fixFromSha = sha; });
+        assert.match(await call('factory_implementer_report', { ...report([pinned]), fixItems: ['bug-f1: not a defect: x'] }, implementer), /Stored the report/);
+      });
+
+      it('stores the report for a slice with seams and no noTestReason', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: three.acceptance });
+        commitFile(repo.root, 'test/work.test.ts');
+        assert.match(await call('factory_implementer_report', report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), /Stored the report/);
+      });
+
+      it('stores any behavior when the acceptance criteria name a helper and no test file', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['test/helpers.ts keeps fakeGh'], noTestReason: 'behavior stays the same' });
+        assert.match(await call('factory_implementer_report', report([pinned]), implementer), /Stored the report/);
+      });
+    });
+
     it('stores an all-unseen-red report for a slice with a noTestReason whose commits change a test file and a non-test file', async () => {
       using repo = emptyRepo();
       const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
@@ -602,7 +684,7 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'behavior stays the same' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\.\n\n## Checks/);
+    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
     using plain = emptyRepo();
     const normal = await startedRun(plain.root);
     const normalTicket = readFileSync(/Ticket: ([^\\]+)/.exec(normal.next)?.[1] ?? '', 'utf8');
@@ -613,7 +695,7 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'Behavior stays the same.' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\.\n\n## Checks/);
+    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
   });
 
   it('says in the factory_next reply that factory_checks runs the full checks and the implementer runs only what it touched', async () => {

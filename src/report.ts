@@ -4,7 +4,7 @@ import { itemKey } from './deferred.ts';
 import { findUnplaced, placeObservations } from './ledger.ts';
 import { git } from './exec.ts';
 import { ownCommits, sliceBranchExists } from './repo.ts';
-import { TEST_PATH } from './test-paths.ts';
+import { namedTestFiles, TEST_PATH } from './test-paths.ts';
 import { changedPaths } from './targeted.ts';
 import { findingRecord } from './review-record.ts';
 import { carriedItemKeys } from './legacy-observations.ts';
@@ -22,7 +22,7 @@ const checkLine = z.string().regex(/^[^\r\n\u2028\u2029\u0085]+ → exit \d+$/, 
 
 function behaviorShape<I extends z.ZodString>(item: I) {
   return {
-    test: item.describe('The test name'),
+    test: item.describe('The test name. In build mode, a slice with seams and a noTestReason is refused unless each test file path its acceptance criteria name (for example test/a.test.ts) appears as a path in the test field of at least one behavior, spelled exactly as the criterion spells it, not as a glob or a short name; one test field may list several paths, for example "test/a.test.ts, test/b.test.ts", unless Open names a stop report'),
     behavior: item.describe('The behavior the test proves'),
     seenRed: z.boolean().describe('Whether you watched this test fail before its code existed; false when you never saw it fail'),
     red: item.optional().describe('One line: the failing run you observed. Required when seenRed is true; omit when seenRed is false'),
@@ -144,9 +144,12 @@ const STOP_REPORT = /NEEDS SEAM|SLICE TOO BIG|MISSING DEPENDENCY/;
  * Build-mode gate for a slice with seams, by the shared TEST_PATH rule (which the review's test-validity path skip also
  * uses). Stop reports in Open, fix mode and a slice without seams are exempt. A report that lists no behavior is refused
  * first, with advice that depends on the noTestReason. Without a noTestReason the slice's commits past its parent must
- * change a test file and one behavior must be seen red. With a noTestReason the changed-test-file rule stays off and the
- * seen-red rule applies only to a test-only slice: its commits change at least one path and every path matches TEST_PATH.
- * A slice whose commits change a non-test path or no path keeps the exemption from the seen-red rule.
+ * change a test file and one behavior must be seen red. With a noTestReason the changed-test-file rule stays off, and two
+ * rules apply. First, every test file path the slice's acceptance criteria name (namedTestFiles) must appear, character
+ * for character, in the test field of at least one behavior, whether or not a behavior was seen red; the refusal lists
+ * the missing paths in the order the criteria name them. Second, the seen-red rule applies only to a test-only slice: its
+ * commits change at least one path and every path matches TEST_PATH. A slice whose commits change a non-test path or no
+ * path keeps the exemption from the seen-red rule.
  */
 async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: ImplementerReport, fixMode: boolean) {
   if (fixMode || slice.seams.length === 0 || report.open.some(item => STOP_REPORT.test(item))) return;
@@ -157,6 +160,13 @@ async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: Im
   if (report.behaviors.length === 0) throw new Error(`${prefix} the report lists no behavior. ${advice}`);
   const seenRed = report.behaviors.some(entry => entry.seenRed);
   if (slice.noTestReason !== undefined) {
+    const covered = new Set(report.behaviors.flatMap(entry => namedTestFiles(entry.test)));
+    const missing = new Set(slice.acceptance.flatMap(namedTestFiles).filter(path => !covered.has(path)));
+    if (missing.size > 0) {
+      throw new Error(
+        `${prefix} its acceptance criteria name test files that no behavior names in its test field:\n${[...missing].join('\n')}\nRun each one and list it in behaviors with its path in test (seenRed false for an existing test that pins the code), or report NEEDS SEAM in Open.`,
+      );
+    }
     if (seenRed) return;
     const changed = await changedPaths(ws.root, `${slice.parentBranch}...refs/heads/${slice.branch}`);
     if (changed.length > 0 && changed.every(file => TEST_PATH.test(file))) {
