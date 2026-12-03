@@ -890,3 +890,51 @@ describe('longLines', () => {
     assert.deepEqual(longLines(['README.md', ...scripts].map(read)), []);
   });
 });
+
+/** One message per backtick-quoted span, on any line of any file (fenced blocks included), that equals exactly a member of `paths`. */
+export function pluginOnlyPaths(files: { name: string; source: string }[], paths: Set<string>): string[] {
+  return files.flatMap(({ name, source }) =>
+    source.split('\n').flatMap((text, index) =>
+      [...text.matchAll(/`([^`\n]+)`/g)]
+        .filter(match => paths.has(match[1]!))
+        .map(match => `${name}:${index + 1}: \`${match[1]}\` is a plugin-only path; describe it generically or reach it through a path the agent is given`),
+    ),
+  );
+}
+
+describe('pluginOnlyPaths', () => {
+  const paths = new Set(['src/index.ts', 'test/helpers.ts', 'scripts/test.sh', 'docs/smoke-testing.md']);
+  const message = (name: string, line: number, span: string) => `${name}:${line}: \`${span}\` is a plugin-only path; describe it generically or reach it through a path the agent is given`;
+
+  it('reports each exactly matching span with its 1-based line in input then line order', () => {
+    const files = [
+      { name: 'a.md', source: 'x\nsee `src/index.ts` and `test/helpers.ts`' },
+      { name: 'b.md', source: 'y\nz\n`scripts/test.sh`\n`docs/smoke-testing.md`' },
+    ];
+    assert.deepEqual(pluginOnlyPaths(files, paths), [
+      message('a.md', 2, 'src/index.ts'),
+      message('a.md', 2, 'test/helpers.ts'),
+      message('b.md', 3, 'scripts/test.sh'),
+      message('b.md', 4, 'docs/smoke-testing.md'),
+    ]);
+  });
+
+  it('reports nothing for directories, near misses and unbackticked text', () => {
+    const spans = ['test/', 'src/', 'test/helpers', 'src/index.ts:12', './src/index.ts', 'SRC/index.ts', '<reference dir>/../known-observations.md'];
+    const source = `${spans.map(span => `\`${span}\``).join('\n')}\nplain src/index.ts text`;
+    assert.deepEqual(pluginOnlyPaths([{ name: 'a.md', source }], paths), []);
+  });
+
+  it('reports a span inside a fenced block', () => {
+    assert.deepEqual(pluginOnlyPaths([{ name: 'a.md', source: '```\n`src/index.ts`\n```' }], paths), [message('a.md', 2, 'src/index.ts')]);
+  });
+});
+
+describe('structure of plugin text', () => {
+  it('no tracked file under skills/ or agents/ quotes a plugin-only path in backticks', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const list = (...dirs: string[]) => execFileSync('git', ['ls-files', '-z', '--', ...dirs], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+    const files = list('skills', 'agents').map(name => ({ name, source: readFileSync(join(root, name), 'utf8') }));
+    assert.deepEqual(pluginOnlyPaths(files, new Set(list('src', 'test', 'scripts', 'docs'))), []);
+  });
+});
