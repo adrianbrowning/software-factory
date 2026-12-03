@@ -72,6 +72,8 @@ describe('factory_checks test-only mode: the test-only run decides', () => {
     assert.deepEqual(t.checkRuns(), []);
     assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 0);
     assert.match(result.summary.join('\n'), /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/a\.test\.ts, test\/b\.test\.ts$/);
+    const event = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass');
+    assert.match(event?.detail ?? '', /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/a\.test\.ts, test\/b\.test\.ts$/);
   });
 
   it('lists at most 10 changed test files in the summary, then " and <M> more"', async () => {
@@ -212,6 +214,19 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
     assert.ok(result.fixPath);
     assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
     assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: failed \\(exit 1\\) in \\d+ms on rerun \\(first failed \\(exit 1\\) in \\d+ms\\)${FALLBACK_SUFFIX}$`));
+    const heading = readFileSync(result.fixPath, 'utf8').split('\n').find(line => line.startsWith('## sh .git/check.sh one'));
+    assert.match(heading ?? '', new RegExp(`^## sh \\.git/check\\.sh one: failed \\(exit 1\\) in \\d+ms on rerun \\(first failed \\(exit 1\\) in \\d+ms\\)${FALLBACK_SUFFIX}$`));
+  });
+
+  it('runs the whole command when the template cannot start (its command exceeds the OS argument limit)', async () => {
+    const t = await setup({ testOnly: { [CHECK]: `true # ${'x'.repeat(4_000_000)} {files}` } });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.targetedRuns(), 0);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
   });
 
   it('runs the whole command after a template run that times out', async () => {
