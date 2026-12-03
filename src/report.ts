@@ -22,7 +22,7 @@ const checkLine = z.string().regex(/^[^\r\n\u2028\u2029\u0085]+ → exit \d+$/, 
 
 function behaviorShape<I extends z.ZodString>(item: I) {
   return {
-    test: item.describe('The test name. In build mode, a slice with seams and a noTestReason is refused unless each test file path its acceptance criteria name (for example test/a.test.ts) appears as a path in the test field of at least one behavior, spelled exactly as the criterion spells it, not as a glob or a short name; one test field may list several paths, for example "test/a.test.ts, test/b.test.ts", unless Open names a stop report'),
+    test: item.describe('The test name. In build mode, a slice with seams and a noTestReason is refused unless each test file path its acceptance criteria name (for example test/a.test.ts) appears as a path in the test field of at least one behavior, spelled in full as the criterion spells it (a glob or a short name that does not spell that full path, for example test/a*.test.ts or a.test.ts, does not count); one test field may list several paths, for example "test/a.test.ts, test/b.test.ts", unless Open names a stop report'),
     behavior: item.describe('The behavior the test proves'),
     seenRed: z.boolean().describe('Whether you watched this test fail before its code existed; false when you never saw it fail'),
     red: item.optional().describe('One line: the failing run you observed. Required when seenRed is true; omit when seenRed is false'),

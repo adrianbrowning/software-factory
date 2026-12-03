@@ -369,17 +369,17 @@ describe('implementer sessions', () => {
         }
         return 'stored';
       };
-      const three = { acceptance: ['test/a.test.ts pins x', 'also test/b.test.ts and test/c.test.ts.'], noTestReason: 'behavior stays the same' };
+      const three = { acceptance: ['test/c.test.ts pins x', 'also test/b.test.ts and test/a.test.ts, and test/c.test.ts again.'], noTestReason: 'behavior stays the same' };
 
       it('refuses a report that leaves out two acceptance-named test files, lists them in acceptance order, and keeps the earlier stored report', async () => {
         using repo = emptyRepo();
         const { call, implementer } = await startedRun(repo.root, 'true', three);
         await call('factory_implementer_report', report([], ['NEEDS SEAM: x']), implementer);
         const before = readFileSync(file(repo.root), 'utf8');
-        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
         assert.equal(readFileSync(file(repo.root), 'utf8'), before);
         assert.match(await call('factory_implementer_report', report([pinned], ['NEEDS SEAM: x']), implementer), /Replaced the stored report/);
-        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
         const listed = { ...pinned, test: 'test/a.test.ts, test/b.test.ts, test/c.test.ts' };
         assert.match(await call('factory_implementer_report', report([listed]), implementer), /Replaced the stored report/);
       });
@@ -388,6 +388,14 @@ describe('implementer sessions', () => {
         using repo = emptyRepo();
         const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/a.test.ts and test/b.test.ts.'], noTestReason: 'behavior stays the same' });
         assert.match(await call('factory_implementer_report', report([{ ...pinned, test: 'test/a.test.ts, test/b.test.ts' }]), implementer), /Stored the report/);
+      });
+
+      it('stores a report whose two behaviors each name one of the acceptance-named files, and refuses it when one file is named by neither', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/b.test.ts and test/a.test.ts, then test/c.test.ts'], noTestReason: 'behavior stays the same' });
+        const [a, b, c] = ['a', 'b', 'c'].map(name => ({ ...pinned, test: `test/${name}.test.ts` }));
+        assert.equal(await message(call, report([a, b]), implementer), refusal(['test/c.test.ts']));
+        assert.match(await call('factory_implementer_report', report([a, b, c]), implementer), /Stored the report/);
       });
 
       for (const named of ['test/a*.test.ts', 'a.test.ts']) {
@@ -402,14 +410,14 @@ describe('implementer sessions', () => {
       it('refuses a report that has a behavior seen red', async () => {
         using repo = emptyRepo();
         const { call, implementer } = await startedRun(repo.root, 'true', three);
-        assert.equal(await message(call, report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.equal(await message(call, report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
       });
 
       it('gives the new refusal, not the test-only seen-red one, on a test-only slice, and keeps the existing no-behavior refusal', async () => {
         using repo = emptyRepo();
         const { call, implementer } = await startedRun(repo.root, 'true', three);
         commitFile(repo.root, 'test/a.test.ts');
-        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
         assert.match(await message(call, report([]), implementer), /^Nothing stored\. Slice 01 has test seams \(cli\) but the report lists no behavior\. /);
       });
 

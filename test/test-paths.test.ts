@@ -24,6 +24,10 @@ describe('namedTestFiles', () => {
     assert.deepEqual(namedTestFiles('tests/test_a.py and src/a-spec.ts'), ['tests/test_a.py', 'src/a-spec.ts']);
   });
 
+  it('keeps the fragment after a `*` of an underscore or dash glob, because `*` splits the token', () => {
+    assert.deepEqual(namedTestFiles('pkg/*_test.go and src/a*-spec.ts'), ['_test.go', '-spec.ts']);
+  });
+
   for (const text of ['test/helpers.ts keeps fakeGh', 'every *.test.ts file', 'test/submit*.test.ts', 'no src/ file changes']) {
     it(`finds no path in '${text}'`, () => {
       assert.deepEqual(namedTestFiles(text), []);
