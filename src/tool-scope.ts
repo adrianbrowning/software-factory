@@ -94,7 +94,7 @@ export function toolRegistrar(pi: ExtensionAPI) {
           try {
             return await run(input, scope, ctx, signal);
           } catch (error) {
-            if (error instanceof z.ZodError) throw new Error(z.prettifyError(error));
+            if (error instanceof z.ZodError) throw new Error(z.prettifyError(error), { cause: error });
             throw error;
           }
         }

@@ -554,7 +554,7 @@ export function readRun(ws: Workspace, feature: string): Run {
   try {
     raw = JSON.parse(content);
   } catch (error) {
-    throw new Error(`Corrupt factory state ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Corrupt factory state ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   const header = stateHeaderSchema.safeParse(raw);
   if (header.success && header.data.version > STATE_VERSION) {
