@@ -297,7 +297,7 @@ const submitGhFiles = (dir: string) => ({ log: join(dir, 'calls'), atSubmit: joi
  */
 export function submitFakeGh({ stack, checkoutFailure = NO_STACK, unstacked = [], fail = '', onFail = ':', onSubmit = ':', submitted }: FakeGh) {
   const temp = tempDir('factory-gh-', dir => {
-    const { log } = submitGhFiles(dir);
+    const { log, atSubmit } = submitGhFiles(dir);
     const view = join(dir, 'view.json');
     if (typeof stack === 'string') writeFileSync(view, stack);
     else if (stack !== undefined) {
@@ -306,7 +306,6 @@ export function submitFakeGh({ stack, checkoutFailure = NO_STACK, unstacked = []
     }
     const loose = join(dir, 'unstacked');
     writeFileSync(loose, unstacked.map(name => `${name}\n`).join(''));
-    const { atSubmit } = submitGhFiles(dir);
     // `stack add <branch>` appends the branch to the served stack, as gh-stack does, and the stack top moves to it.
     const append = `const f=require('fs');try{const v=JSON.parse(f.readFileSync('${view}','utf8'));v.branches.push({name:process.argv[1]});f.writeFileSync('${view}',JSON.stringify(v));f.writeFileSync('${join(dir, 'top')}',process.argv[1])}catch{}`;
     const after = join(dir, 'submitted.json');
