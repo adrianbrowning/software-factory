@@ -33,16 +33,18 @@ type Setup = {
   targetedExit?: number;
   /** Seconds the test-only command sleeps before it exits. */
   targetedSleep?: number;
+  /** A line the test-only command prints to stderr before it exits. */
+  targetedStderr?: string;
   timeoutMs?: number;
 };
 
 /** A workspace whose check scripts record every run, with a started slice that has no commit yet. */
 async function setup(options: Setup = {}) {
-  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, targetedExit = 0, targetedSleep = 0, timeoutMs } = options;
+  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, targetedExit = 0, targetedSleep = 0, targetedStderr, timeoutMs } = options;
   const ws = workspace({ checks, testOnlyFiles: testOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
   writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
-  writeFileSync(gitFile('targeted.sh'), `printf '%s\\n' "$@" > .git/targeted-args\necho T >> .git/targeted-runs\nsleep ${targetedSleep}\nexit ${targetedExit}\n`);
+  writeFileSync(gitFile('targeted.sh'), `printf '%s\\n' "$@" > .git/targeted-args\necho T >> .git/targeted-runs\n${targetedStderr === undefined ? '' : `echo '${targetedStderr}' >&2\n`}sleep ${targetedSleep}\nexit ${targetedExit}\n`);
   for (const file of base) commitFile(ws, file);
   await newRun(ws, [slice('Feature')]);
   await step(ws, run => nextSlice(ws, run));
@@ -74,6 +76,17 @@ describe('factory_checks test-only mode: the test-only run decides', () => {
     assert.match(result.summary.join('\n'), /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/a\.test\.ts, test\/b\.test\.ts$/);
     const event = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass');
     assert.match(event?.detail ?? '', /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/a\.test\.ts, test\/b\.test\.ts$/);
+  });
+
+  it('does not refuse a passing template run whose stderr holds a command-not-found line', async () => {
+    const t = await setup({ targetedStderr: 'sh: 1: x: command not found' });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.targetedRuns(), 1);
+    assert.deepEqual(t.checkRuns(), []);
+    assert.match(result.summary.join('\n'), /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/a\.test\.ts$/);
   });
 
   it('lists at most 10 changed test files in the summary, then " and <M> more"', async () => {

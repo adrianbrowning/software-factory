@@ -205,7 +205,10 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   // A shell that cannot find a command exits 127 and prints `sh: <cmd>: command not found` (dash: `sh: 1: <cmd>: not
   // found`). A wrapper such as a package manager can print the shell's line and exit with another code. Either way a
   // command is missing from the environment (PATH, or an uninstalled dependency), which a code fix cannot change.
-  const missing = results.filter(({ result }) => !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)));
+  // A test-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
+  const missing = results.filter(
+    ({ result, testOnly }) => testOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
+  );
   if (missing.length > 0) {
     const listed = missing.map(({ command, result }) => `- ${command}:\n${evidence(result.stderr, 500)}`).join('\n');
     const first = missing[0];
