@@ -24,7 +24,7 @@ type Options = { checks?: string[]; testOnly?: Record<string, string> };
 async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
   const repo = tempRepo('factory-hint-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks, testOnlyFiles: testOnly }) });
   const { root } = repo;
-  writeFileSync(join(root, '.git', 'check.sh'), 'if [ ! -f ".git/ran-$1" ]; then touch ".git/ran-$1"; if [ "$1" = one ]; then sleep 0.3; else sleep 0.6; fi; fi\nif [ -f ".git/fail-$1" ]; then echo boom; exit 1; fi\nexit 0\n');
+  writeFileSync(join(root, '.git', 'check.sh'), 'if [ ! -f ".git/ran-$1" ]; then touch ".git/ran-$1"; if [ "$1" = one ]; then sleep 0.3; else sleep 0.6; fi; fi\nif [ -f ".git/fail-$1" ]; then echo boom; exit 1; fi\nexit 0\n'); // allow-sub-second-sleep: gives each check a distinct duration, a duration bound
   writeFileSync(join(root, '.git', 'targeted.sh'), 'if [ -f .git/targeted-fail ]; then exit 1; fi\nexit 0\n');
   const caller = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => true, notify() {} } };
   const tools = load();
