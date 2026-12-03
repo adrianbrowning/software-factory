@@ -471,8 +471,9 @@ files. A check whose template ran, also one whose template run failed, is not li
 check is listed, and the line is left out when every check has a template. On a slice that is not test-only by that
 rule but whose changed paths all match the test path rule of the report gate (at least one path, each under a
 `test`, `tests`, `spec`, `specs` or `__tests__` directory or with a test file name; for example `test/extension.ts` with
-`test/index.test.ts`), no template runs, so the line lists every check, template or not, and says that the slice
-changes a path under a test directory that has no test file name, so `testOnlyFiles` templates do not run on it. A slice
+`test/index.test.ts`, or a deleted test file, or a test file whose name starts with `-`), no template runs, so the line
+lists every check, template or not, and says that the slice does not meet the `testOnlyFiles` rule (every changed path
+has a test file name, none is deleted, none starts with `-`), so `testOnlyFiles` templates do not run on it. A slice
 that changes any other path gets no line. It is only a hint: it is written to no event, stored result or fix file, and
 it changes no verdict.
 

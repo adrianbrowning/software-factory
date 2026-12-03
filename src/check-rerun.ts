@@ -188,7 +188,8 @@ export function describeCheck(entry: CheckRun) {
  * The hint line of a test-only slice, or '' when neither rule holds. `testFiles` is the slice's `changedTestFiles` and
  * `testPathsOnly` is `changesOnlyTestPaths`. With `testFiles` it lists, in `results` order, each check with no
  * `testOnlyFiles` template as `<command> in <N>ms` ('' when every check has one). With only `testPathsOnly`
- * (a path under a test directory with no test file name, so no template ran) it lists every check and says so.
+ * (changedTestFiles rejected the slice: a helper under a test directory, a deleted test file or a path starting with `-`,
+ * so no template ran) it lists every check and says so.
  * N is the `durationMs` of the check's first whole-command run: `first` when it was rerun, else `result`, also
  * when that run timed out.
  */
@@ -199,7 +200,7 @@ export function testOnlyHint(results: CheckRun[], testFiles: string[] | undefine
     .map(({ command, first, result }) => `${command} in ${(first ?? result).durationMs}ms`);
   if (listed.length === 0) return '';
   if (testFiles === undefined) {
-    return `Test-only slice: these checks ran as whole commands: ${listed.join('; ')}. The slice changes a path under a test directory that has no test file name, so testOnlyFiles templates do not run on it (README Configure section).`;
+    return `Test-only slice: these checks ran as whole commands: ${listed.join('; ')}. The slice does not meet the testOnlyFiles rule (every changed path has a test file name, none is deleted, none starts with -), so testOnlyFiles templates do not run on it (README Configure section).`;
   }
   return `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${listed.join('; ')}. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`;
 }

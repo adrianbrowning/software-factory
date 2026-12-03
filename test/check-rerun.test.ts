@@ -39,7 +39,7 @@ describe('testOnlyHint', () => {
     assert.equal(testOnlyHint(results, ['test/a.test.ts'], { a: 'x {files}', b: 'y {files}' }), '');
   });
 
-  const pathLine = (entries: string) => `Test-only slice: these checks ran as whole commands: ${entries}. The slice changes a path under a test directory that has no test file name, so testOnlyFiles templates do not run on it (README Configure section).`;
+  const pathLine = (entries: string) => `Test-only slice: these checks ran as whole commands: ${entries}. The slice does not meet the testOnlyFiles rule (every changed path has a test file name, none is deleted, none starts with -), so testOnlyFiles templates do not run on it (README Configure section).`;
 
   it('lists every check, template or not, with the path wording when only the test paths rule holds, with each first-run duration', () => {
     const results = [

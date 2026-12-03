@@ -16,7 +16,7 @@ const TWO = 'sh .git/check.sh two';
 const TEMPLATE = 'sh .git/targeted.sh {files}';
 const TAIL = String.raw`\. A testOnlyFiles template for a check command in \.omp/factory\.json runs only the changed test files of a test-only slice \(README Configure section\)\.$`;
 const HEAD = String.raw`^Test-only slice: these checks ran as whole commands with no testOnlyFiles template: `;
-const PATH_TAIL = String.raw`\. The slice changes a path under a test directory that has no test file name, so testOnlyFiles templates do not run on it \(README Configure section\)\.$`;
+const PATH_TAIL = String.raw`\. The slice does not meet the testOnlyFiles rule \(every changed path has a test file name, none is deleted, none starts with -\), so testOnlyFiles templates do not run on it \(README Configure section\)\.$`;
 const PATH_HEAD = String.raw`^Test-only slice: these checks ran as whole commands: `;
 const pinnedPath = (...commands: string[]) => new RegExp(`${PATH_HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${PATH_TAIL}`);
 const pinned = (...commands: string[]) => new RegExp(`${HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${TAIL}`);
