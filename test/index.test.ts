@@ -1557,6 +1557,21 @@ describe('used-up fix budget', () => {
     assert.equal(readFileSync(tracked, 'utf8'), dirty);
   });
 
+  it('names the mismatch in the factory_start resume reply when git switch fails on a clean tree', async () => {
+    using repo = budgetRepo();
+    const { call, ws } = await budgetRun(repo.root, ['Feature']);
+    const branch = readRun(ws, 'demo').slices[0]!.branch;
+    await withRun(ws, 'demo', current => pauseRun(current, 'test'));
+    execFileSync('git', ['switch', '-c', 'other'], { cwd: repo.root });
+    writeFileSync(join(repo.root, '.git', 'index.lock'), '');
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: repo.root, encoding: 'utf8' }), '');
+    const reply = await call('factory_start', { resume: 'demo' }, { confirm: async () => true });
+    const note = `Slice 01 works on ${branch}, but other is checked out and resume did not switch it. Any changes must be committed or removed and ${branch} checked out before the next factory tool.`;
+    assert.ok((reply.content[0]?.text ?? '').includes(note));
+    assert.ok(!(reply.content[0]?.text ?? '').includes('Switched the checkout'));
+    assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: repo.root, encoding: 'utf8' }).trim(), 'other');
+  });
+
   it('reports the switch when a failing post-checkout hook makes git switch exit nonzero', async () => {
     using repo = budgetRepo();
     const { call, ws } = await budgetRun(repo.root, ['Feature']);
