@@ -645,26 +645,51 @@ describe('model routing', () => {
       }
     });
 
-    it('pins a scout while the run is intake or running, and not while it is paused or done', async () => {
+    it('pins a scout while the run is in intake', async () => {
+      const { repo } = await pinnedRun('low');
+      using _repo = repo;
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, ['low']);
+    });
+
+    it('pins a scout while the run is running', async () => {
       const { repo, ws } = await pinnedRun('low');
       using _repo = repo;
-      const intake = repo.child('scout', 'x/e', 'high');
-      await intake.start();
-      assert.deepEqual(intake.pins, ['low']);
       await prime(repo, ws);
-      const running = repo.child('scout', 'x/e', 'high');
-      await running.start();
-      assert.deepEqual(running.pins, ['low']);
+      assert.equal(readRun(ws, 'demo').status, 'running');
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, ['low']);
+    });
+
+    it('does not pin a scout while the run is paused', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      await prime(repo, ws);
       await repo.command('pause');
-      const paused = repo.child('scout', 'x/e', 'high');
-      await paused.start();
-      assert.deepEqual(paused.pins, []);
+      assert.equal(readRun(ws, 'demo').status, 'paused');
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin a scout once the run is done', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
       await withRun(ws, 'demo', run => {
         run.status = 'done';
       });
-      const done = repo.child('scout', 'x/e', 'high');
-      await done.start();
-      assert.deepEqual(done.pins, []);
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin a child in a git repo with no run', async () => {
+      using repo = routedRepo(undefined);
+      const child = repo.child('scout', 'x/e', 'high');
+      assert.equal(await child.start(), undefined);
+      assert.deepEqual(child.pins, []);
     });
 
     it('keeps the level the child session reports at its first turn end in the audit record of a pinned child', async () => {
