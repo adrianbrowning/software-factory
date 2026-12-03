@@ -618,7 +618,7 @@ describe('model routing', () => {
   });
 
   describe('thinking pin', () => {
-    /** A started run whose spawnThinking is `level` (state.json edited when `level` is not a string), with the repo. */
+    /** A started run whose spawnThinking is `level` (`unset` when `level` is undefined), with the repo. */
     async function pinnedRun(level: string | undefined, models: unknown = { explorer: { model: 'x/e' } }) {
       const repo = routedRepo(models);
       repo.available.add('x/e');
