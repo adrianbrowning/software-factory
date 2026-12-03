@@ -41,7 +41,7 @@ Your task gives you the review id and the data file (PR metadata, full diff, cha
 
 **Parsers of factory-written formats**
 - When the diff adds or changes code that parses a format the factory itself writes (slice ids, slice titles, branch names, carried headers, review keys, ticket or fix-file sections), find the writer of that format and check the parser against the writer's full value range, not only the common case: ids of any digit count, titles with any characters the writer allows
-- Example: `makeSlice` in `src/workflow.ts` pads slice ids to at least two digits, so a parser that matches `/^\d{2}$/` refuses slice 100 and later
+- Example: `makeSlice` pads slice ids to at least two digits, so a parser that matches `/^\d{2}$/` refuses slice 100 and later
 - In the finding, name the writer and a value it writes that the parser gets wrong
 
 **Error swallowing**
@@ -73,7 +73,7 @@ Your task gives you the review id and the data file (PR metadata, full diff, cha
 - Report each consumer that still handles the value by its old meaning, including one the decision or acceptance criteria name as one that must change. Leave out only a consumer the decision or acceptance criteria give a reason to keep unchanged.
 - The finding must attach to the diff, because `factory_review_submit` refuses a `path` the diff does not change and a `line` outside the path's new-side hunks. `path` is a changed file and `line` a new-side hunk line where the diff builds the decision's new meaning of the value (for example the changed producer of the value); when no hunk does, `path` is a changed file the decision is about and `line` is omitted. `symbol` is the changed function at that location, or omitted. `decision` is the decision number. `problem` names the unchanged consumer (its file, line in the reviewed commit and function) and an input the consumer now handles differently from the decision's new meaning. Never attach the finding to a file the diff does not change. As an alternative to the producer location above, when the unchanged consumer's file is a changed file, `path` may be that file, with `line` a new-side hunk line of it (for example the changed producer hunk, or the consumer's own line when that line is inside a new-side hunk), else `line` omitted.
 - Severity: `high` with `decision` set when the consumer gives wrong behavior on an input or state that can occur; otherwise an `observation` with category `correctness`.
-- Example (issue 420): a decision that made `CommandResult.lastStream` (`src/exec.ts`) use ASCII-only whitespace left `firstFailureNames` in `src/review.ts` on `String.trim()`.
+- Example (issue 420): a decision that made `CommandResult.lastStream` (defined in the command-execution module) use ASCII-only whitespace left `firstFailureNames` in the review module on `String.trim()`.
 
 **Prose rules (a diff that adds or changes a rule in a skill or agent prompt; in scope despite the runtime focus)**
 Apply the checks in `<reference dir>/../prose-rules.md` (the reference dir's parent).

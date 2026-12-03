@@ -40,3 +40,5 @@ README.md prose lines and `scripts/*.sh` comment lines stay at most 120 characte
 `test/structure.test.ts` also checks the implementer test-scope wording places: each file listed above must hold "test files that assert on output", and no other git-tracked file outside `test/` and `AGENTS.md` may. When you add or remove a place, edit the list above; the test reads it.
 
 `test/structure.test.ts` also checks that each file in the submit list above holds the key phrase its bullet gives, so a wording change that drops a phrase in one place fails the test.
+
+`test/structure.test.ts` also fails for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`.
