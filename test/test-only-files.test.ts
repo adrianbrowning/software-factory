@@ -369,6 +369,52 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
   });
 });
 
+describe('factory_checks test-only mode: a refusal on a test-only slice gives no hint for a check without a template', () => {
+  const refusedWithoutHint = (pattern: RegExp) => (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, pattern);
+    assert.doesNotMatch(error.message, /Test-only slice:/);
+    return true;
+  };
+
+  it('for a missing command', async () => {
+    const t = await setup({ testOnly: {}, checkExit: 127, checkStderr: 'sh: pnpm: command not found' });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks could not find a command/));
+  });
+
+  it('for an overloaded host', async () => {
+    const load = mock.method(os, 'loadavg', () => [16, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      const t = await setup({ checks: ['sleep 5'], testOnly: {}, timeoutMs: 1_000 });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks timed out while the host was overloaded:/));
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  });
+
+  it('for a clock jump', async () => {
+    using jumps = tempDir('factory-jumps-');
+    const check = `if [ "$(ls '${jumps.root}' | wc -l)" -ge 2 ]; then exit 0; fi; touch '${jumps.root}'/$$; exit 1`;
+    const realNow = Date.now.bind(Date);
+    const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps.root).length * 60_000);
+    try {
+      using _quiet = quietHost();
+      const t = await setup({ checks: [check], testOnly: {} });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks ended failed while the host clock jumped:/));
+    } finally {
+      now.mock.restore();
+    }
+  });
+});
+
 describe('factory_checks test-only mode: a start that throws and an aborted signal', () => {
   const passed = { clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode: 0, loadEnd: 0, lastStream: undefined, loadStart: 0, stderr: '', stdout: '', timedOut: false } satisfies CommandResult;
 
