@@ -4,7 +4,7 @@ import { isAbsolute, relative, sep } from 'node:path';
 import { evidenceLine, redact } from './evidence.ts';
 import { type CommandResult, git, runShell } from './exec.ts';
 import type { Workspace } from './run.ts';
-import { TEST_FILE_NAME } from './test-paths.ts';
+import { TEST_FILE_NAME, TEST_PATH } from './test-paths.ts';
 
 const MAX_NAMED_TESTS = 10;
 /** Spec entries (`test at`, `✖ name`) and `FAIL` lines longer than this are skipped: a check can print a megabyte-long whitespace line. TAP `not ok` lines are not length-limited. */
@@ -83,10 +83,23 @@ const templateFor = (templates: Record<string, string>, command: string) => Obje
  * and does not start with `-`, and no path is deleted at HEAD (with `--no-renames` a rename lists its deleted old path).
  */
 export async function changedTestFiles(root: string, parentBranch: string) {
-  const list = async (...options: string[]) => (await git(root, 'diff', '--name-only', '-z', '--no-renames', ...options, `${parentBranch}...HEAD`)).split('\0').filter(Boolean);
-  const files = await list();
+  const files = await diffPaths(root, parentBranch);
   if (files.length === 0 || files.some(file => file.startsWith('-') || !TEST_FILE_NAME.test(file))) return undefined;
-  return (await list('--diff-filter=D')).length === 0 ? files : undefined;
+  return (await diffPaths(root, parentBranch, '--diff-filter=D')).length === 0 ? files : undefined;
+}
+
+const diffPaths = async (root: string, parentBranch: string, ...options: string[]) =>
+  (await git(root, 'diff', '--name-only', '-z', '--no-renames', ...options, `${parentBranch}...HEAD`)).split('\0').filter(Boolean);
+
+/**
+ * Whether the slice changes only test paths with at least one test file, the rule of the hint: `git diff --name-only -z
+ * --no-renames <parent>...HEAD` lists at least one path, every path matches `TEST_PATH` and at least one path matches
+ * `TEST_FILE_NAME`. A deleted or dash-leading path is no exception; a slice of only helpers or fixtures under a test
+ * directory is not covered. Every slice that `changedTestFiles` returns files for passes it.
+ */
+export async function changesOnlyTestPaths(root: string, parentBranch: string) {
+  const files = await diffPaths(root, parentBranch);
+  return files.length > 0 && files.every(file => TEST_PATH.test(file)) && files.some(file => TEST_FILE_NAME.test(file));
 }
 
 /**
@@ -170,6 +183,27 @@ export function describeCheck(entry: CheckRun) {
   const { command, result, testOnly } = entry;
   if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;
   return `${describeWholeCheck(entry)}${testOnly === undefined ? '' : ' (after a failed test-only run of the changed test files)'}`;
+}
+
+/**
+ * The hint line of a test-only slice, or '' when neither rule holds. `testFiles` is the slice's `changedTestFiles` and
+ * `testPathsOnly` is `changesOnlyTestPaths`. With `testFiles` it lists, in `results` order, each check with no
+ * `testOnlyFiles` template as `<command> in <N>ms` ('' when every check has one). With only `testPathsOnly`
+ * (changedTestFiles rejected the slice: a helper under a test directory next to a test file, a deleted test file or a
+ * path starting with `-`, so no template ran) it lists every check and says so.
+ * N is the `durationMs` of the check's first whole-command run: `first` when it was rerun, else `result`, also
+ * when that run timed out.
+ */
+export function testOnlyHint(results: CheckRun[], testFiles: string[] | undefined, testOnlyFiles: Record<string, string>, testPathsOnly = false) {
+  if (testFiles === undefined && !testPathsOnly) return '';
+  const listed = results
+    .filter(({ command }) => testFiles === undefined || templateFor(testOnlyFiles, command) === undefined)
+    .map(({ command, first, result }) => `${command} in ${(first ?? result).durationMs}ms`);
+  if (listed.length === 0) return '';
+  if (testFiles === undefined) {
+    return `Test-only slice: these checks ran as whole commands: ${listed.join('; ')}. The slice does not meet the testOnlyFiles rule (every changed path has a test file name, none is deleted, none starts with -), so testOnlyFiles templates do not run on it (README Configure section).`;
+  }
+  return `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${listed.join('; ')}. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`;
 }
 
 function describeWholeCheck({ command, first, result, targeted }: CheckRun) {

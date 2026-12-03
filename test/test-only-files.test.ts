@@ -64,6 +64,7 @@ async function assertWholeCommandOnly(t: Awaited<ReturnType<typeof setup>>) {
   assert.equal(t.targetedRuns(), 0);
   assert.deepEqual(t.checkRuns(), ['one']);
   assert.match(result.summary.join('\n'), new RegExp(`^${CHECK}: passed in \\d+ms$`));
+  return result;
 }
 
 describe('factory_checks test-only mode: the test-only run decides', () => {
@@ -175,7 +176,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
       const t = await setup();
       commitFile(t.ws, file);
       using _ws = t.ws;
-      await assertWholeCommandOnly(t);
+      assert.equal((await assertWholeCommandOnly(t)).hint, '');
     });
   }
 
@@ -191,7 +192,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     const t = await setup();
     commitFile(t.ws, 'test/helpers.ts');
     using _ws = t.ws;
-    await assertWholeCommandOnly(t);
+    assert.equal((await assertWholeCommandOnly(t)).hint, '');
   });
 
   it('when the slice deletes a test file', async () => {
@@ -226,11 +227,21 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     await assertWholeCommandOnly(t);
   });
 
+  it('when testOnlyFiles is unset, with the hint that lists the check on its first run', async () => {
+    const t = await setup({ testOnly: {} });
+    commitFile(t.ws, 'test/a.test.ts');
+    using _ws = t.ws;
+    const result = await step(t.ws, run => runChecks(t.ws, run));
+    const duration = /^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(result.summary[0] ?? '')?.[1];
+    assert.notEqual(duration, undefined);
+    assert.equal(result.hint, `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${CHECK} in ${duration}ms. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`);
+  });
+
   it('when the slice has a commit that changes no path', async () => {
     const t = await setup();
     using _ws = t.ws;
     sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty');
-    await assertWholeCommandOnly(t);
+    assert.equal((await assertWholeCommandOnly(t)).hint, '');
   });
 });
 
@@ -353,6 +364,52 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
       const slice0 = readRun(ws, 'demo').slices[0];
       assert.equal(slice0?.fixRounds, 0);
       assert.equal(slice0?.fixPath, undefined);
+    } finally {
+      now.mock.restore();
+    }
+  });
+});
+
+describe('factory_checks test-only mode: a refusal on a test-only slice gives no hint for a check without a template', () => {
+  const refusedWithoutHint = (pattern: RegExp) => (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, pattern);
+    assert.doesNotMatch(error.message, /Test-only slice:/);
+    return true;
+  };
+
+  it('for a missing command', async () => {
+    const t = await setup({ testOnly: {}, checkExit: 127, checkStderr: 'sh: pnpm: command not found' });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks could not find a command/));
+  });
+
+  it('for an overloaded host', async () => {
+    const load = mock.method(os, 'loadavg', () => [16, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      const t = await setup({ checks: ['sleep 5'], testOnly: {}, timeoutMs: 1_000 });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks timed out while the host was overloaded:/));
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  });
+
+  it('for a clock jump', async () => {
+    using jumps = tempDir('factory-jumps-');
+    const check = `if [ "$(ls '${jumps.root}' | wc -l)" -ge 2 ]; then exit 0; fi; touch '${jumps.root}'/$$; exit 1`;
+    const realNow = Date.now.bind(Date);
+    const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps.root).length * 60_000);
+    try {
+      using _quiet = quietHost();
+      const t = await setup({ checks: [check], testOnly: {} });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), refusedWithoutHint(/^Checks ended failed while the host clock jumped:/));
     } finally {
       now.mock.restore();
     }

@@ -7,7 +7,7 @@ import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { changedTestFiles, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck } from './check-rerun.ts';
+import { changedTestFiles, changesOnlyTestPaths, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
@@ -191,12 +191,14 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   // pending) clears it, so every check runs; a review reopened for newer decisions (reopenReview) or a resume on the
   // same commit keeps its checks.
   const stored = standingChecks(slice, sha);
-  if (stored !== undefined) return { commits, report, unaccounted, unchanged, ...(await passChecks(ws, run, slice, sha, stored.results, true, stored.firstAttemptLogs)) };
+  if (stored !== undefined) return { commits, hint: '', report, unaccounted, unchanged, ...(await passChecks(ws, run, slice, sha, stored.results, true, stored.firstAttemptLogs)) };
   const results: CheckRun[] = [];
   const checkPath = [...ws.config.checkPath, process.env.PATH ?? ''].join(delimiter);
   const env = { ...process.env, PATH: checkPath };
   // A test-only slice (every changed path is a test file by name) runs a check's `testOnlyFiles` template on those files first.
-  const testFiles = Object.keys(ws.config.testOnlyFiles).length === 0 ? undefined : await changedTestFiles(ws.root, slice.parentBranch);
+  const testFiles = await changedTestFiles(ws.root, slice.parentBranch);
+  // The hint also covers a slice of test paths with a test file that changedTestFiles rejects (a helper under test/ next to a test file, a deleted test file, a path starting with `-`), where no template runs.
+  const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();
     results.push(await runFirstCheck(ws, command, testFiles, env, signal));
@@ -241,11 +243,13 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const dirty = (await porcelain(ws.root)).trim();
   const failed = results.filter(({ result }) => result.exitCode !== 0 || result.timedOut);
   const summary = results.map(describeCheck);
+  // Shown in the factory_checks reply only: never in an event, the stored results or the fix file.
+  const hint = testOnlyHint(results, testFiles, ws.config.testOnlyFiles, testPathsOnly);
   if (failed.length === 0 && dirty === '') {
     // Written after the porcelain read above, so the log files never count as a change the checks made to the working tree.
     const logs = writeFirstAttemptLogs(ws, run, slice, results);
     const pass = await passChecks(ws, run, slice, sha, summary, false, logs);
-    return { commits, report, unaccounted: unaccountedFixItems(ws, run, slice), unchanged, ...pass };
+    return { commits, hint, report, unaccounted: unaccountedFixItems(ws, run, slice), unchanged, ...pass };
   }
 
   const changed = new Set((await git(ws.root, 'diff', '--name-only', '-z', `${slice.parentBranch}...HEAD`)).split('\0').filter(Boolean));
@@ -274,7 +278,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   // A headless slice with 2 or more rounds keeps its last round for review findings.
   const fix = requestFix(ws, run, slice, sha, records, true, run.mode === 'headless' && slice.roundLimit >= 2);
   markRedChecks(slice, sha, fix.stalled);
-  return { commits, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...fix };
+  return { commits, hint, host, outside: outsideText, passed: false as const, report, sha, summary, unaccounted, unchanged, ...fix };
 }
 
 /** Moves the slice to review with check `results` passed on `sha`. `reused` marks stored results that stand, when no check ran. */
