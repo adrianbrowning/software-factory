@@ -251,7 +251,7 @@ function readJson(path: string): unknown {
   try {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
-    throw new Error(`${path}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+    throw new Error(`${path}: invalid JSON (${error instanceof Error ? error.message : String(error)})`, { cause: error });
   }
 }
 

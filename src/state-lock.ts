@@ -82,6 +82,7 @@ export function evictLock(path: string, staleToken: string) {
     if (held !== undefined && held.age > LOCK_STALE_MS) {
       throw new Error(
         `The eviction guard ${guard} has been held for more than ${LOCK_STALE_MS / 1000} s, so an omp session died while evicting a stale state lock. Delete ${guard} once no omp session is writing this run.`,
+        { cause: error },
       );
     }
     return;

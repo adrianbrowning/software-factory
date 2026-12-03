@@ -148,7 +148,7 @@ export async function submitStack(ws: Workspace, run: Run, progress: (step: stri
   );
   let output: string;
   const added: string[] = [];
-  let path = '';
+  let path: string;
   try {
     const stacked = await readStack(ws.root, bottom);
     let base: SubmitBase | undefined;
@@ -196,7 +196,7 @@ export async function submitStack(ws: Workspace, run: Run, progress: (step: stri
           { cause: caught },
         );
     const switchFailure = await switchBack(ws.root, start);
-    if (switchFailure !== undefined) throw new Error(`${error instanceof Error ? error.message : String(error)}\n${switchFailure.message}`, { cause: error });
+    if (switchFailure !== undefined) throw new Error(`${error instanceof Error ? error.message : String(error)}\n${switchFailure.message}`, { cause: caught });
     throw error;
   }
   addEvent(run, 'submit', `${path}; draft PRs opened or updated`);
