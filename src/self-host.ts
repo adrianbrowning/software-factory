@@ -139,7 +139,8 @@ const real = (path: string) => {
   }
 };
 
-function isPluginRepo(root: string) {
+/** True when the repository root's package.json names the software-factory plugin. */
+export function isPluginRepo(root: string) {
   const file = join(root, 'package.json');
   if (!existsSync(file)) return false;
   try {
