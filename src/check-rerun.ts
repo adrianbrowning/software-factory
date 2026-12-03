@@ -2,8 +2,9 @@
 import type { CheckRun } from './check-log.ts';
 import { isAbsolute, relative, sep } from 'node:path';
 import { evidenceLine, redact } from './evidence.ts';
-import { type CommandResult, runShell } from './exec.ts';
+import { type CommandResult, git, runShell } from './exec.ts';
 import type { Workspace } from './run.ts';
+import { TEST_FILE_NAME } from './test-paths.ts';
 
 const MAX_NAMED_TESTS = 10;
 /** Spec entries (`test at`, `✖ name`) and `FAIL` lines longer than this are skipped: a check can print a megabyte-long whitespace line. TAP `not ok` lines are not length-limited. */
@@ -73,6 +74,42 @@ export function targetedCommand(template: string, files: string[]) {
   return `set -- ${files.map(shellQuote).join(' ')}; ${template.replaceAll('{files}', () => '"$@"')}`;
 }
 
+/** The command template of `templates` for `command`: the entry whose key equals the command after trimming both. */
+const templateFor = (templates: Record<string, string>, command: string) => Object.entries(templates).find(([key]) => key.trim() === command.trim())?.[1];
+
+/**
+ * The slice's changed paths in git diff order when it is test-only, else undefined. A slice is test-only when
+ * `git diff --name-only -z --no-renames <parent>...HEAD` lists at least one path, every path matches `TEST_FILE_NAME`
+ * and does not start with `-`, and no path is deleted at HEAD (with `--no-renames` a rename lists its deleted old path).
+ */
+export async function changedTestFiles(root: string, parentBranch: string) {
+  const list = async (...options: string[]) => (await git(root, 'diff', '--name-only', '-z', '--no-renames', ...options, `${parentBranch}...HEAD`)).split('\0').filter(Boolean);
+  const files = await list();
+  if (files.length === 0 || files.some(file => file.startsWith('-') || !TEST_FILE_NAME.test(file))) return undefined;
+  return (await list('--diff-filter=D')).length === 0 ? files : undefined;
+}
+
+/**
+ * The first run of a check. For a check with a `testOnlyFiles` template on a test-only slice (`testFiles` is the slice's
+ * `changedTestFiles`) that is the template run on those files: a run that exits 0 in time decides the check as passed,
+ * and any other outcome (a failure, a timeout, a start that throws) is discarded and the whole command runs instead.
+ * Otherwise it is the whole command. `shell` is the runner of every command (a test passes a spy).
+ */
+export async function runFirstCheck(ws: Workspace, command: string, testFiles: string[] | undefined, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell: typeof runShell = runShell): Promise<CheckRun> {
+  const { checkTimeoutMs, testOnlyFiles } = ws.config;
+  const template = testFiles === undefined ? undefined : templateFor(testOnlyFiles, command);
+  if (testFiles === undefined || template === undefined) return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env) };
+  try {
+    const run = await shell(targetedCommand(template, testFiles), ws.root, checkTimeoutMs, signal, env);
+    if (run.exitCode === 0 && !run.timedOut) return { command, result: run, testOnly: { files: testFiles, passed: true } };
+  } catch (error) {
+    // A start that throws (for example spawn E2BIG) discards the test-only run; the whole command still decides.
+    if (signal?.aborted) throw error;
+  }
+  signal?.throwIfAborted();
+  return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env), testOnly: { files: testFiles, passed: false } };
+}
+
 /**
  * Runs each failed check again. A check with a `rerunFiles` template whose first run names failed test files first
  * runs only those files (up to `rerunFilesTries` runs, stopping at the first pass). A targeted run that times out, or
@@ -88,7 +125,7 @@ export async function rerunFailedChecks(ws: Workspace, results: CheckRun[], env:
     if (entry.result.exitCode === 0 || entry.result.timedOut) continue;
     signal?.throwIfAborted();
     entry.first = entry.result;
-    const template = Object.entries(rerunFiles).find(([key]) => key.trim() === entry.command.trim())?.[1];
+    const template = templateFor(rerunFiles, entry.command);
     const files = template === undefined ? [] : failedTestFiles(entry.first);
     if (template !== undefined && files.length > 0) {
       const command = targetedCommand(template, files);
@@ -119,12 +156,22 @@ function describeRun(command: string, result: CommandResult) {
   return `${command}: ${result.exitCode === 0 ? 'passed' : `failed (exit ${result.exitCode})`} in ${result.durationMs}ms`;
 }
 
-/** The summary line of a check: its single run, or its first failed run and the rerun that decided it. */
-export function describeCheck({ command, first, result, targeted }: CheckRun) {
+/** At most 10 of `files` through `evidenceLine`, joined by `, `, then ` and <M> more`. */
+function listFiles(files: string[]) {
+  const rest = files.length - MAX_NAMED_TESTS;
+  return `${files.slice(0, MAX_NAMED_TESTS).map(file => evidenceLine(file)).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}`;
+}
+
+/** The summary line of a check: its single run, or its first failed run and the rerun that decided it. A check of a test-only slice names its test-only run. */
+export function describeCheck(entry: CheckRun) {
+  const { command, result, testOnly } = entry;
+  if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;
+  return `${describeWholeCheck(entry)}${testOnly === undefined ? '' : ' (after a failed test-only run of the changed test files)'}`;
+}
+
+function describeWholeCheck({ command, first, result, targeted }: CheckRun) {
   if (first === undefined) return describeRun(command, result);
-  const listed = targeted?.files.slice(0, MAX_NAMED_TESTS).map(file => evidenceLine(file)).join(', ');
-  const rest = (targeted?.files.length ?? 0) - MAX_NAMED_TESTS;
-  const targetedPart = targeted === undefined ? '' : `; failed test files passed on targeted try ${targeted.passedOn} of ${targeted.tries}: ${listed}${rest > 0 ? ` and ${rest} more` : ''}`;
+  const targetedPart = targeted === undefined ? '' : `; failed test files passed on targeted try ${targeted.passedOn} of ${targeted.tries}: ${listFiles(targeted.files)}`;
   const firstRun = `first failed (exit ${first.exitCode}) in ${first.durationMs}ms`;
   if (result.exitCode === 0 && !result.timedOut) return `${command}: passed on rerun, flaky (${firstRun}${firstFailureNames(first)}${targetedPart})`;
   return `${describeRun(command, result)} on rerun (${firstRun}${targetedPart})`;

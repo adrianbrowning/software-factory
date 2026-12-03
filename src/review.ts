@@ -7,12 +7,12 @@ import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks } from './check-rerun.ts';
+import { changedTestFiles, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck } from './check-rerun.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
 import { CARRIED_HERE, renderKnownObservations } from './ledger.ts';
-import { git, runShell } from './exec.ts';
+import { git } from './exec.ts';
 import {
   activeSlice,
   addEvent,
@@ -195,9 +195,11 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const results: CheckRun[] = [];
   const checkPath = [...ws.config.checkPath, process.env.PATH ?? ''].join(delimiter);
   const env = { ...process.env, PATH: checkPath };
+  // A test-only slice (every changed path is a test file by name) runs a check's `testOnlyFiles` template on those files first.
+  const testFiles = Object.keys(ws.config.testOnlyFiles).length === 0 ? undefined : await changedTestFiles(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();
-    results.push({ command, result: await runShell(command, ws.root, ws.config.checkTimeoutMs, signal, env) });
+    results.push(await runFirstCheck(ws, command, testFiles, env, signal));
   }
   signal?.throwIfAborted();
   // A shell that cannot find a command exits 127 and prints `sh: <cmd>: command not found` (dash: `sh: 1: <cmd>: not

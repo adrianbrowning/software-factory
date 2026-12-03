@@ -449,6 +449,20 @@ confirm:
 Optional `.omp/factory.json` in the target repository. Commit it on the base branch: every gate needs a clean
 working tree, and unknown keys are rejected.
 
+`factory_checks` can run only the changed test files of a test-only slice. A slice is test-only when
+`git diff --name-only -z --no-renames <parent branch>...HEAD` lists at least one path, every path has a test file name
+(`a.test.ts`, `a_test.go`, `a-spec.ts`, `x.spec.js` or `test_a.py`; a helper or fixture under a test directory such as
+`test/helpers.ts` does not count), no path is deleted (a renamed test file lists its deleted old path), and no path
+starts with `-`. When `testOnlyFiles` has a template for a check (key equal to the check command after trimming both;
+the template must contain `{files}`, built into the command the same way as a `rerunFiles` template) and the slice is
+test-only, `factory_checks` runs that template with the changed test files, in git diff order, instead of the whole
+check command. A pass decides the check and the whole command does not run, which saves the full-suite time. The
+summary line reads `<command>: passed in <ms>ms on the changed test files only (test-only slice): <files>`, with at
+most 10 files and then ` and <M> more`. A test-only run that fails, times out or cannot start is discarded: the whole
+command runs and decides the check as described below, and its summary line ends with
+` (after a failed test-only run of the changed test files)`. With `testOnlyFiles` unset, for a check without a
+template, or for a slice that is not test-only, every check runs as before.
+
 `factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
 test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the
 template must contain `{files}`) and the first failed run's output names failed test files (vitest/jest `FAIL <file>`
@@ -500,6 +514,7 @@ none), as evidence for the orchestrator that an untouched test failed; it change
 | `checkPath` | `[]` | Directories put before the omp process `PATH` when checks run. Each entry is an absolute path or starts with `~/`. Use it when a check command is not found (exit 127), for example `["~/Library/pnpm/bin"]`. Find the directory with `command -v <tool>` in your terminal |
 | `checkTimeoutMs` | `600000` | Per-check timeout; the whole process group is killed |
 | `rerunFiles` | `{}` | Per check command, a command template that reruns only the failed test files of that check. Keys are check commands (matched after trimming); every value must contain `{files}` |
+| `testOnlyFiles` | `{}` | Per check command, a command template that runs only the changed test files of a test-only slice instead of the whole check command; a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must contain `{files}` |
 | `rerunFilesTries` | `3` | Most targeted runs per failed check |
 | `maxRounds` | `3` | Fix rounds per slice before the user decides to continue or pause; each continue, and each yes to the `/factory resume` question on a stalled run, adds this many |
 | `headlessMaxRounds` | `3` | Fix rounds per slice in a headless run (`/factory headless`), unless `--max-rounds` sets them. The run keeps the value from its start. A headless run never raises them: when a slice uses them up, its open items go on record as accepted-unresolved, or the run pauses when its checks are red; a red checks run that would take the last round (with 2 or more rounds) does not count it and pauses the run, so the last round stays for review findings; `/factory resume` of a run paused on red checks reruns the checks on the same commit without raising them, and other headless stalls stay paused. A fix round that red checks counted is given back when the checks pass on the same commit |

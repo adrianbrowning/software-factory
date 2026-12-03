@@ -35,3 +35,18 @@ describe('parseConfig rerunFiles', () => {
     assert.throws(() => parseConfig({ rerunFilesTries: 0 }), /rerunFilesTries/);
   });
 });
+
+describe('parseConfig testOnlyFiles', () => {
+  it('accepts templates and returns them unchanged', () => {
+    const config = parseConfig({ testOnlyFiles: { 'pnpm run test': 'pnpm exec vitest run {files}' } });
+    assert.deepEqual(config.testOnlyFiles, { 'pnpm run test': 'pnpm exec vitest run {files}' });
+  });
+
+  it('defaults to no templates', () => {
+    assert.deepEqual(parseConfig({}).testOnlyFiles, {});
+  });
+
+  it('rejects a template without {files}, naming testOnlyFiles and the key', () => {
+    assert.throws(() => parseConfig({ testOnlyFiles: { 'pnpm run test': 'pnpm exec vitest run' } }), /testOnlyFiles[\s\S]*pnpm run test/);
+  });
+});
