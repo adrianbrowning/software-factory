@@ -39,6 +39,28 @@ describe('testOnlyHint', () => {
     assert.equal(testOnlyHint(results, ['test/a.test.ts'], { a: 'x {files}', b: 'y {files}' }), '');
   });
 
+  const pathLine = (entries: string) => `Test-only slice: these checks ran as whole commands: ${entries}. The slice changes a path under a test directory that has no test file name, so testOnlyFiles templates do not run on it (README Configure section).`;
+
+  it('lists every check, template or not, with the path wording when only the test paths rule holds, with each first-run duration', () => {
+    const results = [
+      { command: 'a', first: run(1, '', 4100), result: run(0, '', 9) },
+      { command: 'b', result: run(0, '', 133000) },
+      { command: 'c', result: run(1, '', 600000, true) },
+    ];
+    assert.equal(testOnlyHint(results, undefined, { a: 'x {files}', b: 'y {files}' }, true), pathLine('a in 4100ms; b in 133000ms; c in 600000ms'));
+    assert.equal(testOnlyHint([{ command: 'a', result: run(0, '', 5) }], undefined, { a: 'x {files}' }, true), pathLine('a in 5ms'));
+  });
+
+  it('keeps the template wording for a slice that holds the test file name rule, also when the test paths rule holds', () => {
+    const results = [{ command: 'a', result: run(0, '', 5) }, { command: 'b', result: run(0, '', 6) }];
+    assert.equal(testOnlyHint(results, ['test/a.test.ts'], { a: 'x {files}' }, true), line('b in 6ms'));
+    assert.equal(testOnlyHint(results, ['test/a.test.ts'], { a: 'x {files}', b: 'y {files}' }, true), '');
+  });
+
+  it('returns an empty line when neither rule holds', () => {
+    assert.equal(testOnlyHint([{ command: 'a', result: run(0, '', 5) }], undefined, {}, false), '');
+  });
+
   it('returns an empty line when the changed test files are undefined', () => {
     assert.equal(testOnlyHint([{ command: 'a', result: run(0, '', 5) }], undefined, {}), '');
   });

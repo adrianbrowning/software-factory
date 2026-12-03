@@ -16,6 +16,9 @@ const TWO = 'sh .git/check.sh two';
 const TEMPLATE = 'sh .git/targeted.sh {files}';
 const TAIL = String.raw`\. A testOnlyFiles template for a check command in \.omp/factory\.json runs only the changed test files of a test-only slice \(README Configure section\)\.$`;
 const HEAD = String.raw`^Test-only slice: these checks ran as whole commands with no testOnlyFiles template: `;
+const PATH_TAIL = String.raw`\. The slice changes a path under a test directory that has no test file name, so testOnlyFiles templates do not run on it \(README Configure section\)\.$`;
+const PATH_HEAD = String.raw`^Test-only slice: these checks ran as whole commands: `;
+const pinnedPath = (...commands: string[]) => new RegExp(`${PATH_HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${PATH_TAIL}`);
 const pinned = (...commands: string[]) => new RegExp(`${HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${TAIL}`);
 
 type Options = { checks?: string[]; testOnly?: Record<string, string> };
@@ -120,7 +123,7 @@ describe('factory_checks test-only hint', () => {
     assert.equal(run.events.find(event => event.kind === 'checks-fail')?.detail, ONE);
   });
 
-  it('shows no hint when the slice also changes a non-test path, or only a helper under test/', async () => {
+  it('shows no hint when the slice also changes a non-test path', async () => {
     const mixed = await started();
     using _mixedRepo = mixed.repo;
     mixed.commitFile('test/a.test.ts');
@@ -130,13 +133,49 @@ describe('factory_checks test-only hint', () => {
     assert.match(mixedReply, /^sh \.git\/check\.sh one: passed in \d+ms$/m);
     assert.doesNotMatch(mixedReply, /Test-only slice:/);
 
-    const helper = await started();
+    const helperAndSource = await started();
+    using _sourceRepo = helperAndSource.repo;
+    helperAndSource.commitFile('test/helpers.ts');
+    helperAndSource.commitFile('src/a.ts');
+    assert.doesNotMatch(await helperAndSource.checks(), /Test-only slice:/);
+  });
+
+  it('lists every check with the path wording when the slice changes only a helper under test/, also a check that has a template', async () => {
+    const helper = await started({ testOnly: { [TWO]: TEMPLATE } });
     using _helperRepo = helper.repo;
     helper.commitFile('test/helpers.ts');
-    const helperReply = await helper.checks();
-    assert.match(helperReply, /^All checks passed\./);
-    assert.match(helperReply, /^sh \.git\/check\.sh one: passed in \d+ms$/m);
-    assert.doesNotMatch(helperReply, /Test-only slice:/);
+    const lines = afterHead(await helper.checks());
+    const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(lines[0] ?? '')?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(lines[1] ?? '')?.[1]];
+    assert.notEqual(durations[0], undefined);
+    assert.notEqual(durations[1], undefined);
+    assert.deepEqual(pinnedPath(ONE, TWO).exec(lines[2] ?? '')?.slice(1), durations);
+  });
+
+  it('lists every check with the path wording for the issue example diff (a helper and a test file), and runs no template there', async () => {
+    const t = await started({ testOnly: { [ONE]: TEMPLATE, [TWO]: TEMPLATE } });
+    using _repo = t.repo;
+    t.commitFile('test/extension.ts');
+    t.commitFile('test/index.test.ts');
+    const lines = afterHead(await t.checks());
+    assert.match(lines[0] ?? '', /^sh \.git\/check\.sh one: passed in \d+ms$/);
+    assert.match(lines[1] ?? '', /^sh \.git\/check\.sh two: passed in \d+ms$/);
+    assert.match(lines[2] ?? '', pinnedPath(ONE, TWO));
+  });
+
+  it('shows the path wording in a failed reply and leaves the fix file, the event and the fix rounds without it', async () => {
+    const t = await started({ checks: [ONE] });
+    using _repo = t.repo;
+    t.flag('fail-one');
+    t.commitFile('test/helpers.ts');
+    const reply = await t.checks();
+    const lines = afterHead(reply);
+    assert.match(lines[1] ?? '', pinnedPath(ONE));
+    assert.match(lines[2] ?? '', /^Host load of each failed check:$/);
+    assert.doesNotMatch(readFileSync(/^Fix file: (.+)$/m.exec(reply)?.[1] ?? '', 'utf8'), /Test-only slice/);
+    assertTicketWithoutHint(t.ws);
+    const run = readRun(t.ws, 'demo');
+    assert.equal(run.slices[0]?.fixRounds, 1);
+    assert.equal(run.events.find(event => event.kind === 'checks-fail')?.detail, ONE);
   });
 
   it('shows no hint in the reply that reuses stored results, and writes none to the event or the stored results of the run that ran', async () => {

@@ -7,7 +7,7 @@ import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { changedTestFiles, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
+import { changedTestFiles, changesOnlyTestPaths, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
@@ -197,6 +197,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const env = { ...process.env, PATH: checkPath };
   // A test-only slice (every changed path is a test file by name) runs a check's `testOnlyFiles` template on those files first.
   const testFiles = await changedTestFiles(ws.root, slice.parentBranch);
+  // The hint also covers a slice of test paths with no test file name (a helper under test/), where no template runs.
+  const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();
     results.push(await runFirstCheck(ws, command, testFiles, env, signal));
@@ -242,7 +244,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const failed = results.filter(({ result }) => result.exitCode !== 0 || result.timedOut);
   const summary = results.map(describeCheck);
   // Shown in the factory_checks reply only: never in an event, the stored results or the fix file.
-  const hint = testOnlyHint(results, testFiles, ws.config.testOnlyFiles);
+  const hint = testOnlyHint(results, testFiles, ws.config.testOnlyFiles, testPathsOnly);
   if (failed.length === 0 && dirty === '') {
     // Written after the porcelain read above, so the log files never count as a change the checks made to the working tree.
     const logs = writeFirstAttemptLogs(ws, run, slice, results);
