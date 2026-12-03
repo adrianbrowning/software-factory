@@ -20,11 +20,11 @@ const pinned = (...commands: string[]) => new RegExp(`${HEAD}${commands.map(comm
 
 type Options = { checks?: string[]; testOnly?: Record<string, string> };
 
-/** A run whose slice 01 is started on a repository that holds the factory.json, with check scripts under .git. `call` runs a factory tool and returns its reply text. */
+/** A run whose slice 01 is started on a repository that holds the factory.json, with check scripts under .git. The check script sleeps on the first run of each check only (0.3 s for one, 0.6 s for two), so the durations of the two checks and of a check's first run and its rerun differ. `call` runs a factory tool and returns its reply text. */
 async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
   const repo = tempRepo('factory-hint-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks, testOnlyFiles: testOnly }) });
   const { root } = repo;
-  writeFileSync(join(root, '.git', 'check.sh'), 'if [ -f ".git/fail-$1" ]; then echo boom; exit 1; fi\nexit 0\n');
+  writeFileSync(join(root, '.git', 'check.sh'), 'if [ ! -f ".git/ran-$1" ]; then touch ".git/ran-$1"; if [ "$1" = one ]; then sleep 0.3; else sleep 0.6; fi; fi\nif [ -f ".git/fail-$1" ]; then echo boom; exit 1; fi\nexit 0\n');
   writeFileSync(join(root, '.git', 'targeted.sh'), 'if [ -f .git/targeted-fail ]; then exit 1; fi\nexit 0\n');
   const caller = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => true, notify() {} } };
   const tools = load();
@@ -60,6 +60,7 @@ describe('factory_checks test-only hint', () => {
     const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(one)?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(two)?.[1]];
     assert.notEqual(durations[0], undefined);
     assert.notEqual(durations[1], undefined);
+    assert.notEqual(durations[0], durations[1]);
     const hint = pinned(ONE, TWO).exec(lines[2] ?? '');
     assert.deepEqual(hint?.slice(1), durations);
   });
@@ -97,9 +98,10 @@ describe('factory_checks test-only hint', () => {
     t.commitFile('test/a.test.ts');
     const reply = await t.checks();
     const lines = afterHead(reply);
-    const summary = /^sh \.git\/check\.sh one: failed \(exit 1\) in \d+ms on rerun \(first failed \(exit 1\) in (\d+)ms\)$/.exec(lines[0] ?? '');
+    const summary = /^sh \.git\/check\.sh one: failed \(exit 1\) in (\d+)ms on rerun \(first failed \(exit 1\) in (\d+)ms\)$/.exec(lines[0] ?? '');
     assert.notEqual(summary, null);
-    assert.equal(pinned(ONE).exec(lines[1] ?? '')?.[1], summary?.[1]);
+    assert.notEqual(summary?.[1], summary?.[2]);
+    assert.equal(pinned(ONE).exec(lines[1] ?? '')?.[1], summary?.[2]);
     assert.match(lines[2] ?? '', /^Host load of each failed check:$/);
     const fixPath = /^Fix file: (.+)$/m.exec(reply)?.[1] ?? '';
     assert.doesNotMatch(readFileSync(fixPath, 'utf8'), /Test-only slice/);
@@ -113,12 +115,18 @@ describe('factory_checks test-only hint', () => {
     using _mixedRepo = mixed.repo;
     mixed.commitFile('test/a.test.ts');
     mixed.commitFile('work.txt');
-    assert.doesNotMatch(await mixed.checks(), /Test-only slice:/);
+    const mixedReply = await mixed.checks();
+    assert.match(mixedReply, /^All checks passed\./);
+    assert.match(mixedReply, /^sh \.git\/check\.sh one: passed in \d+ms$/m);
+    assert.doesNotMatch(mixedReply, /Test-only slice:/);
 
     const helper = await started();
     using _helperRepo = helper.repo;
     helper.commitFile('test/helpers.ts');
-    assert.doesNotMatch(await helper.checks(), /Test-only slice:/);
+    const helperReply = await helper.checks();
+    assert.match(helperReply, /^All checks passed\./);
+    assert.match(helperReply, /^sh \.git\/check\.sh one: passed in \d+ms$/m);
+    assert.doesNotMatch(helperReply, /Test-only slice:/);
   });
 
   it('shows no hint in the reply that reuses stored results, and writes none to the event or the stored results of the run that ran', async () => {
