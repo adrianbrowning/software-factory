@@ -42,7 +42,7 @@ When a change alters a default or a branch condition, search the tests for the i
 
 ## Negative type tests
 
-A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Past history: in issue-858 slice 01 a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. `test/structure.test.ts` fails with a file:line message for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`. Other citations (unbackticked paths, directory names) stay a reviewer judgement rule.
+A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Past history: in issue-858 slice 01 a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. This is a reviewer judgement rule; no test enforces it.
 
 ## Non-null assertions in tests
 
@@ -162,7 +162,7 @@ Write one of these instead:
 - Describe the thing generically, for example "the repository's test helpers".
 - Reach a plugin file through a path the agent is given, for example `<reference dir>/../known-observations.md`.
 
-Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. This is a reviewer judgement rule; no test enforces it.
+Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. `test/structure.test.ts` fails with a file:line message for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`. Other citations (unbackticked paths, directory names) stay a reviewer judgement rule.
 
 ## Test fakes return state
 
