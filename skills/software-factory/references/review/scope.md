@@ -51,7 +51,7 @@ A decision marked "[REPLACED by decision N: ...]" is no longer in force. Do not 
 
 This rule applies only when the data file has a `## PAIRED DOCS` section. It names the changed file of the pair (`README.md` or `skills/software-factory/SKILL.md`) and the unchanged one. Read the changed file's hunks in `## DIFF`. When they change documented behavior or a `factory_*` tool reply that the unchanged file must also describe (`skills/software-factory/SKILL.md`: each such change; `README.md`: only when `README.md` describes that command or behavior), and the diff leaves the unchanged file without that update, report `high` with `path` set to the changed file of the pair (a line in its hunks, or file-level), because the tool refuses a path the diff does not change. Report nothing for a change the other file does not need (for example a line rewrap, a typo fix, or text about something the other file does not describe).
 
-This rule yields to the rules above: a recorded decision that keeps the counterpart update out of the slice, a decision marked "Built by slice NN", or a later slice in `## LATER SLICES` that lists the counterpart update means no Paired docs finding.
+This rule yields to the rules above: a recorded decision that keeps the counterpart update out of the slice and is not marked [AUTONOMOUS], a decision marked "Built by slice NN", or a later slice in `## LATER SLICES` that lists the counterpart update means no Paired docs finding. An [AUTONOMOUS] decision never leaves out a Paired docs finding.
 
 **Contract drift**
 
