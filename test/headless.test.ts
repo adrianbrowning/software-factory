@@ -847,6 +847,57 @@ describe('factory-filed drift section', () => {
     assert.ok(!resumed.includes('<untrusted-drift>'), resumed);
   });
 
+  /** A fake gh serving one issue by an author with no repository association; its JSON comes from a file, so the body keeps its newlines. */
+  const outsideGh = (reviewed: string) => {
+    const dir = tempDir('factory-fake-gh-outside-', root => {
+      writeFileSync(join(root, 'issue.json'), JSON.stringify({ author: { login: 'drive-by' }, body: FILED(reviewed), comments: [], title: 'Filed', url: 'https://github.com/o/r/issues/300' }));
+      writeFileSync(join(root, 'gh'), `#!/bin/sh\nif [ "$1" = repo ]; then echo o/r; exit 0; fi\nif [ "$1" = issue ]; then cat '${join(root, 'issue.json')}'; else echo NONE; fi\n`);
+      chmodSync(join(root, 'gh'), 0o755);
+    });
+    const path = prependPath(dir.root);
+    return { [Symbol.dispose]: () => (path[Symbol.dispose](), dir[Symbol.dispose]()) };
+  };
+  const asking = (root: string, answer: boolean) => {
+    const tools = load({ commands: new Map(), sent: [], sentOptions: [] });
+    const main = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => answer, notify() {} } };
+    return async (name: string, params: unknown) => JSON.stringify(await tools.get(name)?.execute('id', params, undefined, undefined, main));
+  };
+
+  it('is not shown for filed text a declined outside-author dialog left out, and is shown when the same text is approved', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    using _gh = outsideGh(reviewed);
+    const declined = await asking(repo.root, false)('factory_start', { feature: 'declined', source: { kind: 'github', ref: '300' } });
+    assert.ok(!declined.includes('untrusted-drift'), declined);
+    resetModuleState();
+    const approved = await asking(repo.root, true)('factory_start', { feature: 'approved', source: { kind: 'github', ref: '300' } });
+    assert.ok(approved.includes('<untrusted-drift>'), approved);
+  });
+
+  it('is not shown in the headless start message when the headless load left out the filed text', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    using _gh = outsideGh(reviewed);
+    const { command, sent } = session(repo.root);
+    await command('headless 300');
+    assert.ok((sent[0] ?? '').includes('Base: main'), sent[0]!);
+    assert.ok(!(sent[0] ?? '').includes('untrusted-drift'), sent[0]!);
+  });
+
+  it('is not in the factory_status reply of a run whose start reply showed it', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    const { call } = session(repo.root);
+    const started = await call('factory_start', { feature: 'demo', source: { body: FILED(reviewed), kind: 'text', ref: 'pasted', title: 'Demo' } });
+    assert.ok(started.includes('<untrusted-drift>'), started);
+    const status = await call('factory_status', {});
+    assert.ok(status.includes('demo'), status);
+    assert.ok(!status.includes('untrusted-drift'), status);
+  });
+
   it('is in the headless start message against the pinned --base commit, not the configured base', async () => {
     const { repo, reviewed } = filedRepo();
     using _repo = repo;
