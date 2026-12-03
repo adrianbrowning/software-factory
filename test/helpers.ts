@@ -90,6 +90,7 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       rerunFilesTries: 3,
       scratchDir: '.scratch',
       sliceTokenBudget: 1_000,
+      testOnlyFiles: {},
       trunk: 'main',
       ...overrides,
     },

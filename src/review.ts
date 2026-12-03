@@ -7,12 +7,12 @@ import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks } from './check-rerun.ts';
+import { changedTestFiles, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck } from './check-rerun.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
 import { CARRIED_HERE, renderKnownObservations } from './ledger.ts';
-import { git, runShell } from './exec.ts';
+import { git } from './exec.ts';
 import {
   activeSlice,
   addEvent,
@@ -195,15 +195,20 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const results: CheckRun[] = [];
   const checkPath = [...ws.config.checkPath, process.env.PATH ?? ''].join(delimiter);
   const env = { ...process.env, PATH: checkPath };
+  // A test-only slice (every changed path is a test file by name) runs a check's `testOnlyFiles` template on those files first.
+  const testFiles = Object.keys(ws.config.testOnlyFiles).length === 0 ? undefined : await changedTestFiles(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();
-    results.push({ command, result: await runShell(command, ws.root, ws.config.checkTimeoutMs, signal, env) });
+    results.push(await runFirstCheck(ws, command, testFiles, env, signal));
   }
   signal?.throwIfAborted();
   // A shell that cannot find a command exits 127 and prints `sh: <cmd>: command not found` (dash: `sh: 1: <cmd>: not
   // found`). A wrapper such as a package manager can print the shell's line and exit with another code. Either way a
   // command is missing from the environment (PATH, or an uninstalled dependency), which a code fix cannot change.
-  const missing = results.filter(({ result }) => !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)));
+  // A test-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
+  const missing = results.filter(
+    ({ result, testOnly }) => testOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
+  );
   if (missing.length > 0) {
     const listed = missing.map(({ command, result }) => `- ${command}:\n${evidence(result.stderr, 500)}`).join('\n');
     const first = missing[0];

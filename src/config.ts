@@ -205,6 +205,15 @@ const configSchema = z
         }
       })
       .default({}),
+    /** Per check command, a command template with `{files}` that runs only the changed test files of a test-only slice instead of the whole check command. */
+    testOnlyFiles: z
+      .record(z.string(), z.string())
+      .superRefine((templates, ctx) => {
+        for (const [key, template] of Object.entries(templates)) {
+          if (!template.includes('{files}')) ctx.addIssue({ code: 'custom', message: `testOnlyFiles "${key}" must contain {files}`, path: [key] });
+        }
+      })
+      .default({}),
     /** Most targeted runs per failed check. */
     rerunFilesTries: positiveInt.default(3),
     /** Sink for review observations and accepted-unresolved findings the run defers. Unset: nothing can be deferred. */
