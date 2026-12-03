@@ -96,8 +96,9 @@ async function locationPart(cwd: string, location: Location, base: string, commi
  * (unchanged; the path does not exist at the reviewed commit; git cannot resolve the reviewed commit; the path was skipped as
  * not a repository-relative path). At most 20 distinct locations are shown, then a line counts the rest. Reviewed commits
  * and paths come from issue text: a commit is lowercase hex, a path is checked before git sees it, git runs with each value
- * as its own argument, the path after `--` and as a literal pathspec (the command a cap line names quotes a path with other than word characters, `.`, `/` and `-`, and then sets `--literal-pathspecs`; a `<` that starts a block tag in that path is written `'"<"'` so the command still names the original path), and `<untrusted-drift` in the block text becomes
- * `‹untrusted-drift` so repository text cannot close the block. Returns '' when `body` gives no location, and one line
+ * as its own argument, the path after `--` and as a literal pathspec, and text that matches `<untrusted-drift` or
+ * `</untrusted-drift` (any case) gets a `‹` in place of the `<`, so repository text cannot open or close the block.
+ * Returns '' when `body` gives no location, and one line
  * naming the base ref when git cannot resolve it. Never throws for a git failure.
  */
 export async function filedDriftSection(cwd: string, body: string, base: { ref: string; sha?: string | undefined }): Promise<string> {
