@@ -180,6 +180,78 @@ describe('planSlices', () => {
     assert.ok(ticket(1).includes('\n2. Export is built by API.\n'));
   });
 
+  describe('owned-decision acceptance lines', () => {
+    const LEAD = 'give each case it names its own test through the seams, including each case it says a rule does not apply to (for example "does not refuse X"). The test reaches that case and asserts its outcome; a test of an exempt case goes red against the rule before the exemption is built. A case about prose is checked by review, not by a test. The decision: ';
+    const line = (number: number, text: string) => `- [ ] Decision ${number}, built by this slice: ${LEAD}${text}`;
+    const criteria = (run: Run, index: number) => {
+      const ticket = renderTicket(run, run.slices[index] ?? assert.fail('no slice'), 1000);
+      const start = ticket.indexOf('## Acceptance criteria\n\n') + '## Acceptance criteria\n\n'.length;
+      return ticket.slice(start, ticket.indexOf('\n## ', start)).trimEnd();
+    };
+    const planned = async (ws: Workspace, slices: ReturnType<typeof slice>[], decisions: string[] = ['Rule A.', 'It does not refuse a slice with a noTestReason.']) => {
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, decisions));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, slices)));
+      return readRun(ws, 'demo');
+    };
+
+    it('lists each owned decision in ascending order after the own criteria, with the stored text unchanged at the end of the line', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [2, 1] })]);
+      assert.equal(criteria(run, 0), `- [ ] API works\n${line(1, 'Rule A.')}\n${line(2, 'It does not refuse a slice with a noTestReason.')}`);
+    });
+
+    it('copies a decision text that ends in a closing parenthesis or a backticked name as the end of the line', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [1, 2] })], ['It does not refuse X (see Y)', 'Rename to `foo`']);
+      assert.equal(criteria(run, 0), `- [ ] API works\n${line(1, 'It does not refuse X (see Y)')}\n${line(2, 'Rename to `foo`')}`);
+    });
+
+    it('adds no line for a slice with no seams that owns a decision', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Docs', [], { noTestReason: 'docs only', ownsDecisions: [1], seams: [] })]);
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Docs works');
+    });
+
+    it('adds no line for a slice with seams and a noTestReason that owns a decision', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Refactor', [], { noTestReason: 'behavior stays the same', ownsDecisions: [1] })]);
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Refactor works');
+    });
+
+    it('adds no line for an owned decision that a later decision replaces', async () => {
+      using ws = workspace();
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, ['Old.']));
+      await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'New.' }]));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Owner', [], { ownsDecisions: [1] })])));
+      const run = readRun(ws, 'demo');
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Owner works');
+    });
+
+    it('adds no line to a slice for a decision another slice owns', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('First'), slice('Owner', ['First'], { ownsDecisions: [1] })]);
+      assert.equal(criteria(run, 0), '- [ ] First works');
+      assert.equal(criteria(run, 1), `- [ ] Owner works\n${line(1, 'Rule A.')}`);
+    });
+
+    it('adds no line for a decision owned by no slice', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Only')]);
+      assert.equal(criteria(run, 0), '- [ ] Only works');
+    });
+
+    it('keeps the owned decision unmarked in the Decisions section of the owner ticket', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [1] })]);
+      assert.ok(renderTicket(run, run.slices[0] ?? assert.fail('no slice'), 1000).includes('\n## Decisions the user already made\n\n1. Rule A.\n2. It does not'));
+    });
+  });
+
   it('shows no REPLACED or replaces mark for decisions recorded without supersedes, and stores supersedes on the replacing one', async () => {
     using ws = workspace();
     await start(ws);
