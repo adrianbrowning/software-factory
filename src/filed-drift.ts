@@ -12,11 +12,10 @@ type Location = { commit: string; path: string };
 
 /** The distinct (reviewed commit, path) pairs the item headers of `body` give, in body order. */
 function filedLocations(body: string): Location[] {
-  const text = body.replaceAll('\r\n', '\n');
   const found = new Map<string, Location>();
-  for (const header of text.matchAll(ITEM_HEADER)) {
+  for (const header of body.matchAll(ITEM_HEADER)) {
     const start = header.index + header[0].length;
-    const rest = text.slice(start);
+    const rest = body.slice(start);
     const item = rest.slice(0, rest.search(ITEM_END) < 0 ? undefined : rest.search(ITEM_END));
     for (const line of item.matchAll(LOCATION_LINE)) {
       const location = { commit: header[1]!, path: line[1]!.replace(/:\d+$/, '') };
@@ -81,7 +80,9 @@ async function locationPart(cwd: string, location: Location, base: string, commi
   if (lines.length <= DIFF_LINES_MAX) return `${heading}\n${lines.join('\n')}`;
   const rest = lines.length - DIFF_LINES_MAX;
   const range = `${reviewed.slice(0, 12)}..${base.slice(0, 12)}`;
-  const command = /^[\w./-]+$/.test(path) ? `git diff ${range} -- ${path}` : `git --literal-pathspecs diff ${range} -- '${path.replaceAll("'", "'\\''")}'`;
+  // A `<` that starts a block tag is written as `'"<"'` so the escape of the section leaves the command's path alone.
+  const quoted = path.replaceAll("'", "'\\''").replace(/<(\/?untrusted-drift)/gi, `'"<"'$1`);
+  const command = /^[\w./-]+$/.test(path) ? `git diff ${range} -- ${path}` : `git --literal-pathspecs diff ${range} -- '${quoted}'`;
   return `${heading}\n${lines.slice(0, DIFF_LINES_MAX).join('\n')}\n${rest} more diff line${rest === 1 ? '' : 's'} not shown; run \`${command}\` to see them.`;
 }
 
@@ -95,7 +96,7 @@ async function locationPart(cwd: string, location: Location, base: string, commi
  * (unchanged; the path does not exist at the reviewed commit; git cannot resolve the reviewed commit; the path was skipped as
  * not a repository-relative path). At most 20 distinct locations are shown, then a line counts the rest. Reviewed commits
  * and paths come from issue text: a commit is lowercase hex, a path is checked before git sees it, git runs with each value
- * as its own argument, the path after `--` and as a literal pathspec (the command a cap line names quotes a path with other than word characters, `.`, `/` and `-`, and then sets `--literal-pathspecs`), and `<untrusted-drift` in the block text becomes
+ * as its own argument, the path after `--` and as a literal pathspec (the command a cap line names quotes a path with other than word characters, `.`, `/` and `-`, and then sets `--literal-pathspecs`; a `<` that starts a block tag in that path is written `'"<"'` so the command still names the original path), and `<untrusted-drift` in the block text becomes
  * `‹untrusted-drift` so repository text cannot close the block. Returns '' when `body` gives no location, and one line
  * naming the base ref when git cannot resolve it. Never throws for a git failure.
  */

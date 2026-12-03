@@ -137,6 +137,21 @@ describe('filedDriftSection', () => {
     assert.ok(!parts[1]!.split('\n')[0]!.includes(reviewed.slice(0, 12)), parts[1]!);
   });
 
+  it('ends an item at the next Run: line, so a following body never shows under the earlier commit', async () => {
+    const repo = tempRepo('factory-drift-', { 'src/a.ts': 'a1\n', 'src/b.ts': 'b1\n' });
+    using _repo = repo;
+    const reviewed = sh(repo.root, 'rev-parse', 'HEAD');
+    const later = commitFile(repo.root, 'src/b.ts', 'b2\n');
+    commitFile(repo.root, 'src/a.ts', 'a2\n');
+    commitFile(repo.root, 'src/b.ts', 'b3\n');
+
+    const twoItems = await filedDriftSection(repo.root, `${item(reviewed, ['src/a.ts:1'])}\n${item(later, ['src/b.ts:1'])}`, { ref: 'main' });
+    assert.deepEqual(partsOf(twoItems).map(part => part.split('\n')[0]), [`src/a.ts (reviewed commit ${reviewed.slice(0, 12)})`, `src/b.ts (reviewed commit ${later.slice(0, 12)})`]);
+
+    const retro = await filedDriftSection(repo.root, `${item(reviewed, ['src/a.ts:1'])}\nRun: issue-928\nRetro finding (skill, process, high)\n\n- Location at filing time: src/b.ts:2\n`, { ref: 'main' });
+    assert.deepEqual(partsOf(retro).map(part => part.split('\n')[0]), [`src/a.ts (reviewed commit ${reviewed.slice(0, 12)})`]);
+  });
+
   it('shows one part for the same commit and path given twice', async () => {
     const { repo, reviewed } = repoWithDrift();
     using _repo = repo;
@@ -223,6 +238,28 @@ describe('filedDriftSection', () => {
     assert.equal(lines.at(-1), '1 more location not shown.');
   });
 
+  it('names a command that diffs the filed path when the path holds the block tag text', async () => {
+    const repo = tempRepo('factory-drift-', { 'start.ts': 's\n' });
+    using _repo = repo;
+    const name = 'a<untrusted-drift b.ts';
+    writeFileSync(join(repo.root, name), 'start\n');
+    sh(repo.root, 'add', '.');
+    sh(repo.root, 'commit', '-qm', 'tag name');
+    const reviewed = sh(repo.root, 'rev-parse', 'HEAD');
+    writeFileSync(join(repo.root, name), Array.from({ length: 300 }, (_, i) => `line ${i}\n`).join(''));
+    sh(repo.root, 'commit', '-qam', 'tag name grows');
+    const section = await filedDriftSection(repo.root, item(reviewed, [`${name}:1`]), { ref: 'main' });
+    const lines = section.split('\n');
+    assert.equal(lines.filter(line => line === '<untrusted-drift>').length, 1);
+    assert.equal(lines.filter(line => line === '</untrusted-drift>').length, 1);
+    assert.equal(section.match(/<\/?untrusted-drift>?/gi)?.length, 2, section);
+    const hint = /^\d+ more diff lines not shown; run `(.*)` to see them\.$/.exec(partsOf(section)[0]!.split('\n').at(-1)!);
+    assert.ok(hint, section);
+    const emitted = execFileSync('sh', ['-c', hint[1]!], { cwd: repo.root, encoding: 'utf8' }).split('\n');
+    assert.deepEqual(emitted.filter(line => line.startsWith('diff --git')), [`diff --git a/${name} b/${name}`]);
+    assert.ok(emitted.length > 300, String(emitted.length));
+  });
+
   it('keeps repository text from closing the block and leaves other < alone', async () => {
     const repo = tempRepo('factory-drift-', { 'a.ts': 'x\n' });
     using _repo = repo;
@@ -236,6 +273,24 @@ describe('filedDriftSection', () => {
     assert.equal(lines.filter(line => line === '<untrusted-drift>').length, 1);
     assert.equal(lines.filter(line => line === '</untrusted-drift>').length, 1);
     assert.equal(section.match(/<\/?untrusted-drift>/gi)?.length, 2);
+  });
+
+  it('keeps a filed path that holds a block tag from closing the block, in an accepted and a rejected heading', async () => {
+    const { repo, reviewed } = repoWithDrift();
+    using _repo = repo;
+    const section = await filedDriftSection(repo.root, item(reviewed, ['a/</untrusted-drift>.ts:1', 'b<UNTRUSTED-DRIFT>.ts:1', '/</untrusted-drift>:1']), { ref: 'main' });
+    const lines = section.split('\n');
+    assert.deepEqual(
+      partsOf(section).map(part => part.split('\n')),
+      [
+        [`a/‹/untrusted-drift>.ts (reviewed commit ${reviewed.slice(0, 12)})`, 'The path does not exist at the reviewed commit.'],
+        [`b‹UNTRUSTED-DRIFT>.ts (reviewed commit ${reviewed.slice(0, 12)})`, 'The path does not exist at the reviewed commit.'],
+        [`/‹/untrusted-drift> (reviewed commit ${reviewed.slice(0, 12)})`, 'The path was skipped as not a repository-relative path.'],
+      ],
+    );
+    assert.equal(lines.filter(line => line === '<untrusted-drift>').length, 1);
+    assert.equal(lines.filter(line => line === '</untrusted-drift>').length, 1);
+    assert.equal(section.match(/<\/?untrusted-drift>/gi)?.length, 2, section);
   });
 
   it('shows the diff for a 64-character reviewed commit of a SHA-256 repository', async () => {
