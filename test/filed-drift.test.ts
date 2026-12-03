@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -196,6 +197,24 @@ describe('filedDriftSection', () => {
     const capped = partsOf(await filedDriftSection(repo.root, item(reviewed, ['big.ts:1']), { ref: 'main' }))[0]!.split('\n');
     assert.equal(capped.length, 1 + 200 + 1, capped.at(-1)!);
     assert.equal(capped.at(-1), `${total - 200} more diff lines not shown; run \`git diff ${reviewed.slice(0, 12)}..${base.slice(0, 12)} -- big.ts\` to see them.`);
+
+    const odd = ['big file.ts', 'f*.ts', "it's.ts"];
+    for (const name of odd) writeFileSync(join(repo.root, name), 'start\n');
+    writeFileSync(join(repo.root, 'fa.ts'), 'other\n');
+    sh(repo.root, 'add', '.');
+    sh(repo.root, 'commit', '-qm', 'odd names');
+    const oddReviewed = sh(repo.root, 'rev-parse', 'HEAD');
+    for (const name of odd) writeFileSync(join(repo.root, name), Array.from({ length: 300 }, (_, i) => `${name} ${i}\n`).join(''));
+    writeFileSync(join(repo.root, 'fa.ts'), 'changed\n');
+    sh(repo.root, 'commit', '-qam', 'odd names grow');
+    for (const name of odd) {
+      const part = partsOf(await filedDriftSection(repo.root, item(oddReviewed, [`${name}:1`]), { ref: 'main' }))[0]!.split('\n');
+      const hint = /^\d+ more diff lines not shown; run `(.*)` to see them\.$/.exec(part.at(-1)!);
+      assert.ok(hint, part.at(-1)!);
+      const emitted = execFileSync('sh', ['-c', hint[1]!], { cwd: repo.root, encoding: 'utf8' }).split('\n');
+      assert.deepEqual(emitted.slice(0, 200), part.slice(1, -1), name);
+      assert.deepEqual(emitted.filter(line => line.startsWith('diff --git') && !line.includes(name)), [], name);
+    }
 
     const many = Array.from({ length: 21 }, (_, i) => `f${i}.ts:1`);
     const section = await filedDriftSection(repo.root, item(reviewed, many), { ref: 'main' });
