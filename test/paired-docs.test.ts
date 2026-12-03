@@ -108,6 +108,10 @@ describe('paired docs section', () => {
     await call('factory_checks', {});
     const targeted = readFileSync(await dataOf(call), 'utf8');
     assert.match(targeted, /## TARGETED REVIEW\n/);
-    assert.match(targeted, /## PAIRED DOCS\n/);
+    const headings = targeted.split('\n').filter(line => line.startsWith('## '));
+    const at = headings.indexOf('## PAIRED DOCS');
+    assert.ok(at >= 0);
+    assert.ok(headings.indexOf('## TARGETED REVIEW') >= 0 && headings.indexOf('## TARGETED REVIEW') < at);
+    assert.equal(headings[at + 1], '## FIX ITEMS');
   });
 });
