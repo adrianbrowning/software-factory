@@ -3,14 +3,15 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { checkListSchema, effectiveModels } from './config.ts';
+import { ownedDecisionLines, renderDecisions } from './decisions.ts';
 import { evidence, evidenceLine } from './evidence.ts';
 import { git } from './exec.ts';
 import { isRecordSlice, recordFailed, waitsForRecord } from './deferred.ts';
 import { requireFeatureName } from './feature-name.ts';
 import { renderCarriedItem } from './finding-text.ts';
 import {
-  activeSlice, addEvent, builtBy, discardReview, clearFullGreen, dropPass, greenCommit, hasPass, outdatedGreenCount,
-  replacesMark, runDir, type Run, reviewDomains, reviewIsOpen, reviewPaths, saveRun, type Slice, type SliceInput, resliceItemSchema,
+  activeSlice, addEvent, discardReview, clearFullGreen, dropPass, greenCommit, hasPass, outdatedGreenCount,
+  runDir, type Run, reviewDomains, reviewIsOpen, reviewPaths, saveRun, type Slice, type SliceInput, resliceItemSchema,
   sliceInputSchema, standingChecks, type Source, sourceSchema, statePath, reviewDir, ticketPath, type Workspace,
   requireActive, keptLastRound, requireNotStalled, reportFile, stallNotice, writeAtomic,
   filed, needsFullReview,
@@ -239,21 +240,6 @@ function makeSlice(ws: Workspace, run: Run, input: SliceInput, index: number, pa
   };
 }
 
-/** Numbered, so a validator can name the decision a finding conflicts with. A decision a later slice than `slice` builds is marked with that slice; a replaced decision and its replacer are marked, so reviewers do not ask for what a replaced decision said. */
-function renderDecisions(run: Run, slice: Slice) {
-  if (run.decisions.length === 0) return 'None recorded.';
-  const later = run.slices.slice(run.slices.indexOf(slice) + 1);
-  return run.decisions
-    .map((decision, index) => {
-      const owner = later.find(item => item.ownsDecisions.includes(index + 1));
-      const mark = owner === undefined ? '' : ` ${builtBy(owner, 'Built')}: this slice need not build it; report only code that contradicts it.`;
-      const author = decision.author === 'autonomous' ? ' [AUTONOMOUS: made by a headless run without the user; check the code against it, it is not a waiver]' : '';
-      const by = run.decisions.findIndex(item => item.supersedes?.includes(index + 1)) + 1;
-      return `${index + 1}. ${decision.text}${author}${mark}${replacesMark(decision.supersedes)}${by === 0 ? '' : ` [REPLACED by decision ${by}: no longer in force; do not check the code against it or ask for what it said]`}`;
-    })
-    .join('\n');
-}
-
 export function renderTicket(run: Run, slice: Slice, budget: number) {
   const pinning =
     slice.noTestReason === undefined
@@ -287,7 +273,7 @@ ${run.checks.map(check => `- ${check}`).join('\n')}
 
 ## Acceptance criteria
 
-${slice.acceptance.map(item => `- [ ] ${item}`).join('\n')}
+${[...slice.acceptance.map(item => `- [ ] ${item}`), ...ownedDecisionLines(run, slice)].join('\n')}
 ${renderCarried(run, slice)}
 ## Decisions the user already made
 
@@ -365,7 +351,7 @@ function stack(ws: Workspace, run: Run, base: Slice[], inputs: SliceInput[]) {
 
 /**
  * Throws unless each decision a slice owns is a recorded decision, owned by that slice alone. A decision belongs to
- * at most one slice, the one that builds it (renderDecisions marks it in the slices before).
+ * at most one slice, the one that builds it (renderDecisions marks it in the slices before, and renderTicket lists it for the owner).
  */
 function checkOwnership(run: Run, slices: Slice[]) {
   const owners = new Map<number, Slice>();

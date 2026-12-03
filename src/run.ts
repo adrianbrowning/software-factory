@@ -135,7 +135,7 @@ export const sliceInputSchema = z.object({
   noTestReason: text
     .optional()
     .describe('Empty seams: why the slice has nothing to test. With seams: a behavior-preserving refactor, why no test needs to go red first'),
-  /** Numbers of recorded decisions this slice builds; a slice before it marks them as built later (renderDecisions). */
+  /** Numbers of recorded decisions this slice builds; a slice before it marks them as built later (renderDecisions), and its own ticket lists each in force as an acceptance line (ownedDecisionLines). */
   ownsDecisions: z
     .array(z.number().int().positive())
     .optional()

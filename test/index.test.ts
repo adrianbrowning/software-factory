@@ -943,6 +943,23 @@ describe('factory_decide', () => {
     assert.ok(readFileSync(dataFile, 'utf8').includes(`2. Second builds the export. ${BUILT_BY_SECOND}\n`));
   });
 
+  it('lists a decision recorded for a slice as an acceptance line in its ticket and in the review data ticket copy', async () => {
+    using repo = tempRepo('factory-decide-accept-', CHECKS_OK);
+    const { call, ws } = await sliceAtCommit(repo.root, ['First', 'Second']);
+    await call('factory_decide', { decisions: [{ slice: '01', text: 'It does not refuse X.' }] });
+    const accept = '- [ ] Decision 1, built by this slice: give each case it names its own test through the seams, including each case it says a rule does not apply to (for example "does not refuse X"). The test reaches that case and asserts its outcome; a test of an exempt case goes red against the rule before the exemption is built. A case about prose is checked by review, not by a test. The decision: It does not refuse X.';
+    const run = readRun(ws, 'demo');
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(ticket.includes(`\n${accept}\n`), ticket);
+    assert.equal(ticket.split('## For the advisor').length, 2);
+
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const { dataFile } = await withRun(ws, 'demo', run => startReview(ws, run));
+    const data = readFileSync(dataFile, 'utf8');
+    assert.ok(data.indexOf(accept) > data.indexOf('## Acceptance criteria'), data);
+    assert.ok(data.indexOf(accept) < data.indexOf('## Decisions the user already made'), data);
+  });
+
   it('lists the decisions each slice builds in the plan approval and split dialogs', async () => {
     using repo = tempRepo('factory-plan-owners-', CHECKS_OK);
     const { root } = repo;
