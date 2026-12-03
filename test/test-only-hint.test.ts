@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
-import { readRun, withRun } from '../src/run.ts';
+import { readRun, ticketPath, withRun } from '../src/run.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
 import { ctx, load } from './extension.ts';
 import { sh, tempRepo } from './helpers.ts';
@@ -105,6 +105,7 @@ describe('factory_checks test-only hint', () => {
     assert.match(lines[2] ?? '', /^Host load of each failed check:$/);
     const fixPath = /^Fix file: (.+)$/m.exec(reply)?.[1] ?? '';
     assert.doesNotMatch(readFileSync(fixPath, 'utf8'), /Test-only slice/);
+    assert.doesNotMatch(readFileSync(ticketPath(t.ws, 'demo', readRun(t.ws, 'demo').slices[0]!), 'utf8'), /Test-only slice/);
     const run = readRun(t.ws, 'demo');
     assert.equal(run.slices[0]?.fixRounds, 1);
     assert.equal(run.events.find(event => event.kind === 'checks-fail')?.detail, ONE);
@@ -134,6 +135,7 @@ describe('factory_checks test-only hint', () => {
     using _repo = t.repo;
     t.commitFile('test/a.test.ts');
     assert.match(await t.checks(), /^All checks passed\.\n.*\n.*\nTest-only slice: /);
+    assert.doesNotMatch(readFileSync(ticketPath(t.ws, 'demo', readRun(t.ws, 'demo').slices[0]!), 'utf8'), /Test-only slice/);
     const slice = readRun(t.ws, 'demo').slices[0];
     assert.doesNotMatch(JSON.stringify(slice?.checked), /Test-only slice/);
     assert.doesNotMatch(readRun(t.ws, 'demo').events.find(event => event.kind === 'checks-pass')?.detail ?? '', /Test-only slice/);
