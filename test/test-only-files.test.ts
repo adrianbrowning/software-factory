@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runFirstCheck } from '../src/check-rerun.ts';
 import type { CommandResult } from '../src/exec.ts';
 import { runChecks } from '../src/review.ts';
 import { readRun, type Workspace } from '../src/run.ts';
 import { nextSlice } from '../src/workflow.ts';
-import { commit, newRun, quietHost, sh, slice, step, workspace } from './helpers.ts';
+import { commit, newRun, quietHost, sh, slice, step, tempDir, workspace } from './helpers.ts';
 
 /** Commits `file`, creating its directory first. */
 function commitFile(ws: Workspace, file: string) {
@@ -29,6 +30,8 @@ type Setup = {
   base?: string[];
   /** Exit code of the whole check command. */
   checkExit?: number;
+  /** A line the whole check command prints to stderr before it exits. */
+  checkStderr?: string;
   /** Exit code of the test-only command. */
   targetedExit?: number;
   /** Seconds the test-only command sleeps before it exits. */
@@ -40,10 +43,10 @@ type Setup = {
 
 /** A workspace whose check scripts record every run, with a started slice that has no commit yet. */
 async function setup(options: Setup = {}) {
-  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, targetedExit = 0, targetedSleep = 0, targetedStderr, timeoutMs } = options;
+  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, checkStderr, targetedExit = 0, targetedSleep = 0, targetedStderr, timeoutMs } = options;
   const ws = workspace({ checks, testOnlyFiles: testOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
-  writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
+  writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\n${checkStderr === undefined ? '' : `echo '${checkStderr}' >&2\n`}if [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
   writeFileSync(gitFile('targeted.sh'), `printf '%s\\n' "$@" > .git/targeted-args\necho T >> .git/targeted-runs\n${targetedStderr === undefined ? '' : `echo '${targetedStderr}' >&2\n`}sleep ${targetedSleep}\nexit ${targetedExit}\n`);
   for (const file of base) commitFile(ws, file);
   await newRun(ws, [slice('Feature')]);
@@ -252,6 +255,56 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
     assert.equal(t.targetedRuns(), 1);
     assert.deepEqual(t.checkRuns(), ['one']);
     assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
+  });
+
+  it('still refuses a missing command on the whole command after a failed template run, with no fix round', async () => {
+    const t = await setup({ targetedExit: 1, checkExit: 127, checkStderr: 'sh: pnpm: command not found' });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    await assert.rejects(step(ws, run => runChecks(ws, run)), /Checks could not find a command/);
+    assert.equal(t.targetedRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 0);
+  });
+
+  it('still refuses an overloaded host on a whole command that times out after a failed template run, with no fix round', async () => {
+    let calls = 0;
+    const load = mock.method(os, 'loadavg', () => [calls++ < 2 ? 0 : 16, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      const t = await setup({ checks: ['sleep 5'], testOnly: { 'sleep 5': TEMPLATE }, targetedExit: 1, timeoutMs: 1_000 });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- sleep 5: 1-minute load average 16\.00 on 8 CPUs\n/);
+      assert.equal(t.targetedRuns(), 1);
+      const slice0 = readRun(ws, 'demo').slices[0];
+      assert.equal(slice0?.fixRounds, 0);
+      assert.equal(slice0?.fixPath, undefined);
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  });
+
+  it('still refuses a whole command that fails while the host clock jumped after a failed template run, with no fix round', async () => {
+    using jumps = tempDir('factory-jumps-');
+    const check = `if [ "$(ls '${jumps.root}' | wc -l)" -ge 2 ]; then exit 0; fi; touch '${jumps.root}'/$$; exit 1`;
+    const realNow = Date.now.bind(Date);
+    const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps.root).length * 60_000);
+    try {
+      using _quiet = quietHost();
+      const t = await setup({ checks: [check], testOnly: { [check]: TEMPLATE }, targetedExit: 1 });
+      using ws = t.ws;
+      commitFile(ws, 'test/a.test.ts');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /Checks ended failed while the host clock jumped:\n- [^\n]*: clockJumpMs \d+\n/);
+      assert.equal(t.targetedRuns(), 1);
+      assert.equal(readdirSync(jumps.root).length, 2);
+      const slice0 = readRun(ws, 'demo').slices[0];
+      assert.equal(slice0?.fixRounds, 0);
+      assert.equal(slice0?.fixPath, undefined);
+    } finally {
+      now.mock.restore();
+    }
   });
 });
 
