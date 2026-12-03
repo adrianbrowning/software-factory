@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import './git-env-guard.ts';
-import { describeCheck } from '../src/check-rerun.ts';
+import { describeCheck, testOnlyHint } from '../src/check-rerun.ts';
 import type { CommandResult } from '../src/exec.ts';
 
-const run = (exitCode: number, stdout = ''): CommandResult => ({
-  clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode, lastStream: undefined, loadEnd: 0, loadStart: 0, stderr: '', stdout, timedOut: false,
+const run = (exitCode: number, stdout = '', durationMs = 1, timedOut = false): CommandResult => ({
+  clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs, exitCode, lastStream: undefined, loadEnd: 0, loadStart: 0, stderr: '', stdout, timedOut,
 });
 
 describe('describeCheck', () => {
@@ -18,5 +18,28 @@ describe('describeCheck', () => {
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 1000, 'a quadratic parse takes minutes');
     assert.match(line, /test\/a\.test\.ts:1:1 alpha works/);
+  });
+});
+
+describe('testOnlyHint', () => {
+  const line = (entries: string) => `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${entries}. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`;
+
+  it('binds each command to the duration of its first run: first for a rerun check, result otherwise, also for a timed-out run', () => {
+    const results = [
+      { command: 'a', first: run(1, '', 4100), result: run(0, '', 9) },
+      { command: 'b', result: run(0, '', 133000) },
+      { command: 'c', result: run(1, '', 600000, true) },
+    ];
+    assert.equal(testOnlyHint(results, ['test/a.test.ts'], {}), line('a in 4100ms; b in 133000ms; c in 600000ms'));
+  });
+
+  it('skips a check whose template key equals its command after trimming, and returns an empty line when every check has one', () => {
+    const results = [{ command: 'a', result: run(0, '', 5) }, { command: 'b', result: run(0, '', 6) }];
+    assert.equal(testOnlyHint(results, ['test/a.test.ts'], { ' a ': 'x {files}' }), line('b in 6ms'));
+    assert.equal(testOnlyHint(results, ['test/a.test.ts'], { a: 'x {files}', b: 'y {files}' }), '');
+  });
+
+  it('returns an empty line when the changed test files are undefined', () => {
+    assert.equal(testOnlyHint([{ command: 'a', result: run(0, '', 5) }], undefined, {}), '');
   });
 });

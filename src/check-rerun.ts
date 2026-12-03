@@ -172,6 +172,19 @@ export function describeCheck(entry: CheckRun) {
   return `${describeWholeCheck(entry)}${testOnly === undefined ? '' : ' (after a failed test-only run of the changed test files)'}`;
 }
 
+/**
+ * The hint line of a test-only slice, or '' when `testFiles` (the slice's `changedTestFiles`) is undefined or every
+ * check has a `testOnlyFiles` template. It lists, in `results` order, each check with no template as
+ * `<command> in <N>ms`, N being the `durationMs` of its first whole-command run: `first` when the check was rerun,
+ * else `result`, also when that run timed out.
+ */
+export function testOnlyHint(results: CheckRun[], testFiles: string[] | undefined, testOnlyFiles: Record<string, string>) {
+  if (testFiles === undefined) return '';
+  const listed = results.filter(({ command }) => templateFor(testOnlyFiles, command) === undefined).map(({ command, first, result }) => `${command} in ${(first ?? result).durationMs}ms`);
+  if (listed.length === 0) return '';
+  return `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${listed.join('; ')}. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`;
+}
+
 function describeWholeCheck({ command, first, result, targeted }: CheckRun) {
   if (first === undefined) return describeRun(command, result);
   const targetedPart = targeted === undefined ? '' : `; failed test files passed on targeted try ${targeted.passedOn} of ${targeted.tries}: ${listFiles(targeted.files)}`;

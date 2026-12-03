@@ -226,6 +226,16 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     await assertWholeCommandOnly(t);
   });
 
+  it('when testOnlyFiles is unset, with the hint that lists the check on its first run', async () => {
+    const t = await setup({ testOnly: {} });
+    commitFile(t.ws, 'test/a.test.ts');
+    using _ws = t.ws;
+    const result = await step(t.ws, run => runChecks(t.ws, run));
+    const duration = /^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(result.summary[0] ?? '')?.[1];
+    assert.notEqual(duration, undefined);
+    assert.equal(result.hint, `Test-only slice: these checks ran as whole commands with no testOnlyFiles template: ${CHECK} in ${duration}ms. A testOnlyFiles template for a check command in .omp/factory.json runs only the changed test files of a test-only slice (README Configure section).`);
+  });
+
   it('when the slice has a commit that changes no path', async () => {
     const t = await setup();
     using _ws = t.ws;

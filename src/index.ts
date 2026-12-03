@@ -481,7 +481,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     schema: emptySchema,
     async run(_params, { feature, ws }, ctx, signal) {
       const result = await withRun(ws, feature, run => runChecks(ws, run, signal));
-      const summary = result.summary.join('\n');
+      const summary = [...result.summary, ...(result.hint === '' ? [] : [result.hint])].join('\n');
       const run = readRun(ws, feature);
       const work = `Slice commits:\n${result.commits}\n${result.report}`;
       const unchanged = result.unchanged && !(result.passed && result.givenBack > 0)

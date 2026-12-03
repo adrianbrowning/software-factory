@@ -463,6 +463,14 @@ command runs and decides the check as described below, and its summary line ends
 ` (after a failed test-only run of the changed test files)`. With `testOnlyFiles` unset, for a check without a
 template, or for a slice that is not test-only, every check runs as before.
 
+On a test-only slice, the `factory_checks` reply of a run that ran the checks (passed or failed; not the reply that
+reuses stored results) holds one line right after the summary lines that starts `Test-only slice:`. It lists each check
+without a `testOnlyFiles` template, in check order, as `<command> in <N>ms` with the duration of its first
+whole-command run, and says that a template in `.omp/factory.json` runs only the changed test files. A check whose
+template ran, also one whose template run failed, is not listed; with `testOnlyFiles` unset every check is listed, and
+the line is left out when every check has a template or the slice is not test-only. It is only a hint: it is written
+to no event, stored result or fix file, and it changes no verdict.
+
 `factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
 test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the
 template must contain `{files}`) and the first failed run's output names failed test files (vitest/jest `FAIL <file>`
