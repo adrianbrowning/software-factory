@@ -197,7 +197,7 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const env = { ...process.env, PATH: checkPath };
   // A test-only slice (every changed path is a test file by name) runs a check's `testOnlyFiles` template on those files first.
   const testFiles = await changedTestFiles(ws.root, slice.parentBranch);
-  // The hint also covers a slice of test paths that changedTestFiles rejects (a helper under test/, a deleted test file, a path starting with `-`), where no template runs.
+  // The hint also covers a slice of test paths with a test file that changedTestFiles rejects (a helper under test/ next to a test file, a deleted test file, a path starting with `-`), where no template runs.
   const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();

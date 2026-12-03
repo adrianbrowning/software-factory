@@ -92,13 +92,14 @@ const diffPaths = async (root: string, parentBranch: string, ...options: string[
   (await git(root, 'diff', '--name-only', '-z', '--no-renames', ...options, `${parentBranch}...HEAD`)).split('\0').filter(Boolean);
 
 /**
- * Whether the slice changes only test paths, the rule of the hint: `git diff --name-only -z --no-renames
- * <parent>...HEAD` lists at least one path and every path matches `TEST_PATH` (a test directory counts, a deleted or
- * dash-leading path is no exception). Every slice that `changedTestFiles` returns files for passes it.
+ * Whether the slice changes only test paths with at least one test file, the rule of the hint: `git diff --name-only -z
+ * --no-renames <parent>...HEAD` lists at least one path, every path matches `TEST_PATH` and at least one path matches
+ * `TEST_FILE_NAME`. A deleted or dash-leading path is no exception; a slice of only helpers or fixtures under a test
+ * directory is not covered. Every slice that `changedTestFiles` returns files for passes it.
  */
 export async function changesOnlyTestPaths(root: string, parentBranch: string) {
   const files = await diffPaths(root, parentBranch);
-  return files.length > 0 && files.every(file => TEST_PATH.test(file));
+  return files.length > 0 && files.every(file => TEST_PATH.test(file)) && files.some(file => TEST_FILE_NAME.test(file));
 }
 
 /**
@@ -188,8 +189,8 @@ export function describeCheck(entry: CheckRun) {
  * The hint line of a test-only slice, or '' when neither rule holds. `testFiles` is the slice's `changedTestFiles` and
  * `testPathsOnly` is `changesOnlyTestPaths`. With `testFiles` it lists, in `results` order, each check with no
  * `testOnlyFiles` template as `<command> in <N>ms` ('' when every check has one). With only `testPathsOnly`
- * (changedTestFiles rejected the slice: a helper under a test directory, a deleted test file or a path starting with `-`,
- * so no template ran) it lists every check and says so.
+ * (changedTestFiles rejected the slice: a helper under a test directory next to a test file, a deleted test file or a
+ * path starting with `-`, so no template ran) it lists every check and says so.
  * N is the `durationMs` of the check's first whole-command run: `first` when it was rerun, else `result`, also
  * when that run timed out.
  */

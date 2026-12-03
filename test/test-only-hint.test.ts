@@ -144,15 +144,15 @@ describe('factory_checks test-only hint', () => {
     assert.doesNotMatch(await helperAndSource.checks(), /Test-only slice:/);
   });
 
-  it('lists every check with the path wording when the slice changes only a helper under test/, also a check that has a template', async () => {
+  it('shows no hint when the slice changes only a helper under test/, also with a template for a check', async () => {
     const helper = await started({ testOnly: { [TWO]: TEMPLATE } });
     using _helperRepo = helper.repo;
     helper.commitFile('test/helpers.ts');
-    const lines = afterHead(await helper.checks());
-    const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(lines[0] ?? '')?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(lines[1] ?? '')?.[1]];
-    assert.notEqual(durations[0], undefined);
-    assert.notEqual(durations[1], undefined);
-    assert.deepEqual(pinnedPath(ONE, TWO).exec(lines[2] ?? '')?.slice(1), durations);
+    const reply = await helper.checks();
+    assert.match(reply, /^All checks passed\.\n/);
+    assert.match(reply, /^sh \.git\/check\.sh one: passed in \d+ms$/m);
+    assert.match(reply, /^sh \.git\/check\.sh two: passed in \d+ms$/m);
+    assert.doesNotMatch(reply, /Test-only slice:/);
   });
 
   it('lists every check with the path wording when the slice deletes a test file', async () => {
@@ -192,7 +192,8 @@ describe('factory_checks test-only hint', () => {
     const t = await started({ checks: [ONE] });
     using _repo = t.repo;
     t.flag('fail-one');
-    t.commitFile('test/helpers.ts');
+    t.commitFile('test/extension.ts');
+    t.commitFile('test/index.test.ts');
     const reply = await t.checks();
     const lines = afterHead(reply);
     assert.match(lines[1] ?? '', pinnedPath(ONE));

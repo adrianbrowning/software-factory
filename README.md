@@ -470,12 +470,13 @@ duration of its first whole-command run, and says that a template in `.omp/facto
 files. A check whose template ran, also one whose template run failed, is not listed; with `testOnlyFiles` unset every
 check is listed, and the line is left out when every check has a template. On a slice that is not test-only by that
 rule but whose changed paths all match the test path rule of the report gate (at least one path, each under a
-`test`, `tests`, `spec`, `specs` or `__tests__` directory or with a test file name; for example `test/extension.ts` with
-`test/index.test.ts`, or a deleted test file, or a test file whose name starts with `-`), no template runs, so the line
-lists every check, template or not, and says that the slice does not meet the `testOnlyFiles` rule (every changed path
-has a test file name, none is deleted, none starts with `-`), so `testOnlyFiles` templates do not run on it. A slice
-that changes any other path gets no line. It is only a hint: it is written to no event, stored result or fix file, and
-it changes no verdict.
+`test`, `tests`, `spec`, `specs` or `__tests__` directory or with a test file name, and at least one path with a test
+file name; for example `test/extension.ts` with `test/index.test.ts`, or a deleted test file, or a test file whose name
+starts with `-`), no template runs, so the line lists every check, template or not, and says that the slice does not
+meet the `testOnlyFiles` rule (every changed path has a test file name, none is deleted, none starts with `-`), so
+`testOnlyFiles` templates do not run on it. A slice that changes any other path, or only helpers or fixtures under a
+test directory such as `test/helpers.ts`, gets no line. It is only a hint: it is written to no event, stored result or
+fix file, and it changes no verdict.
 
 `factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
 test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the

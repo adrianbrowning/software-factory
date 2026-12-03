@@ -64,6 +64,7 @@ async function assertWholeCommandOnly(t: Awaited<ReturnType<typeof setup>>) {
   assert.equal(t.targetedRuns(), 0);
   assert.deepEqual(t.checkRuns(), ['one']);
   assert.match(result.summary.join('\n'), new RegExp(`^${CHECK}: passed in \\d+ms$`));
+  return result;
 }
 
 describe('factory_checks test-only mode: the test-only run decides', () => {
@@ -175,7 +176,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
       const t = await setup();
       commitFile(t.ws, file);
       using _ws = t.ws;
-      await assertWholeCommandOnly(t);
+      assert.equal((await assertWholeCommandOnly(t)).hint, '');
     });
   }
 
@@ -191,7 +192,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     const t = await setup();
     commitFile(t.ws, 'test/helpers.ts');
     using _ws = t.ws;
-    await assertWholeCommandOnly(t);
+    assert.equal((await assertWholeCommandOnly(t)).hint, '');
   });
 
   it('when the slice deletes a test file', async () => {
@@ -240,7 +241,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     const t = await setup();
     using _ws = t.ws;
     sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty');
-    await assertWholeCommandOnly(t);
+    assert.equal((await assertWholeCommandOnly(t)).hint, '');
   });
 });
 
