@@ -638,8 +638,9 @@ diff, and the changed files. A decision can name the slice that builds it (`fact
 `ownsDecisions` on a `factory_plan` slice); that slice's state keeps the decision numbers it owns, and the tickets and
 review data of the slices before it mark the decision as built by that slice, so their reviewers report only code
 that contradicts it (the Paired docs rule of the scope reference is the exception). On a slice with seams and no
-`noTestReason`, the owner's ticket also lists each owned decision in force as an acceptance line that starts
-`Decision N, built by this slice:`; the testing reviewer reports each case of it that no test covers as high.
+`noTestReason`, the owner's ticket also lists each owned decision in force as an acceptance line whose raw text
+starts `- [ ] Decision N, built by this slice:`; the testing reviewer reports each case of it that no test
+covers as high.
 A `factory_decide` item can also
 carry `supersedes`, a list of earlier decision numbers it replaces
 (`{ text, supersedes }`, with or without `slice`); tickets and review data then end the replaced decision's line with a
