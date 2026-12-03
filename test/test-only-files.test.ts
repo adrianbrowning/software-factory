@@ -273,6 +273,17 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
     assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
   });
 
+  it('runs the whole command when the template start throws (its command holds a NUL byte)', async () => {
+    const t = await setup({ testOnly: { [CHECK]: 'true \u0000 {files}' } });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.targetedRuns(), 0);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
+  });
+
   it('runs the whole command after a template run that times out', async () => {
     using _quiet = quietHost();
     const t = await setup({ targetedSleep: 5, timeoutMs: 1_000 });
