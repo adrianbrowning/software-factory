@@ -63,7 +63,7 @@ describe('review data file: ticket copy', () => {
     commit(ws, 'ok');
     await step(ws, run => runChecks(ws, run));
     const data = readFileSync((await step(ws, run => startReview(ws, run))).dataFile, 'utf8');
-    assert.match(data, /No test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\./);
+    assert.match(data, /No test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\./);
   });
 });
 
