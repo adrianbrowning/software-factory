@@ -240,6 +240,9 @@ function makeSlice(ws: Workspace, run: Run, input: SliceInput, index: number, pa
   };
 }
 
+/**
+ * Renders the slice ticket. Its `## Acceptance criteria` section lists the slice's own criteria and then, only on a slice with at least one seam and no noTestReason, one `- [ ] Decision N, built by this slice: ...` line per owned decision in force, ascending (ownedDecisionLines in src/decisions.ts). The `## Decisions the user already made` section keeps every decision's line (renderDecisions).
+ */
 export function renderTicket(run: Run, slice: Slice, budget: number) {
   const pinning =
     slice.noTestReason === undefined
