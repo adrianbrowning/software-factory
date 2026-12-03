@@ -622,10 +622,13 @@ a documented-behavior note: if the fix changes behavior that prose states, searc
 makes false in the same round. The review data file lists the ticket, then a `## LATER SLICES`
 section with each not-done slice stacked after the reviewed one, in stack order (id, title, what to build, acceptance
 criteria), or says none follows; reviewers and the validator do not count work a later slice lists as a gap in this
-slice. Then come each check's result and duration on the reviewed commit, a `## KNOWN OBSERVATIONS` section with the
+slice, except a Paired docs finding. Then come each check's result and duration on the reviewed commit, a
+`## KNOWN OBSERVATIONS` section with the
 observation ledger (None when empty), a `## PAIRED DOCS` section just before the fix items that the factory writes
 only in the software-factory plugin repository, when the slice diff changes exactly one of `README.md` and
-`skills/software-factory/SKILL.md` (the scope reviewer checks whether the other file needed a change), a
+`skills/software-factory/SKILL.md` (the scope reviewer checks whether the other file needed a change; a later slice or
+a Built-by decision does not stop that finding, and only a recorded decision not marked [AUTONOMOUS] keeps the
+counterpart update out of the slice), a
 `## FIX ITEMS` section with every fix item
 from the fix rounds since the last recorded review (id, fix file and round, summary; None when there are none), a
 `## IMPLEMENTER BEHAVIORS` section with the Behaviors (test, behavior, seen-red mark) of the slice's latest stored
@@ -634,7 +637,8 @@ factory-observed typecheck section and open items stay out), the
 diff, and the changed files. A decision can name the slice that builds it (`factory_decide` item `{ text, slice }`, or
 `ownsDecisions` on a `factory_plan` slice); that slice's state keeps the decision numbers it owns, and the tickets and
 review data of the slices before it mark the decision as built by that slice, so their reviewers report only code
-that contradicts it. A `factory_decide` item can also carry `supersedes`, a list of earlier decision numbers it replaces
+that contradicts it (the Paired docs rule of the scope reference is the exception). A `factory_decide` item can also
+carry `supersedes`, a list of earlier decision numbers it replaces
 (`{ text, supersedes }`, with or without `slice`); tickets and review data then end the replaced decision's line with a
 `[REPLACED by decision N: no longer in force; ...]` mark and the replacing decision's line with `(replaces decision M)`,
 so reviewers and the validator stop asking for what the replaced decision said. The tool refuses a number that is not
