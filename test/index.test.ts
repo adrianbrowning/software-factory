@@ -330,14 +330,14 @@ describe('implementer sessions', () => {
         );
       });
 
-      it('stores an all-unseen-red report when Open names any stop report', async () => {
-        using repo = emptyRepo();
-        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
-        commitFile(repo.root, 'test/a.test.ts');
-        for (const stop of ['NEEDS SEAM: x', 'SLICE TOO BIG: y', 'MISSING DEPENDENCY: z']) {
-          assert.match(await call('factory_implementer_report', { ...unseen, open: [stop] }, implementer), /Stored the report|Replaced the stored report/);
-        }
-      });
+      for (const stop of ['NEEDS SEAM: x', 'SLICE TOO BIG: y', 'MISSING DEPENDENCY: z']) {
+        it(`stores an all-unseen-red report when Open names ${stop.split(':')[0]}`, async () => {
+          using repo = emptyRepo();
+          const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+          commitFile(repo.root, 'test/a.test.ts');
+          assert.match(await call('factory_implementer_report', { ...unseen, open: [stop] }, implementer), /Stored the report/);
+        });
+      }
 
       it('stores an all-unseen-red report in fix mode', async () => {
         using repo = emptyRepo();
