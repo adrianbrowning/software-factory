@@ -9,6 +9,7 @@ export default tseslint.config(
   {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', {
+        args: 'all',
         argsIgnorePattern: underscore,
         varsIgnorePattern: underscore,
         caughtErrorsIgnorePattern: underscore,

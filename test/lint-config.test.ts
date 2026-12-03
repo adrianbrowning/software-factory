@@ -44,4 +44,11 @@ describe('eslint.config.js', () => {
     assert.equal(messages[0]!.ruleId, '@typescript-eslint/no-unused-vars');
     assert.match(messages[0]!.message, /'unused'/);
   });
+
+  it('rejects an unused parameter without an underscore that precedes a used one', async () => {
+    const messages = await lint('export function f(unused: number, used: number) {\n  return used;\n}\n', 'test/lint-probe.test.ts');
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0]!.ruleId, '@typescript-eslint/no-unused-vars');
+    assert.match(messages[0]!.message, /'unused'/);
+  });
 });

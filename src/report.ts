@@ -354,7 +354,7 @@ export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { 
       }
       return `- ${next}${line.slice(2 + hex.length)}`;
     }
-    if (section === 'Fix file items:' || section === 'Carried items:') return line.replace(/(\bfixed in )([0-9a-f]{7,40})\b/i, (all, lead: string, hex: string) => `${lead}${swap(hex) ?? hex}`);
+    if (section === 'Fix file items:' || section === 'Carried items:') return line.replace(/(\bfixed in )([0-9a-f]{7,40})\b/i, (_all, lead: string, hex: string) => `${lead}${swap(hex) ?? hex}`);
     return line;
   });
   if (failed) {
