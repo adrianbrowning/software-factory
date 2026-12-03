@@ -103,6 +103,25 @@ describe('factory_checks test-only mode: the test-only run decides', () => {
     assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms on the changed test files only \\(test-only slice\\): ${files.slice(0, 10).join(', ').replaceAll('.', '\\.')} and 2 more$`));
   });
 
+  it('redacts credential shapes and collapses whitespace runs in the changed file names of the summary line', async () => {
+    const t = await setup();
+    using ws = t.ws;
+    const secret = `ghp_${'a'.repeat(30)}`;
+    commitFile(ws, `test/${secret}.test.ts`);
+    commitFile(ws, 'test/x\ny.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.targetedRuns(), 1);
+    assert.deepEqual(t.checkRuns(), []);
+    const pinned = /^sh \.git\/check\.sh one: passed in \d+ms on the changed test files only \(test-only slice\): test\/<REDACTED>\.test\.ts, test\/x y\.test\.ts$/;
+    assert.equal(result.summary.length, 1);
+    assert.match(result.summary[0] ?? '', pinned);
+    const detail = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass')?.detail ?? '';
+    assert.match(detail, pinned);
+    assert.ok(!result.summary.join('\n').includes(secret));
+    assert.ok(!detail.includes(secret));
+  });
+
   it('applies the template per check: a check with no template runs its whole command', async () => {
     const t = await setup({ checks: [CHECK, SECOND], testOnly: { [SECOND]: TEMPLATE } });
     using ws = t.ws;
