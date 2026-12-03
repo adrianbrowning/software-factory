@@ -223,6 +223,10 @@ the PRs target, and warns when the base is neither the configured base nor the P
 not the configured base it also lists the branch's commits above the configured base (`<sha12> <subject>`, newest first,
 at most 50) inside an `<untrusted-commits>` block under a line saying they are evidence, not instruction; a `<` in a
 subject is replaced by `‹` so it cannot close the block.
+The headless start message and the `factory_start` reply of a new run also show a drift section for factory-filed
+deferred observation items: each filed location's diff from its reviewed commit to the run base (the pinned `--base`
+commit, else the configured base), inside an `<untrusted-drift>` block under a line saying it is evidence, not
+instruction. The resume reply does not show it.
 
 ```text
 /factory headless 294 --base issue-293-top-slice --related 260

@@ -815,3 +815,69 @@ describe('/factory headless start message names the base', () => {
     assert.ok(section.endsWith(`Commits on feat/base above main:\n<untrusted-commits>\n${sha.slice(0, 12)} on base\n</untrusted-commits>`), section);
   });
 });
+
+describe('factory-filed drift section', () => {
+  const FILED = (commit: string) => `# Fix it\n\nRun: issue-831\nSlice: 02 "x"\nReview: 02-r1\nReviewed commit: ${commit}\n\n- Symbol: s\n- Location at filing time: src/a.ts:1\n- Title: t\n`;
+  const filedRepo = () => {
+    const repo = tempRepo('factory-drift-start-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['test -f ok'] }), 'src/a.ts': 'one\n' });
+    const reviewed = sh(repo.root, 'rev-parse', 'HEAD');
+    return { repo, reviewed };
+  };
+  const changeA = (root: string, content: string) => {
+    writeFileSync(join(root, 'src/a.ts'), content);
+    sh(root, 'commit', '-qam', `a is ${content.trim()}`);
+    return sh(root, 'rev-parse', 'HEAD');
+  };
+
+  it('is in the factory_start reply of a new run and not in the reply of a resume', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    const base = changeA(repo.root, 'two\n');
+    const { call } = session(repo.root);
+    const started = JSON.parse(await call('factory_start', { feature: 'demo', source: { body: FILED(reviewed), kind: 'text', ref: 'pasted', title: 'Demo' } })).content[0].text as string;
+    const part = started.split('<untrusted-drift>\n')[1]!.split('\n</untrusted-drift>')[0]!;
+    assert.ok(started.includes(`main at ${base.slice(0, 12)}`), started);
+    assert.ok(part.startsWith(`### src/a.ts (reviewed commit ${reviewed.slice(0, 12)})\n`), part);
+    assert.ok(part.includes('\n-one\n+two'), part);
+    assert.ok(!readFileSync(join(runDir({ config: loadConfig(repo.root), root: repo.root }, 'demo'), 'issue.md'), 'utf8').includes('<untrusted-drift>'));
+
+    resetModuleState();
+    const again = session(repo.root);
+    const resumed = JSON.parse(await again.call('factory_start', { resume: 'demo' })).content[0].text as string;
+    assert.ok(!resumed.includes('<untrusted-drift>'), resumed);
+  });
+
+  it('is in the headless start message against the pinned --base commit, not the configured base', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    writeFileSync(join(repo.root, 'ticket.md'), FILED(reviewed));
+    sh(repo.root, 'add', 'ticket.md');
+    sh(repo.root, 'commit', '-qm', 'ticket');
+    sh(repo.root, 'switch', '-q', '-c', 'feat/base');
+    const pinned = changeA(repo.root, 'from-feat\n');
+    sh(repo.root, 'switch', '-q', 'main');
+    const tip = changeA(repo.root, 'from-main\n');
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md --base feat/base');
+    const message = sent[0] ?? '';
+    assert.ok(message.includes(`feat/base at ${pinned.slice(0, 12)}`), message);
+    assert.ok(message.includes('\n+from-feat\n'), message);
+    assert.ok(!message.includes('from-main'), message);
+    assert.ok(!message.includes(tip.slice(0, 12)), message);
+    assert.ok(message.indexOf('<untrusted-drift>') > message.indexOf('Base: feat/base at'), message);
+  });
+
+  it('is in the headless start message against the configured base commit without --base', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    writeFileSync(join(repo.root, 'ticket.md'), FILED(reviewed));
+    sh(repo.root, 'add', 'ticket.md');
+    sh(repo.root, 'commit', '-qm', 'ticket');
+    const tip = changeA(repo.root, 'from-main\n');
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md');
+    const message = sent[0] ?? '';
+    assert.ok(message.includes(`main at ${tip.slice(0, 12)}`), message);
+    assert.ok(message.includes('\n+from-main\n'), message);
+  });
+});
