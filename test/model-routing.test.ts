@@ -667,6 +667,16 @@ describe('model routing', () => {
       assert.deepEqual(done.pins, []);
     });
 
+    it('keeps the level the child session reports at its first turn end in the audit record of a pinned child', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      await child.turn();
+      assert.deepEqual(child.pins, ['low']);
+      assert.deepEqual(readRun(ws, 'demo').agents.map(agent => [agent.name, agent.thinking]), [['scout', 'high']]);
+    });
+
     it('does not pin when the run records unset', async () => {
       const { repo } = await pinnedRun(undefined);
       using _repo = repo;
@@ -682,6 +692,7 @@ describe('model routing', () => {
       const state = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
       delete state.spawnThinking;
       writeFileSync(path, JSON.stringify(state));
+      await repo.call('factory_start', { resume: 'demo' });
       const child = repo.child('scout', 'x/e', 'high');
       await child.start();
       assert.deepEqual(child.pins, []);
