@@ -9,6 +9,7 @@ export default tseslint.config(
   {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', {
+        // Reject an unused parameter even when a later one is used; an underscore prefix opts out.
         args: 'all',
         argsIgnorePattern: underscore,
         varsIgnorePattern: underscore,

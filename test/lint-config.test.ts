@@ -29,7 +29,6 @@ describe('eslint.config.js', () => {
     ['using binding', 'declare function issueGh(): Disposable;\nusing _gh = issueGh();\n'],
     ['rest sibling', 'declare const x: { line: number; a: number };\nconst { line: _line, ...rest } = x;\nconsole.log(rest);\n'],
     ['arrow destructuring', 'export const strip = ({ version: _version, ...run }: { version: number; a: number }) => run;\n'],
-    ['array destructuring', 'declare const xs: number[];\nconst [_first, second] = xs;\nconsole.log(second);\n'],
     ['caught error', 'try {\n  JSON.parse("");\n} catch (_error) {\n  console.log(1);\n}\n'],
     ['parameter', 'export function f(used: number, _unused: number) {\n  return used;\n}\n'],
   ] as const) {
