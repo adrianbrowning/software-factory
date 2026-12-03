@@ -162,7 +162,10 @@ function listFiles(files: string[]) {
   return `${files.slice(0, MAX_NAMED_TESTS).map(file => evidenceLine(file)).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}`;
 }
 
-/** The summary line of a check: its single run, or its first failed run and the rerun that decided it. A check of a test-only slice names its test-only run. */
+/** The summary line of a check: its single run, or its first failed run and the rerun that decided it.
+ * A check whose `testOnlyFiles` template ran says so: when that run decided the check the line ends
+ * `on the changed test files only (test-only slice): <files>`, and when it failed the whole command's line ends
+ * ` (after a failed test-only run of the changed test files)`. */
 export function describeCheck(entry: CheckRun) {
   const { command, result, testOnly } = entry;
   if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;

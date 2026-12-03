@@ -38,16 +38,18 @@ type Setup = {
   targetedSleep?: number;
   /** A line the test-only command prints to stderr before it exits. */
   targetedStderr?: string;
+  /** Replaces the whole body of the test-only script after its two recording lines. */
+  targetedScript?: string;
   timeoutMs?: number;
 };
 
 /** A workspace whose check scripts record every run, with a started slice that has no commit yet. */
 async function setup(options: Setup = {}) {
-  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, checkStderr, targetedExit = 0, targetedSleep = 0, targetedStderr, timeoutMs } = options;
+  const { checks = [CHECK], testOnly = { [CHECK]: TEMPLATE }, base = [], checkExit = 0, checkStderr, targetedExit = 0, targetedSleep = 0, targetedStderr, targetedScript, timeoutMs } = options;
   const ws = workspace({ checks, testOnlyFiles: testOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
   writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\n${checkStderr === undefined ? '' : `echo '${checkStderr}' >&2\n`}if [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
-  writeFileSync(gitFile('targeted.sh'), `printf '%s\\n' "$@" > .git/targeted-args\necho T >> .git/targeted-runs\n${targetedStderr === undefined ? '' : `echo '${targetedStderr}' >&2\n`}sleep ${targetedSleep}\nexit ${targetedExit}\n`);
+  writeFileSync(gitFile('targeted.sh'), `printf '%s\\n' "$@" > .git/targeted-args\necho T >> .git/targeted-runs\n${targetedStderr === undefined ? '' : `echo '${targetedStderr}' >&2\n`}${targetedScript ?? `sleep ${targetedSleep}\nexit ${targetedExit}`}\n`);
   for (const file of base) commitFile(ws, file);
   await newRun(ws, [slice('Feature')]);
   await step(ws, run => nextSlice(ws, run));
@@ -267,6 +269,18 @@ describe('factory_checks test-only mode: a test-only run that does not pass fall
   it('runs the whole command after a template run that times out', async () => {
     using _quiet = quietHost();
     const t = await setup({ targetedSleep: 5, timeoutMs: 1_000 });
+    using ws = t.ws;
+    commitFile(ws, 'test/a.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.targetedRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: passed in \\d+ms${FALLBACK_SUFFIX}$`));
+  });
+
+  it('runs the whole command after a template run that exits 0 but timed out', async () => {
+    using _quiet = quietHost();
+    const t = await setup({ targetedScript: "trap 'exit 0' TERM\nsleep 5 &\nwait", timeoutMs: 1_000 });
     using ws = t.ws;
     commitFile(ws, 'test/a.test.ts');
     const result = await step(ws, run => runChecks(ws, run));
