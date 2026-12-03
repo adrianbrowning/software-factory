@@ -50,12 +50,13 @@ async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
 /** The reply lines from the first summary line on: the line after `All checks passed.` or `Checks failed.`. */
 const afterHead = (reply: string) => reply.split('\n').slice(1);
 
-/** The slice ticket after it is rewritten from the run state the checks left, the path a hint in slice state would reach. */
-function rewrittenTicket(ws: Parameters<typeof readRun>[0]) {
+/** Asserts the slice ticket holds no hint as the checks call left it, and again after it is rewritten from the run state the checks left (the path a hint in slice state would reach). */
+function assertTicketWithoutHint(ws: Parameters<typeof readRun>[0]) {
   const run = readRun(ws, 'demo');
   const slice = run.slices[0]!;
+  assert.doesNotMatch(readFileSync(ticketPath(ws, 'demo', slice), 'utf8'), /Test-only slice/);
   writeTicket(ws, run, slice);
-  return readFileSync(ticketPath(ws, 'demo', slice), 'utf8');
+  assert.doesNotMatch(readFileSync(ticketPath(ws, 'demo', slice), 'utf8'), /Test-only slice/);
 }
 
 describe('factory_checks test-only hint', () => {
@@ -113,7 +114,7 @@ describe('factory_checks test-only hint', () => {
     assert.match(lines[2] ?? '', /^Host load of each failed check:$/);
     const fixPath = /^Fix file: (.+)$/m.exec(reply)?.[1] ?? '';
     assert.doesNotMatch(readFileSync(fixPath, 'utf8'), /Test-only slice/);
-    assert.doesNotMatch(rewrittenTicket(t.ws), /Test-only slice/);
+    assertTicketWithoutHint(t.ws);
     const run = readRun(t.ws, 'demo');
     assert.equal(run.slices[0]?.fixRounds, 1);
     assert.equal(run.events.find(event => event.kind === 'checks-fail')?.detail, ONE);
@@ -143,7 +144,7 @@ describe('factory_checks test-only hint', () => {
     using _repo = t.repo;
     t.commitFile('test/a.test.ts');
     assert.match(await t.checks(), /^All checks passed\.\n.*\n.*\nTest-only slice: /);
-    assert.doesNotMatch(rewrittenTicket(t.ws), /Test-only slice/);
+    assertTicketWithoutHint(t.ws);
     const slice = readRun(t.ws, 'demo').slices[0];
     assert.doesNotMatch(JSON.stringify(slice?.checked), /Test-only slice/);
     assert.doesNotMatch(readRun(t.ws, 'demo').events.find(event => event.kind === 'checks-pass')?.detail ?? '', /Test-only slice/);
