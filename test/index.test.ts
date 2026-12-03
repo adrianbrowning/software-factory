@@ -378,6 +378,10 @@ describe('implementer sessions', () => {
         const before = readFileSync(file(repo.root), 'utf8');
         assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
         assert.equal(readFileSync(file(repo.root), 'utf8'), before);
+        assert.match(await call('factory_implementer_report', report([pinned], ['NEEDS SEAM: x']), implementer), /Replaced the stored report/);
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/a.test.ts', 'test/c.test.ts']));
+        const listed = { ...pinned, test: 'test/a.test.ts, test/b.test.ts, test/c.test.ts' };
+        assert.match(await call('factory_implementer_report', report([listed]), implementer), /Replaced the stored report/);
       });
 
       it('stores a report whose one behavior names two files after a criterion that ends in a period', async () => {
