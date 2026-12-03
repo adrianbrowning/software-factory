@@ -5,7 +5,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
 import { readRun, ticketPath, withRun } from '../src/run.ts';
-import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
+import { approvePlan, nextSlice, planSlices, writeTicket } from '../src/workflow.ts';
 import { ctx, load } from './extension.ts';
 import { sh, tempRepo } from './helpers.ts';
 
@@ -49,6 +49,14 @@ async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
 
 /** The reply lines from the first summary line on: the line after `All checks passed.` or `Checks failed.`. */
 const afterHead = (reply: string) => reply.split('\n').slice(1);
+
+/** The slice ticket after it is rewritten from the run state the checks left, the path a hint in slice state would reach. */
+function rewrittenTicket(ws: Parameters<typeof readRun>[0]) {
+  const run = readRun(ws, 'demo');
+  const slice = run.slices[0]!;
+  writeTicket(ws, run, slice);
+  return readFileSync(ticketPath(ws, 'demo', slice), 'utf8');
+}
 
 describe('factory_checks test-only hint', () => {
   it('lists every check without a template on the line right after the summary lines of a passing reply, each with its own first-run duration', async () => {
@@ -105,7 +113,7 @@ describe('factory_checks test-only hint', () => {
     assert.match(lines[2] ?? '', /^Host load of each failed check:$/);
     const fixPath = /^Fix file: (.+)$/m.exec(reply)?.[1] ?? '';
     assert.doesNotMatch(readFileSync(fixPath, 'utf8'), /Test-only slice/);
-    assert.doesNotMatch(readFileSync(ticketPath(t.ws, 'demo', readRun(t.ws, 'demo').slices[0]!), 'utf8'), /Test-only slice/);
+    assert.doesNotMatch(rewrittenTicket(t.ws), /Test-only slice/);
     const run = readRun(t.ws, 'demo');
     assert.equal(run.slices[0]?.fixRounds, 1);
     assert.equal(run.events.find(event => event.kind === 'checks-fail')?.detail, ONE);
@@ -135,7 +143,7 @@ describe('factory_checks test-only hint', () => {
     using _repo = t.repo;
     t.commitFile('test/a.test.ts');
     assert.match(await t.checks(), /^All checks passed\.\n.*\n.*\nTest-only slice: /);
-    assert.doesNotMatch(readFileSync(ticketPath(t.ws, 'demo', readRun(t.ws, 'demo').slices[0]!), 'utf8'), /Test-only slice/);
+    assert.doesNotMatch(rewrittenTicket(t.ws), /Test-only slice/);
     const slice = readRun(t.ws, 'demo').slices[0];
     assert.doesNotMatch(JSON.stringify(slice?.checked), /Test-only slice/);
     assert.doesNotMatch(readRun(t.ws, 'demo').events.find(event => event.kind === 'checks-pass')?.detail ?? '', /Test-only slice/);
