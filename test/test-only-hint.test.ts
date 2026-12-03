@@ -21,11 +21,11 @@ const PATH_HEAD = String.raw`^Test-only slice: these checks ran as whole command
 const pinnedPath = (...commands: string[]) => new RegExp(`${PATH_HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${PATH_TAIL}`);
 const pinned = (...commands: string[]) => new RegExp(`${HEAD}${commands.map(command => `${command.replaceAll('.', String.raw`\.`)} in (\\d+)ms`).join('; ')}${TAIL}`);
 
-type Options = { checks?: string[]; testOnly?: Record<string, string> };
+type Options = { base?: Record<string, string>; checks?: string[]; testOnly?: Record<string, string> };
 
 /** A run whose slice 01 is started on a repository that holds the factory.json, with check scripts under .git. The check script sleeps on the first run of each check only (0.3 s for one, 0.6 s for two), so the durations of the two checks and of a check's first run and its rerun differ. `call` runs a factory tool and returns its reply text. */
-async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
-  const repo = tempRepo('factory-hint-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks, testOnlyFiles: testOnly }) });
+async function started({ base = {}, checks = [ONE, TWO], testOnly = {} }: Options = {}) {
+  const repo = tempRepo('factory-hint-', { ...base, '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks, testOnlyFiles: testOnly }) });
   const { root } = repo;
   writeFileSync(join(root, '.git', 'check.sh'), 'if [ ! -f ".git/ran-$1" ]; then touch ".git/ran-$1"; if [ "$1" = one ]; then sleep 0.3; else sleep 0.6; fi; fi\nif [ -f ".git/fail-$1" ]; then echo boom; exit 1; fi\nexit 0\n'); // allow-sub-second-sleep: gives each check a distinct duration, a duration bound
   writeFileSync(join(root, '.git', 'targeted.sh'), 'if [ -f .git/targeted-fail ]; then exit 1; fi\nexit 0\n');
@@ -46,8 +46,12 @@ async function started({ checks = [ONE, TWO], testOnly = {} }: Options = {}) {
     sh(root, 'add', '--', name);
     sh(root, 'commit', '-qm', name);
   };
+  const commitDeletion = (name: string) => {
+    sh(root, 'rm', '-q', '--', name);
+    sh(root, 'commit', '-qm', `delete ${name}`);
+  };
   const flag = (name: string) => writeFileSync(join(root, '.git', name), '');
-  return { call, checks: () => call('factory_checks'), commitFile, flag, repo, root, ws };
+  return { call, checks: () => call('factory_checks'), commitDeletion, commitFile, flag, repo, root, ws };
 }
 
 /** The reply lines from the first summary line on: the line after `All checks passed.` or `Checks failed.`. */
@@ -145,6 +149,28 @@ describe('factory_checks test-only hint', () => {
     using _helperRepo = helper.repo;
     helper.commitFile('test/helpers.ts');
     const lines = afterHead(await helper.checks());
+    const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(lines[0] ?? '')?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(lines[1] ?? '')?.[1]];
+    assert.notEqual(durations[0], undefined);
+    assert.notEqual(durations[1], undefined);
+    assert.deepEqual(pinnedPath(ONE, TWO).exec(lines[2] ?? '')?.slice(1), durations);
+  });
+
+  it('lists every check with the path wording when the slice deletes a test file', async () => {
+    const t = await started({ base: { 'test/a.test.ts': 'x\n' }, testOnly: { [TWO]: TEMPLATE } });
+    using _repo = t.repo;
+    t.commitDeletion('test/a.test.ts');
+    const lines = afterHead(await t.checks());
+    const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(lines[0] ?? '')?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(lines[1] ?? '')?.[1]];
+    assert.notEqual(durations[0], undefined);
+    assert.notEqual(durations[1], undefined);
+    assert.deepEqual(pinnedPath(ONE, TWO).exec(lines[2] ?? '')?.slice(1), durations);
+  });
+
+  it('lists every check with the path wording when the slice changes only a test file whose name starts with a dash', async () => {
+    const t = await started({ testOnly: { [TWO]: TEMPLATE } });
+    using _repo = t.repo;
+    t.commitFile('-a.test.ts');
+    const lines = afterHead(await t.checks());
     const durations = [/^sh \.git\/check\.sh one: passed in (\d+)ms$/.exec(lines[0] ?? '')?.[1], /^sh \.git\/check\.sh two: passed in (\d+)ms$/.exec(lines[1] ?? '')?.[1]];
     assert.notEqual(durations[0], undefined);
     assert.notEqual(durations[1], undefined);
