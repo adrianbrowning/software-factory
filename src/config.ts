@@ -21,9 +21,9 @@ export const MODEL_ROLES = ['orchestrator', ...SPAWN_MODEL_ROLES] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 export const REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
-const SUBAGENT_EFFORT_ERROR = "omp cannot set a subagent's reasoning effort from the factory; only models.orchestrator takes reasoningEffort";
+const SUBAGENT_EFFORT_ERROR = "only models.orchestrator takes reasoningEffort; spawned agents run at the orchestrator's thinking level the run records when it starts";
 
-/** A subagent role's model. The spawn hook can choose the model but not the child's reasoning effort. */
+/** A subagent role's model. The spawn hook chooses the model; the child pins its own thinking level to the one the run records. */
 const subagentModelSchema = z
   .object({
     /** Exact `provider/id`, or an `@role` alias, resolved with omp's model selection. */

@@ -69,12 +69,14 @@ describe('model routing', () => {
      * A child session of agent `name` that runs `model` (none when undefined) at `thinking` in `cwd`: its own extension
      * instance, as omp loads one per session, sharing this process's module state. `parentId` is the spawning agent, by
      * default this main session. `turn` fires turn_end in it; `usage` sets the context tokens it reports and counts
-     * how often the extension asked.
+     * how often the extension asked. `start` fires before_agent_start in it; `pins` holds each level it passed to
+     * pi.setThinkingLevel.
      */
     const child = (name: string, model: string | undefined, thinking: string | undefined, parentId = main.agent.id, cwd = repo.root) => {
       children += 1;
       const childHandlers = new Map<string, Handler>();
-      load({ handlers: childHandlers, thinking: () => thinking });
+      const pins: string[] = [];
+      load({ handlers: childHandlers, pins, thinking: () => thinking });
       // Session ids are unique across repos, so no record from another test's run can match.
       const sessionId = `child-session-${children}@${repo.root}`;
       const usage = { reads: 0, tokens: 0 };
@@ -89,7 +91,8 @@ describe('model routing', () => {
         model: model === undefined ? undefined : asModel(model),
         sessionManager: { getSessionId: () => sessionId },
       };
-      return { context, turn: () => childHandlers.get('turn_end')?.({ type: 'turn_end' }, context), usage };
+      const start = () => childHandlers.get('before_agent_start')?.({ prompt: 'Do it', type: 'before_agent_start' }, context);
+      return { context, pins, start, turn: () => childHandlers.get('turn_end')?.({ type: 'turn_end' }, context), usage };
     };
     return { ...repo, available, call, child, command, live, notes, spawn, statusModels, stop };
   }
@@ -397,7 +400,7 @@ describe('model routing', () => {
     const config = join(repo.root, '.omp/factory.json');
     const other = { model: 'y/other' };
     writeFileSync(config, JSON.stringify({ baseRef: 'main', checks: ['test -f ok'], models: { reviewer: { model: 'x/r', reasoningEffort: 'high' } } }));
-    assert.throws(() => loadConfig(repo.root), /omp cannot set a subagent's reasoning effort[\s\S]*at models\.reviewer\.reasoningEffort/);
+    assert.throws(() => loadConfig(repo.root), /only models\.orchestrator takes reasoningEffort[\s\S]*spawned agents run at the orchestrator's thinking level the run records[\s\S]*at models\.reviewer\.reasoningEffort/);
     await routes();
     writeFileSync(config, JSON.stringify({ baseRef: 'main', checks: ['test -f ok'], models: { explorer: other, implementer: other, reviewer: other, validator: other } }));
     await routes();
@@ -612,5 +615,114 @@ describe('model routing', () => {
     await repo.call('factory_start', { feature: 'demo', source: SOURCE });
     await repo.child('constructor', 'x/c', 'low').turn();
     assert.deepEqual(readRun({ config: loadConfig(repo.root), root: repo.root }, 'demo').agents, []);
+  });
+
+  describe('thinking pin', () => {
+    /** A started run whose spawnThinking is `level` (state.json edited when `level` is not a string), with the repo. */
+    async function pinnedRun(level: string | undefined, models: unknown = { explorer: { model: 'x/e' } }) {
+      const repo = routedRepo(models);
+      repo.available.add('x/e');
+      repo.live.thinking = level;
+      await repo.call('factory_start', { feature: 'demo', source: SOURCE });
+      const ws: Workspace = { config: loadConfig(repo.root), root: repo.root };
+      return { repo, ws };
+    }
+    const prime = async (repo: Awaited<ReturnType<typeof pinnedRun>>['repo'], ws: Workspace) => {
+      await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, [slice('Feature')])));
+      await withRun(ws, 'demo', run => nextSlice(ws, run));
+      return repo;
+    };
+
+    it('pins each factory child to the recorded level once per session, even when a second agent start fires', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      await prime(repo, ws);
+      for (const name of ['factory-implementer', 'factory-reviewer', 'factory-review-validator']) {
+        const child = repo.child(name, 'x/m', 'high');
+        await child.start();
+        await child.start();
+        assert.deepEqual(child.pins, ['low'], name);
+      }
+    });
+
+    it('pins a scout while the run is intake or running, and not while it is paused or done', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      const intake = repo.child('scout', 'x/e', 'high');
+      await intake.start();
+      assert.deepEqual(intake.pins, ['low']);
+      await prime(repo, ws);
+      const running = repo.child('scout', 'x/e', 'high');
+      await running.start();
+      assert.deepEqual(running.pins, ['low']);
+      await repo.command('pause');
+      const paused = repo.child('scout', 'x/e', 'high');
+      await paused.start();
+      assert.deepEqual(paused.pins, []);
+      await withRun(ws, 'demo', run => {
+        run.status = 'done';
+      });
+      const done = repo.child('scout', 'x/e', 'high');
+      await done.start();
+      assert.deepEqual(done.pins, []);
+    });
+
+    it('does not pin when the run records unset', async () => {
+      const { repo } = await pinnedRun(undefined);
+      using _repo = repo;
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin when the run has no spawnThinking', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      const path = statePath(ws, 'demo');
+      const state = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+      delete state.spawnThinking;
+      writeFileSync(path, JSON.stringify(state));
+      const child = repo.child('scout', 'x/e', 'high');
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin a child another subagent spawned', async () => {
+      const { repo } = await pinnedRun('low');
+      using _repo = repo;
+      const child = repo.child('scout', 'x/e', 'high', '9-task');
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin a child outside any git repo', async () => {
+      const { repo } = await pinnedRun('low');
+      using _repo = repo;
+      using outside = outsideGit();
+      const child = repo.child('scout', 'x/e', 'high', undefined, outside.path);
+      await child.start();
+      assert.deepEqual(child.pins, []);
+    });
+
+    it('does not pin, throw or block a child whose run state cannot be read', async () => {
+      const { repo, ws } = await pinnedRun('low');
+      using _repo = repo;
+      writeFileSync(statePath(ws, 'demo'), '{not json');
+      for (const name of ['scout', 'factory-implementer']) {
+        const child = repo.child(name, 'x/e', 'high');
+        assert.equal(await child.start(), undefined);
+        assert.deepEqual(child.pins, [], name);
+      }
+    });
+
+    it('does not pin an agent whose name is not a spawn role', async () => {
+      const { repo } = await pinnedRun('low');
+      using _repo = repo;
+      for (const name of ['task', 'constructor']) {
+        const child = repo.child(name, 'x/t', 'high');
+        await child.start();
+        assert.deepEqual(child.pins, [], name);
+      }
+    });
   });
 });

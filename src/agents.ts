@@ -1,6 +1,6 @@
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import type { SpawnRole } from './config.ts';
-import { activeSlice, type AgentRecord, withRun, type Workspace } from './run.ts';
+import { activeSlice, type AgentRecord, readRun, withRun, type Workspace } from './run.ts';
 
 export const IMPLEMENTER = 'factory-implementer';
 export const REVIEWER = 'factory-reviewer';
@@ -56,4 +56,36 @@ export async function auditChild(
     run.agents.push(slice === undefined ? entry : { ...entry, slice });
   });
   turned.add(sessionId);
+}
+
+/** Child sessions that have decided their thinking pin in this process, so a session is pinned at most once. */
+const pinned = new Set<string>();
+
+/** Test-only: forgets every pinned session. */
+export function resetPins() {
+  pinned.clear();
+}
+
+/**
+ * Sets a factory child or scout session to the run's recorded `spawnThinking` through `setLevel`, once per session in
+ * this process, at its first agent start. A session is pinned when its name is in SPAWN_ROLES and the main session that
+ * started or resumed the run spawned it (the parent rule of auditChild). Nothing is pinned, and nothing blocked, when the
+ * run has no `spawnThinking` or it is `unset`, when `active` is undefined (outside any run or git repo), for a scout
+ * while the run is not in intake or running, or when the run state cannot be read (the session then runs as omp chose,
+ * and a later agent start may pin it).
+ */
+export function pinChild(ctx: ExtensionContext, active: { feature: string; mainId: string; ws: Workspace } | undefined, setLevel: (level: string) => void) {
+  const role = ctx.agent.kind === 'sub' ? SPAWN_ROLES.get(ctx.agent.name) : undefined;
+  const sessionId = ctx.sessionManager.getSessionId();
+  if (role === undefined || pinned.has(sessionId) || active === undefined || ctx.agent.parentId !== active.mainId) return;
+  let run;
+  try {
+    run = readRun(active.ws, active.feature);
+  } catch {
+    return;
+  }
+  pinned.add(sessionId);
+  if (run.spawnThinking === undefined || run.spawnThinking === 'unset') return;
+  if (role === 'explorer' && run.status !== 'intake' && run.status !== 'running') return;
+  setLevel(run.spawnThinking);
 }
