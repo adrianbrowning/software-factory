@@ -4,7 +4,7 @@ import { join, posix } from 'node:path';
 import { z } from 'zod';
 import { recordReviewerEnd, recordReviewerStart, runningReviewers } from './reviewer-sessions.ts';
 import { bindRun } from './active-run.ts';
-import { auditChild, IMPLEMENTER, resetAudit, REVIEWER, SPAWN_ROLES } from './agents.ts';
+import { auditChild, IMPLEMENTER, pinChild, resetAudit, resetPins, REVIEWER, SPAWN_ROLES } from './agents.ts';
 import { CONFIG_PATH, describeModels, loadConfig, requireAvailableModels, requireOrchestrator, type RoleModels, routeSpawn } from './config.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
@@ -145,6 +145,7 @@ export function resetModuleState() {
   setLoadedPlugin();
   resetRoots();
   resetAudit();
+  resetPins();
 }
 
 async function workspace(cwd: string): Promise<Workspace> {
@@ -795,9 +796,13 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
   });
   // Records a factory-reviewer child session on the open review at the start of its agent loop, from its task prompt,
   // and its end at agent_end (unless it continues) or session_shutdown. Outside a factory run it does nothing and never throws.
+  // It first pins a factory child or scout of the run to the run's recorded thinking level (see pinChild), once per
+  // session, before the session's first provider request.
   pi.on('before_agent_start', async (event, ctx) => {
-    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
-    await recordReviewerStart(ctx, event.prompt, await runForCwd(ctx.cwd));
+    if (ctx.agent.kind !== 'sub') return;
+    const active = await runForCwd(ctx.cwd);
+    pinChild(ctx, active, level => pi.setThinkingLevel(level as Parameters<ExtensionAPI['setThinkingLevel']>[0]));
+    if (ctx.agent.name === REVIEWER) await recordReviewerStart(ctx, event.prompt, active);
   });
   pi.on('agent_end', async (event, ctx) => {
     if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER || event.willContinue === true) return;
@@ -833,7 +838,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
   // main-session spawns of any agent named `scout` (the explorer role; the event does not say whether it is omp's
   // bundled one) only while the run is in intake or running; a role without an entry inherits. The spawn event does not
   // carry a review domain, so one reviewer model covers every domain. The hook sets the model only: a `:<effort>` suffix
-  // on the returned pattern does not reach the child's thinking level. Routing never reloads factory.json: it finds the
+  // on the returned pattern does not reach the child's thinking level; each child pins its own level in before_agent_start. Routing never reloads factory.json: it finds the
   // run through the workspace remembered when the run started or resumed, and only reads it; an implementer spawn alone
   // saves the run, to start a report round. A cwd outside any git repo has no run, so it goes unrouted. When the run
   // state cannot be read, a scout spawn goes unrouted and a factory-role spawn is blocked.

@@ -15,20 +15,23 @@ export type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
 export type Command = { handler: (args: string, ctx: unknown) => Promise<void> };
 
-type LoadOptions = { activated?: string[]; commands?: Map<string, Command>; handlers?: Map<string, Handler>; initialActive?: string[] | undefined; sent?: string[]; sentOptions?: unknown[]; thinking?: () => string | undefined; checkGit?: () => string | undefined; submit?: typeof submitHeadless | undefined };
+type LoadOptions = { activated?: string[]; commands?: Map<string, Command>; handlers?: Map<string, Handler>; initialActive?: string[] | undefined; sent?: string[]; sentOptions?: unknown[]; thinking?: () => string | undefined; pins?: string[]; checkGit?: () => string | undefined; submit?: typeof submitHeadless | undefined };
 
-/** Registers the extension against a recording `pi` and returns its tools by name; `activated` collects what setActiveTools gets, `initialActive` replaces the default active-tool list (the registered tools without defaultInactive) before any setActiveTools, `handlers` records its event hooks, `commands` its slash commands, `sent` the messages passed to pi.sendUserMessage, `thinking` gives pi.getThinkingLevel, `submit` replaces the headless submission. */
+/** Registers the extension against a recording `pi` and returns its tools by name; `activated` collects what setActiveTools gets, `initialActive` replaces the default active-tool list (the registered tools without defaultInactive) before any setActiveTools, `handlers` records its event hooks, `commands` its slash commands, `sent` the messages passed to pi.sendUserMessage, `thinking` gives pi.getThinkingLevel, `pins` collects each level passed to pi.setThinkingLevel, `submit` replaces the headless submission. */
 export function load(options: LoadOptions = {}) {
   return loadWithActiveTools(options).tools;
 }
 
 /** Like load(), and also returns `activeTools`, the fake's current active tool names (initialActive, else the registered tools without defaultInactive, then each setActiveTools list). */
-export function loadWithActiveTools({ activated = [], commands = new Map(), handlers = new Map(), initialActive, sent = [], sentOptions = [], thinking = () => 'off', checkGit, submit }: LoadOptions = {}) {
+export function loadWithActiveTools({ activated = [], commands = new Map(), handlers = new Map(), initialActive, sent = [], sentOptions = [], thinking = () => 'off', pins = [], checkGit, submit }: LoadOptions = {}) {
   const tools = new Map<string, Registered>();
   let active = initialActive;
   const pi = {
     getActiveTools: () => active ?? [...tools.values()].filter(tool => tool.defaultInactive !== true).map(tool => tool.name),
     getThinkingLevel: thinking,
+    setThinkingLevel(level: string) {
+      pins.push(level);
+    },
     sendUserMessage(message: string, options?: unknown) {
       sentOptions.push(options);
       sent.push(message);

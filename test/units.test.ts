@@ -203,7 +203,7 @@ describe('loadConfig', () => {
     assert.throws(() => load({ models: { coder: { model: 'x' } } }), /factory\.json[\s\S]*coder/);
   });
 
-  it('rejects reasoningEffort on a subagent role, naming the role and that omp cannot set subagent effort', () => {
+  it('rejects reasoningEffort on a subagent role, naming the role and that only models.orchestrator takes reasoningEffort', () => {
     const load = (value: unknown) => {
       using temp = dir({ '.omp/factory.json': JSON.stringify(value), 'package.json': scripts(['test']) });
       return loadConfig(temp.root);
@@ -211,7 +211,7 @@ describe('loadConfig', () => {
     for (const role of ['implementer', 'reviewer', 'validator', 'explorer']) {
       assert.throws(
         () => load({ models: { [role]: { model: 'x', reasoningEffort: 'high' } } }),
-        new RegExp(`factory\\.json[\\s\\S]*omp cannot set a subagent's reasoning effort from the factory[\\s\\S]*models\\.${role}\\.reasoningEffort`),
+        new RegExp(`factory\\.json[\\s\\S]*only models\\.orchestrator takes reasoningEffort[\\s\\S]*spawned agents run at the orchestrator's thinking level the run records[\\s\\S]*models\\.${role}\\.reasoningEffort`),
       );
     }
   });

@@ -575,9 +575,13 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
   When the run state cannot be read, a factory-role spawn is refused the same way and a `scout` spawn goes
   unrouted. The factory does not switch to another model.
 - `reasoningEffort` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) is accepted only for `orchestrator`, whose
-  model and effort you choose at omp launch (`--model`, `--thinking`). omp gives the factory no way to set a
-  subagent's reasoning effort: a real omp spawn ignored an effort suffix on the model. A `reasoningEffort` on
-  `implementer`, `reviewer`, `validator` or `explorer` fails validation with an error that names the role.
+  model and effort you choose at omp launch (`--model`, `--thinking`). The spawn hook still sets only the model: omp's
+  spawn result cannot carry a thinking level. Instead each factory child and `scout` of the run sets its own thinking
+  level, through its own copy of the extension, to the spawn thinking level the run recorded, when its first agent
+  loop starts. Nothing is set when the run recorded no level or `unset`, for a child the run's main session did not
+  spawn, outside any run or git repo, when the run state cannot be read, or for a `scout` when the run is not in
+  intake or running. A `reasoningEffort` on `implementer`, `reviewer`, `validator` or `explorer` fails validation with
+  an error that names the role.
 - The orchestrator is the omp session you run `/factory` in, so choose its model when you launch omp, for example
   `omp --model anthropic/claude-opus-4-5 --thinking high`. With a `models.orchestrator` entry, `factory_start` and
   `factory_start` resume (against the run's snapshot) compare the live session model with it, and the thinking level
@@ -589,7 +593,8 @@ user or plugin agent named `scout`, which replaces omp's bundled `scout`, is rou
   thinking level omp actually runs it on, with its session id, agent id, name and role. A child that omp ran on a
   configured fallback is recorded with the fallback. omp's spawn event names no child, so the record states what
   actually ran, not whether the spawn hook routed it; compare it with the run's snapshot model and its recorded
-  spawn thinking level in `factory_status` (a record's `thinking` against that level) to see a mismatch. A child is
+  spawn thinking level in `factory_status` (a record's `thinking` against that level) to see a mismatch: omp clamped
+  the level, or the child's own pin did not take. A child is
   recorded when the main session that started or resumed the run spawned it and its first turn ends while this omp
   process remembers the run, whatever the run's status: a scout spawned while the run is
   paused, or a child whose first turn ends after the run is done, is recorded too. A child whose first turn ended
