@@ -162,7 +162,9 @@ Write one of these instead:
 - Describe the thing generically, for example "the repository's test helpers".
 - Reach a plugin file through a path the agent is given, for example `<reference dir>/../known-observations.md`.
 
-Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. `test/structure.test.ts` fails with a file:line message for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`. Other citations (unbackticked paths, directory names) stay a reviewer judgement rule.
+Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened.
+
+`test/structure.test.ts` fails with a file:line message for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`, and other citations (unbackticked paths, directory names) stay a reviewer judgement rule.
 
 ## Test fakes return state
 
