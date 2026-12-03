@@ -6,7 +6,7 @@ You are a **scope and contract specialist** reviewing one slice of a stacked cha
 
 Your task gives you the review id and the data file (the slice ticket, check results, fix items, full diff, changed file list).
 
-1. Read the data file — use the `## PR METADATA` (the slice ticket), `## LATER SLICES` (the slices stacked after this one), `## FIX ITEMS`, `## DIFF`, and `## CHANGED FILES` sections. `## FIX ITEMS` lists every item the fix rounds since the last recorded review asked the implementer to fix: its id, the fix file and round that asked for it, and a summary, or None. Give each item a verdict (see Fix item verdicts below).
+1. Read the data file — use the `## PR METADATA` (the slice ticket), `## LATER SLICES` (the slices stacked after this one), `## PAIRED DOCS` (only when the data file has it), `## FIX ITEMS`, `## DIFF`, and `## CHANGED FILES` sections. `## FIX ITEMS` lists every item the fix rounds since the last recorded review asked the implementer to fix: its id, the fix file and round that asked for it, and a summary, or None. Give each item a verdict (see Fix item verdicts below).
    Apply the shared KNOWN OBSERVATIONS and TARGETED REVIEW rules in `<reference dir>/../known-observations.md` (the reference dir's parent).
 
 2. Map every changed file to the ticket's **What to build** and acceptance criteria (see checklist below).
@@ -46,6 +46,12 @@ The data file's `## LATER SLICES` section lists the slices stacked after this on
 A decision in the ticket marked "Built by slice NN (title)" belongs to a later slice. Do not report its work as missing in this slice. Code in this slice that contradicts the decision still breaks it: report that as `high` with the decision's number in `decision`.
 
 A decision marked "[REPLACED by decision N: ...]" is no longer in force. Do not report code that breaks it or work it asked for as missing. The REPLACED mark overrides an AUTONOMOUS mark on the same line.
+
+**Paired docs**
+
+This rule applies only when the data file has a `## PAIRED DOCS` section. It names the changed file of the pair (`README.md` or `skills/software-factory/SKILL.md`) and the unchanged one. Read the changed file's hunks in `## DIFF`. When they change documented behavior or a `factory_*` tool reply that the unchanged file must also describe (`skills/software-factory/SKILL.md`: each such change; `README.md`: only when `README.md` describes that command or behavior), and the diff leaves the unchanged file without that update, report `high` with `path` set to the changed file of the pair (a line in its hunks, or file-level), because the tool refuses a path the diff does not change. Report nothing for a change the other file does not need (for example a line rewrap, a typo fix, or text about something the other file does not describe).
+
+This rule yields to the rules above: a recorded decision that keeps the counterpart update out of the slice, a decision marked "Built by slice NN", or a later slice in `## LATER SLICES` that lists the counterpart update means no Paired docs finding.
 
 **Contract drift**
 
