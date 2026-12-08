@@ -498,19 +498,29 @@ describe('structure checks: the helpers', () => {
       assert.deepEqual(named(`import { ${mk}, rmSync } from 'node:fs';\nconst a = 1;`), []);
     });
 
-    it('allows a call line carrying the marker with a reason', () => {
-      assert.deepEqual(named(`${mk}(p); // allow-bare-mkdtemp: removed in after()`), []);
-      assert.deepEqual(named(`${mk}(p); /* allow-bare-mkdtemp: finally removes it */`), []);
-      assert.deepEqual(named(`${mk}(p); // allow-bare-mkdtemp: (dispose removes it)`), []);
-    });
+    const accepted: { title: string; line: string }[] = [
+      { title: 'a line comment with a reason', line: `${mk}(p); // allow-bare-mkdtemp: removed in after()` },
+      { title: 'a block comment with a reason', line: `${mk}(p); /* allow-bare-mkdtemp: finally removes it */` },
+      { title: 'a line comment whose reason is parenthesised', line: `${mk}(p); // allow-bare-mkdtemp: (dispose removes it)` },
+    ];
+    for (const { title, line } of accepted) {
+      it(`allows a call line carrying the marker: ${title}`, () => {
+        assert.deepEqual(named(line), []);
+      });
+    }
 
-    it('does not accept a marker without reason text', () => {
-      assert.equal(named(`${mk}(p); // allow-bare-mkdtemp:`).length, 1);
-      assert.equal(named(`${mk}(p); // allow-bare-mkdtemp:   `).length, 1);
-      assert.equal(named(`${mk}(p); /* allow-bare-mkdtemp: */`).length, 1);
-      assert.equal(named(`${mk}(p); /* allow-bare-mkdtemp: **/`).length, 1);
-      assert.equal(named(`${mk}(p); "allow-bare-mkdtemp:"`).length, 1);
-    });
+    const rejected: { title: string; line: string }[] = [
+      { title: 'a line comment with no reason', line: `${mk}(p); // allow-bare-mkdtemp:` },
+      { title: 'a line comment with whitespace only', line: `${mk}(p); // allow-bare-mkdtemp:   ` },
+      { title: 'a block comment with no reason', line: `${mk}(p); /* allow-bare-mkdtemp: */` },
+      { title: 'a block comment with only a star', line: `${mk}(p); /* allow-bare-mkdtemp: **/` },
+      { title: 'a quoted marker with no reason', line: `${mk}(p); "allow-bare-mkdtemp:"` },
+    ];
+    for (const { title, line } of rejected) {
+      it(`does not accept a marker without reason text: ${title}`, () => {
+        assert.deepEqual(named(line), [message('test/x.test.ts', 1)]);
+      });
+    }
 
     it('does not accept a valid marker on the line before the call', () => {
       assert.deepEqual(named(`// allow-bare-mkdtemp: removed in after()\n${mk}(p);`), [message('test/x.test.ts', 2)]);
