@@ -494,8 +494,20 @@ describe('structure checks: the helpers', () => {
       assert.deepEqual(named(source), [message('test/x.test.ts', 2), message('test/x.test.ts', 4)]);
     });
 
-    it('gives no message for the import line or a line without a call', () => {
-      assert.deepEqual(named(`import { ${mk}, rmSync } from 'node:fs';\nconst a = 1;`), []);
+    it('reports a plain call with a join(tmpdir(), ...) argument', () => {
+      assert.deepEqual(named(`${mk}(join(tmpdir(), 'x-'))`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('reports the call written with a member prefix and a space before the parenthesis', () => {
+      assert.deepEqual(named(`fs.${mk} (p)`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('gives no message for the import line', () => {
+      assert.deepEqual(named(`import { ${mk}, rmSync } from 'node:fs';`), []);
+    });
+
+    it('gives no message for a line without a call', () => {
+      assert.deepEqual(named('const a = 1;'), []);
     });
 
     const accepted: { title: string; line: string }[] = [
@@ -530,12 +542,19 @@ describe('structure checks: the helpers', () => {
       assert.deepEqual(named("const a = await mkdtemp(join(tmpdir(), 'x-'));\nconst b = await fs.promises.mkdtemp (p);"), []);
     });
 
-    it('is line-based: a call inside a comment or a string is reported', () => {
-      assert.deepEqual(named(`// ${mk}(p)\nconst s = "${mk}(p)";`), [message('test/x.test.ts', 1), message('test/x.test.ts', 2)]);
+    it('reports a call inside a comment, as the check is line-based', () => {
+      assert.deepEqual(named(`// ${mk}(p)`), [message('test/x.test.ts', 1)]);
     });
 
-    it('skips a file whose name does not end in .test.ts', () => {
+    it('reports a call inside a string, as the check is line-based', () => {
+      assert.deepEqual(named(`const s = "${mk}(p)";`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('skips a bare call in a file named helpers.ts', () => {
       assert.deepEqual(named(`${mk}(p);`, 'helpers.ts'), []);
+    });
+
+    it('skips a bare call in a file named git-env.ts', () => {
       assert.deepEqual(named(`${mk}(p);`, 'git-env.ts'), []);
     });
   });
