@@ -49,6 +49,12 @@ export function decisionCitations(file: string, source: string) {
   );
 }
 
+// Line numbers in the messages come from a TypeScript node's start line; the node differs per rule:
+// - unmatchedAsserts and someEveryAsserts: the whole `assert.…(...)` call expression, so a call split across lines is reported at the line of the `assert` receiver.
+// - mockModuleCalls: the `module` property name, so `t\n  .mock.module(...)` is reported at the `.mock.module` line.
+// - reExportsOf: the `export … from` declaration.
+// - objectLiteralAssertions: the assertion expression: the literal's opening brace (or the opening parenthesis around it) for an `as` assertion, the `<` of an angle-bracket assertion.
+// A rule added to this file that reports a node's line adds its own entry to this list.
 /** One message per assert.throws / assert.rejects call with no second argument or only the bare `Error` class as it. */
 export function unmatchedAsserts(file: string, source: string) {
   const sf = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
