@@ -415,7 +415,7 @@ export function standardsDeclarationProblems(standards: string, srcSources: Map<
   return problems;
 }
 
-/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. */
+/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. A tracked file that is missing from disk is left out. */
 export function trackedSrcSources(root: string) {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0');
   return contentsOfFiles(root, tracked.filter(path => /^src\/.+\.ts$/.test(path)));
