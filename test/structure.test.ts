@@ -49,7 +49,7 @@ export function decisionCitations(file: string, source: string) {
   );
 }
 
-// Line numbers in the messages come from a TypeScript node's start line; the node differs per rule:
+// For the rules below, the line in the message is the start line of a TypeScript node; the node differs per rule:
 // - unmatchedAsserts and someEveryAsserts: the whole `assert.…(...)` call expression, so a call split across lines is reported at the line of the `assert` receiver.
 // - mockModuleCalls: the `module` property name, so `t\n  .mock.module(...)` is reported at the `.mock.module` line.
 // - reExportsOf: the `export … from` declaration.
