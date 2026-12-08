@@ -36,6 +36,18 @@ describe('headless retro', () => {
     assert.deepEqual(status.deferred.filter(item => !(item.location === 'notes/later.md' && item.slice === 'retro')), []);
   });
 
+  it('file sink: a retro item body carries no reviewed-commit note and no check-first line', async () => {
+    using repo = tempRepo('factory-retro-', CHECKS_OK);
+    const { call, ws } = await doneRun(repo.root, { kind: 'file', path: 'notes/later.md' });
+    await call('factory_retro', { findings: FINDINGS });
+    const bodies = readRun(ws, 'demo').deferred.map(item => item.body);
+    assert.equal(bodies.length, 3);
+    for (const body of bodies) {
+      assert.match(body, /^Run: demo\nRetro finding \(/);
+      assert.doesNotMatch(body, /Reviewed commit|as of the reviewed commit|Check this item against the current code first/);
+    }
+  });
+
   it('github sink: files one issue per finding on the project, none on the factory repository, and adds no slice', async () => {
     using gh = fakeGh();
     using repo = tempRepo('factory-retro-', CHECKS_OK);
