@@ -955,6 +955,7 @@ describe('standardsDeclarationProblems', () => {
   it('ties a name only to files named in its own sentence', () => {
     assert.deepEqual(standardsDeclarationProblems('The `fooBar` is here. See `src/a.ts` for it.\n', sources({ 'src/a.ts': '' })), []);
     assert.deepEqual(standardsDeclarationProblems('See `src/a.ts` for it! The `fooBar` is here? Yes.\n', sources({ 'src/a.ts': '' })), []);
+    assert.deepEqual(standardsDeclarationProblems('Is `fooBar` here? See `src/a.ts` for it.\n', sources({ 'src/a.ts': '' })), []);
   });
 
   it('does not end a sentence at a dot inside a span or before a non-whitespace character', () => {
