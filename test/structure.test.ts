@@ -516,6 +516,14 @@ describe('structure checks: the helpers', () => {
       assert.deepEqual(named(`// allow-bare-mkdtemp: removed in after()\n${mk}(p);`), [message('test/x.test.ts', 2)]);
     });
 
+    it('does not report the async mkdtemp', () => {
+      assert.deepEqual(named("const a = await mkdtemp(join(tmpdir(), 'x-'));\nconst b = await fs.promises.mkdtemp (p);"), []);
+    });
+
+    it('is line-based: a call inside a comment or a string is reported', () => {
+      assert.deepEqual(named(`// ${mk}(p)\nconst s = "${mk}(p)";`), [message('test/x.test.ts', 1), message('test/x.test.ts', 2)]);
+    });
+
     it('skips a file whose name does not end in .test.ts', () => {
       assert.deepEqual(named(`${mk}(p);`, 'helpers.ts'), []);
       assert.deepEqual(named(`${mk}(p);`, 'git-env.ts'), []);
