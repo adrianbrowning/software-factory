@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, it } from 'node:test';
-import { tempDir } from './helpers.ts';
+import { initRepo, tempDir } from './helpers.ts';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const MAX_LINES = 1000;
@@ -273,6 +273,26 @@ export function submitWordingProblems(agents: string, tracked: Map<string, strin
 const STALE_SPAN = /`([^`\n]+)`/g;
 const CAMEL_NAME = /^([a-z][a-zA-Z0-9]*)(\(\))?$/;
 
+/** The lines (0-based index and text) of each CODING_STANDARDS.md paragraph: blank-line separated, fenced blocks and paragraphs holding "past history" left out. */
+function standardsParagraphs(standards: string) {
+  const paragraphs: { index: number; text: string }[][] = [];
+  const lines = standards.split('\n');
+  let fenced = false;
+  let start = 0;
+  while (start < lines.length) {
+    let end = start;
+    const paragraph: { index: number; text: string }[] = [];
+    while (end < lines.length && lines[end]!.trim() !== '') {
+      if (lines[end]!.trimStart().startsWith('```')) fenced = !fenced;
+      else if (!fenced) paragraph.push({ index: end, text: lines[end]! });
+      end++;
+    }
+    if (!paragraph.some(line => line.text.includes('past history'))) paragraphs.push(paragraph);
+    start = end + 1;
+  }
+  return paragraphs;
+}
+
 /**
  * One message per inline code span of the CODING_STANDARDS.md text that is stale: a `src/` path absent from `paths`
  * (files and directories), or a camelCase identifier (optional trailing `()`) that no `sources` text holds as a whole word.
@@ -280,34 +300,124 @@ const CAMEL_NAME = /^([a-z][a-zA-Z0-9]*)(\(\))?$/;
  */
 export function standardsReferenceProblems(standards: string, paths: Set<string>, sources: string[]) {
   const problems: string[] = [];
-  const lines = standards.split('\n');
-  let fenced = false;
-  let start = 0;
-  while (start < lines.length) {
-    let end = start;
-    const paragraph: number[] = [];
-    while (end < lines.length && lines[end]!.trim() !== '') {
-      if (lines[end]!.trimStart().startsWith('```')) fenced = !fenced;
-      else if (!fenced) paragraph.push(end);
-      end++;
-    }
-    if (!paragraph.some(i => lines[i]!.includes('past history'))) {
-      for (const i of paragraph) {
-        for (const match of lines[i]!.matchAll(STALE_SPAN)) {
-          const span = match[1]!;
-          const name = CAMEL_NAME.exec(span)?.[1];
-          if (span.startsWith('src/')) {
-            if (!paths.has(span.replace(/\/$/, ''))) problems.push(`CODING_STANDARDS.md:${i + 1}: \`${span}\` names no existing path`);
-          } else if (name && /[A-Z]/.test(name)) {
-            const word = new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`);
-            if (!sources.some(source => word.test(source))) problems.push(`CODING_STANDARDS.md:${i + 1}: \`${span}\` is in no src/ or test/ .ts file`);
-          }
+  for (const paragraph of standardsParagraphs(standards)) {
+    for (const { index, text } of paragraph) {
+      for (const match of text.matchAll(STALE_SPAN)) {
+        const span = match[1]!;
+        const name = CAMEL_NAME.exec(span)?.[1];
+        if (span.startsWith('src/')) {
+          if (!paths.has(span.replace(/\/$/, ''))) problems.push(`CODING_STANDARDS.md:${index + 1}: \`${span}\` names no existing path`);
+        } else if (name && /[A-Z]/.test(name)) {
+          const word = new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`);
+          if (!sources.some(source => word.test(source))) problems.push(`CODING_STANDARDS.md:${index + 1}: \`${span}\` is in no src/ or test/ .ts file`);
         }
       }
     }
-    start = end + 1;
   }
   return problems;
+}
+
+const SRC_TS_SPAN = /^src\/[^`]+\.ts$/;
+const DECLARING_KINDS = new Set([
+  ts.SyntaxKind.FunctionDeclaration,
+  ts.SyntaxKind.ClassDeclaration,
+  ts.SyntaxKind.InterfaceDeclaration,
+  ts.SyntaxKind.TypeAliasDeclaration,
+  ts.SyntaxKind.EnumDeclaration,
+  ts.SyntaxKind.VariableDeclaration,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.PropertyDeclaration,
+  ts.SyntaxKind.PropertySignature,
+  ts.SyntaxKind.MethodSignature,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.Parameter,
+  ts.SyntaxKind.BindingElement,
+]);
+
+/** The backticked spans of each sentence of a paragraph, each with its 1-based line; the paragraph's lines are joined with one space first. */
+function sentenceSpans(paragraph: { index: number; text: string }[]) {
+  let joined = '';
+  const lineOf: number[] = [];
+  paragraph.forEach(({ index, text }, n) => {
+    if (n > 0) {
+      joined += ' ';
+      lineOf.push(index);
+    }
+    joined += text;
+    for (let i = 0; i < text.length; i++) lineOf.push(index);
+  });
+  let current: { text: string; line: number }[] = [];
+  const sentences = [current];
+  let open = -1;
+  for (let i = 0; i < joined.length; i++) {
+    const char = joined[i]!;
+    if (char === '`') {
+      if (open < 0) open = i;
+      else {
+        const text = joined.slice(open + 1, i);
+        if (text) current.push({ text, line: lineOf[open]! + 1 });
+        open = -1;
+      }
+    } else if (open < 0 && '.!?'.includes(char) && (i === joined.length - 1 || /\s/.test(joined[i + 1]!))) {
+      current = [];
+      sentences.push(current);
+    }
+  }
+  return sentences;
+}
+
+/** The names `source` declares: the name of every declaring node (see DECLARING_KINDS) at any depth whose name is an identifier. */
+function declaredNames(path: string, source: string) {
+  const names = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (DECLARING_KINDS.has(node.kind)) {
+      const name = (node as ts.NamedDeclaration).name;
+      if (name && ts.isIdentifier(name)) names.add(name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true));
+  return names;
+}
+
+/**
+ * One message per camelCase span (the spans standardsReferenceProblems selects) of a CODING_STANDARDS.md sentence that no
+ * `src/` .ts file the sentence names declares. A sentence is the text of a paragraph (lines joined with one space) up to a
+ * `.`, `!` or `?` outside a span that is followed by whitespace or ends the paragraph. A file is named by a backticked span
+ * matching `src/….ts` that is a key of `srcSources`; a sentence naming none gives no message, and a name passes when any of
+ * the named files declares it. A file declares a name through a function, class, interface, type alias, enum, variable,
+ * method, property, property or method signature, accessor, parameter or binding-element declaration at any depth; imports,
+ * exports, object-literal members and plain references do not declare. Fenced blocks and "past history" paragraphs are
+ * skipped. The message is `CODING_STANDARDS.md:<line>: \`<span>\` is declared in no src/ file its sentence names: \`src/a.ts\`, …`
+ * with the named files once each in order of first appearance. The line is 1-based.
+ */
+export function standardsDeclarationProblems(standards: string, srcSources: Map<string, string>) {
+  const problems: string[] = [];
+  const declared = new Map<string, Set<string>>();
+  const declaredIn = (path: string) => {
+    let names = declared.get(path);
+    if (!names) declared.set(path, (names = declaredNames(path, srcSources.get(path)!)));
+    return names;
+  };
+  for (const paragraph of standardsParagraphs(standards)) {
+    for (const spans of sentenceSpans(paragraph)) {
+      const files = [...new Set(spans.map(span => span.text).filter(text => SRC_TS_SPAN.test(text) && srcSources.has(text)))];
+      if (files.length === 0) continue;
+      for (const { text, line } of spans) {
+        const name = CAMEL_NAME.exec(text)?.[1];
+        if (!name || !/[A-Z]/.test(name) || files.some(file => declaredIn(file).has(name))) continue;
+        problems.push(`CODING_STANDARDS.md:${line}: \`${text}\` is declared in no src/ file its sentence names: ${files.map(file => `\`${file}\``).join(', ')}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. */
+export function trackedSrcSources(root: string) {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0');
+  return new Map(tracked.filter(path => /^src\/.+\.ts$/.test(path)).map(path => [path, readFileSync(join(root, path), 'utf8')]));
 }
 
 const lineCount = (source: string) => source.split('\n').length - (source.endsWith('\n') ? 1 : 0);
@@ -779,6 +889,117 @@ describe('structure of the CODING_STANDARDS.md references', () => {
     const texts = tsSourceTexts(root);
     const text = '`srcNestedName` `testNestedName` `nestedSameName` `rootExcludedName`';
     assert.deepEqual(standardsReferenceProblems(text, new Set(), texts), ['CODING_STANDARDS.md:1: `rootExcludedName` is in no src/ or test/ .ts file']);
+  });
+});
+
+describe('standardsDeclarationProblems', () => {
+  const sources = (files: Record<string, string>) => new Map(Object.entries(files));
+  const message = (line: number, span: string, files: string) => `CODING_STANDARDS.md:${line}: \`${span}\` is declared in no src/ file its sentence names: ${files}`;
+
+  it('reports a name a tied file only imports and calls, with the whole message in one element', () => {
+    const map = sources({ 'src/ledger.ts': "import { findingLocation } from './finding-text.ts';\nfindingLocation();\n", 'src/finding-text.ts': 'export function findingLocation() {}\n' });
+    assert.deepEqual(standardsDeclarationProblems("A finding's location is `findingLocation`, all in `src/ledger.ts`.\n", map), [
+      'CODING_STANDARDS.md:1: `findingLocation` is declared in no src/ file its sentence names: `src/ledger.ts`',
+    ]);
+  });
+
+  const text = 'The `fooBar` is in `src/a.ts`.\n';
+  const declaring: [string, string][] = [
+    ['FunctionDeclaration', 'export function fooBar() {}'],
+    ['ClassDeclaration', 'class fooBar {}'],
+    ['InterfaceDeclaration', 'interface fooBar {}'],
+    ['TypeAliasDeclaration', 'type fooBar = string;'],
+    ['EnumDeclaration', 'enum fooBar { A }'],
+    ['VariableDeclaration', 'export const fooBar = 1;'],
+    ['VariableDeclaration in a function body', 'function run() { const fooBar = 1; return fooBar; }'],
+    ['MethodDeclaration', 'class C { fooBar() {} }'],
+    ['PropertyDeclaration', 'class C { fooBar = 1; }'],
+    ['PropertySignature', 'interface I { fooBar: string }'],
+    ['MethodSignature', 'interface I { fooBar(): void }'],
+    ['GetAccessorDeclaration', 'class C { get fooBar() { return 1; } }'],
+    ['SetAccessorDeclaration', 'class C { set fooBar(value: number) {} }'],
+    ['Parameter', 'function run(fooBar: number) {}'],
+    ['BindingElement', 'function run({ fooBar }: { fooBar: number }) {}'],
+  ];
+  for (const [kind, source] of declaring) {
+    it(`accepts a name declared by a ${kind}`, () => {
+      assert.deepEqual(standardsDeclarationProblems(text, sources({ 'src/a.ts': source })), []);
+    });
+  }
+
+  const notDeclaring: [string, string][] = [
+    ['an ImportSpecifier', "import { fooBar } from './b.ts';"],
+    ['a default ImportClause', "import fooBar from './b.ts';"],
+    ['a NamespaceImport', "import * as fooBar from './b.ts';"],
+    ['an ExportSpecifier', 'export { fooBar };'],
+    ['an object-literal PropertyAssignment', 'export const holder = { fooBar: 1 };'],
+    ['a ShorthandPropertyAssignment', 'export const holder = { fooBar };'],
+    ['a plain reference', 'fooBar();'],
+  ];
+  for (const [kind, source] of notDeclaring) {
+    it(`reports a name that only ${kind} holds`, () => {
+      assert.deepEqual(standardsDeclarationProblems(text, sources({ 'src/a.ts': source })), [message(1, 'fooBar', '`src/a.ts`')]);
+    });
+  }
+
+  it('passes a name that any one of the files named in the sentence declares, and lists each file once in order', () => {
+    const map = sources({ 'src/a.ts': '', 'src/b.ts': 'export const fooBar = 1;' });
+    assert.deepEqual(standardsDeclarationProblems('`fooBar` is in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('`fooBar` and `barBaz` are in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), [message(1, 'barBaz', '`src/a.ts`, `src/b.ts`')]);
+  });
+
+  it('reports each failing span and keeps the span as written, with its ()', () => {
+    assert.deepEqual(standardsDeclarationProblems('Call `fooBar()` and `barBaz` in `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(1, 'fooBar()', '`src/a.ts`'), message(1, 'barBaz', '`src/a.ts`')]);
+  });
+
+  it('ties a name only to files named in its own sentence', () => {
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is here. See `src/a.ts` for it.\n', sources({ 'src/a.ts': '' })), []);
+    assert.deepEqual(standardsDeclarationProblems('See `src/a.ts` for it! The `fooBar` is here? Yes.\n', sources({ 'src/a.ts': '' })), []);
+  });
+
+  it('does not end a sentence at a dot inside a span or before a non-whitespace character', () => {
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsDeclarationProblems('Its `.describe()` text on `fooBar` is in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('Version 1.2 holds `fooBar` in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is in `src/a.ts` and\nin 1.2 files.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('joins the lines of a paragraph and reports the line that holds the span', () => {
+    assert.deepEqual(standardsDeclarationProblems('Intro line\n\nThis sentence starts here\nand names `fooBar` in `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(4, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is\nin `src/a.ts`', sources({ 'src/a.ts': '' })), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('skips fenced blocks and past-history paragraphs', () => {
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsDeclarationProblems('```\n`fooBar` in `src/a.ts`.\n```\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('Example (past history): `fooBar`\nin `src/a.ts`.\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('Next `fooBar` in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('ties no name to a directory, a non-.ts file, a file outside src/, a path absent from the map, or a span without an uppercase letter', () => {
+    const map = sources({ 'src/a.ts': '', 'src/notes.md': 'fooBar' });
+    for (const file of ['src/', 'src/notes.md', 'test/a.ts', 'src/gone.ts']) {
+      assert.deepEqual(standardsDeclarationProblems(`The \`fooBar\` is in \`${file}\`.\n`, map), [], file);
+    }
+    assert.deepEqual(standardsDeclarationProblems('The `restack` is in `src/a.ts`.\n', map), []);
+  });
+
+  it('leaves a path absent from the map out of the file list', () => {
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is in `src/gone.ts` and `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+});
+
+describe('trackedSrcSources', () => {
+  it('reads every git-tracked .ts file under src/ at any depth and nothing else', () => {
+    using temp = tempDir('tracked-src-');
+    initRepo(temp.root, { 'src/top.ts': 'top', 'src/sub/nested.ts': 'nested', 'src/notes.md': 'notes', 'test/a.ts': 'test' });
+    writeFileSync(join(temp.root, 'src/untracked.ts'), 'untracked');
+    assert.deepEqual(trackedSrcSources(temp.root), new Map([['src/sub/nested.ts', 'nested'], ['src/top.ts', 'top']]));
+  });
+
+  it('finds no camelCase name of the real CODING_STANDARDS.md that its sentence leaves undeclared', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    assert.deepEqual(standardsDeclarationProblems(readFileSync(join(root, 'CODING_STANDARDS.md'), 'utf8'), trackedSrcSources(root)), []);
   });
 });
 
