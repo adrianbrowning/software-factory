@@ -947,6 +947,8 @@ describe('standardsDeclarationProblems', () => {
     const map = sources({ 'src/a.ts': '', 'src/b.ts': 'export const fooBar = 1;' });
     assert.deepEqual(standardsDeclarationProblems('`fooBar` is in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), []);
     assert.deepEqual(standardsDeclarationProblems('`fooBar` and `barBaz` are in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), [message(1, 'barBaz', '`src/a.ts`, `src/b.ts`')]);
+    const reversed = '`fooBar` and `barBaz` are in `src/b.ts`, `src/a.ts` and `src/b.ts` again.\n';
+    assert.deepEqual(standardsDeclarationProblems(reversed, map), [message(1, 'barBaz', '`src/b.ts`, `src/a.ts`')]);
   });
 
   it('reports each failing span and keeps the span as written, with its ()', () => {
@@ -988,6 +990,13 @@ describe('standardsDeclarationProblems', () => {
 
   it('leaves a path absent from the map out of the file list', () => {
     assert.deepEqual(standardsDeclarationProblems('The `fooBar` is in `src/gone.ts` and `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('reports a span absent from every source independently of the reference check', () => {
+    const text = 'The `goneName` is in `src/a.ts`.\n';
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsReferenceProblems(text, new Set(['src/a.ts']), ['']), ['CODING_STANDARDS.md:1: `goneName` is in no src/ or test/ .ts file']);
+    assert.deepEqual(standardsDeclarationProblems(text, map), [message(1, 'goneName', '`src/a.ts`')]);
   });
 });
 
