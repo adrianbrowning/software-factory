@@ -943,6 +943,21 @@ describe('submitWordingProblems', () => {
     const tracked = contentsOfFiles(root, execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0'));
     assert.deepEqual(submitWordingProblems(tracked.get('AGENTS.md') ?? '', tracked), []);
   });
+
+  it('reports a drifted src/submit.ts over the git-tracked files', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const tracked = contentsOfFiles(root, execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0'));
+    const agentsMd = tracked.get('AGENTS.md') ?? '';
+    const phrase = /"([^"]+)"/.exec(agentsMd.split('\n').find(line => line.startsWith('- `src/submit.ts`')) ?? '')?.[1];
+    assert.ok(phrase, 'AGENTS.md src/submit.ts bullet gives a double-quoted key phrase');
+    const submit = tracked.get('src/submit.ts') ?? '';
+    assert.ok(submit.includes(phrase), 'tracked src/submit.ts holds the key phrase');
+    const drifted = submit.split(phrase).join('');
+    assert.ok(!drifted.includes(phrase), 'removing every occurrence leaves no phrase');
+    const problems = submitWordingProblems(agentsMd, new Map(tracked).set('src/submit.ts', drifted));
+    assert.deepEqual(problems, [`src/submit.ts: listed in AGENTS.md but does not hold "${phrase}"`]);
+    assert.equal(tracked.get('src/submit.ts'), submit);
+  });
 });
 
 function tsSourceTexts(root: string): string[] {
