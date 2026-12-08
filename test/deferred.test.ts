@@ -301,7 +301,7 @@ describe('factory_defer', () => {
     using repo = tempRepo('factory-defer-', CHECKS_OK);
     const { call, ws } = await sinkRun(repo.root, { kind: 'github' });
     gh.failOn(2);
-    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /The deferred sink failed: Command failed: gh issue create[\s\S]*only the rest: thermo-style/);
+    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /The deferred sink failed: [\s\S]*HTTP 502[\s\S]*only the rest: thermo-style/);
     assert.deepEqual(readRun(ws, 'demo').deferred.map(item => item.id), ['thermo-naming']);
     const entry = (name: string) => ({ id: `thermo-${name}`, key: `01-r1:thermo-${name}`, location: name === 'naming' ? 'the factory_carry handler (ok:1)' : 'ok:1', placement: 'deferred', problem: 'wrong', review: '01-r1', slice: '01', title: name });
     assert.deepEqual(readRun(ws, 'demo').observations, [entry('naming')], 'only the observation whose issue was filed is in the ledger');
@@ -311,6 +311,28 @@ describe('factory_defer', () => {
     assert.deepEqual(readRun(ws, 'demo').deferred.map(item => item.id), ['thermo-naming', 'thermo-style']);
     assert.deepEqual(readRun(ws, 'demo').observations, [entry('naming'), entry('style')]);
     assert.equal(gh.calls().length, 3);
+  });
+
+  it('github: factory_defer shows the gh stderr cause, cut to 500 characters and redacted, however long the item body is', async () => {
+    using gh = fakeGh();
+    using repo = tempRepo('factory-defer-', CHECKS_OK);
+    const { call, ws } = await sinkRun(repo.root, { kind: 'github' });
+    await withRun(ws, 'demo', run => {
+      for (const entry of run.slices[0]?.unplaced ?? []) entry.finding.problem = 'long body '.repeat(100);
+    });
+    gh.failOn(1);
+    gh.failWith(`HTTP 502 ${'x'.repeat(700)}`);
+    await assert.rejects(call('factory_defer', { observations: ['thermo-naming'] }), (error: Error) => {
+      assert.match(error.message, /^The deferred sink failed: HTTP 502 x{491}…\. Filed items stay recorded[\s\S]*only the rest: thermo-naming\./);
+      return true;
+    });
+    gh.failOn(2);
+    gh.failWith('HTTP 502 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    await assert.rejects(call('factory_defer', { observations: ['thermo-naming'] }), (error: Error) => {
+      assert.match(error.message, /^The deferred sink failed: HTTP 502 token=<REDACTED>\. Filed items/);
+      assert.doesNotMatch(error.message, /ghp_/);
+      return true;
+    });
   });
 
   it('github: a success without an issue URL is a failure, nothing is recorded, and the item can be sent again', async () => {

@@ -94,6 +94,16 @@ export async function deferItems(ws: Workspace, run: Run, drafts: DeferredDraft[
   return undefined;
 }
 
+/**
+ * The failure text a deferred sink failure shows: the stderr gh printed when it printed one (its cause, for example
+ * `HTTP 502`), else the error's message. The message of a failed `gh issue create` begins with the command line, which
+ * holds the item body, so cutting it would drop the cause. Redacted, on one line, at most 500 characters plus the ellipsis.
+ */
+export function sinkFailureText(failure: Error) {
+  const stderr = 'stderr' in failure && typeof failure.stderr === 'string' ? failure.stderr : '';
+  return evidenceLine(stderr.trim() === '' ? failure.message : stderr, 500);
+}
+
 /** The configured deferred sink. Throws without one. */
 export function requireSink(ws: Workspace) {
   if (ws.config.deferred === undefined) throw new Error('No deferred sink: set "deferred" ({ "kind": "file" } or { "kind": "github" }) in .omp/factory.json.');

@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { REVIEWER, VALIDATOR } from './agents.ts';
-import { deferItems, describeSink, itemKey, requireSink } from './deferred.ts';
-import { evidenceLine } from './evidence.ts';
+import { deferItems, describeSink, itemKey, requireSink, sinkFailureText } from './deferred.ts';
 import { confirmInteractive, gate } from './gates.ts';
 import { findingTitle, placeObservations } from './ledger.ts';
 import { defaultChoice, describeChoice, describePlan, placeObservationBatch, placementSchema, planPlace } from './place.ts';
@@ -219,7 +218,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         return { failure: placed.failure, fixed, lines: done.map(item => `${item.entry.finding.id}: ${describeChoice(item.choice, item.target?.id)}`), rest: placed.slice.unplaced.map(entry => entry.finding.id) };
       });
       if (failure !== undefined) {
-        throw new Error(`The deferred sink failed: ${evidenceLine(failure.message, 500)}. Placed so far:\n${lines.join('\n')}\nStill unplaced: ${rest.join(', ')}. No fix round started; call factory_place again for them.`);
+        throw new Error(`The deferred sink failed: ${sinkFailureText(failure)}. Placed so far:\n${lines.join('\n')}\nStill unplaced: ${rest.join(', ')}. No fix round started; call factory_place again for them.`);
       }
       const back = fixed === undefined ? '' : `\nSlice ${planned.slice.id} is back in fix. Fix file: ${fixed.fixPath}`;
       return reply(`Placed:\n${lines.join('\n')}${back}\nNext: ${nextAction(readRun(ws, feature))}`);
@@ -351,7 +350,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         return { failure: failed, lines: [...filed.map(item => `${item.id ?? 'note'}: ${item.location}`), `Next: ${nextAction(run)}`], rest };
       });
       if (failure !== undefined) {
-        throw new Error(`The deferred sink failed: ${evidenceLine(failure.message, 500)}. Filed items stay recorded and are refused if sent again; call factory_defer again with only the rest: ${rest.join(', ')}.\n${lines.join('\n')}`);
+        throw new Error(`The deferred sink failed: ${sinkFailureText(failure)}. Filed items stay recorded and are refused if sent again; call factory_defer again with only the rest: ${rest.join(', ')}.\n${lines.join('\n')}`);
       }
       return reply(`Deferred:\n${lines.join('\n')}`);
     },

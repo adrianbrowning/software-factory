@@ -28,6 +28,9 @@ const holdFixed = (ws: Workspace) => withRun(ws, 'demo', run => {
 /** An observation of `domain` (thermo by default) with an explicit category. */
 const observation = (name: string, category: NonNullable<Finding['category']>, domain = 'thermo'): Finding => ({ ...finding(domain as Finding['domain'], 'observation', name), category, problem: `${name} misleads the reader` });
 
+/** The observation with a problem long enough that the `gh issue create` command line holding the item body passes 500 characters. */
+const longBody = (entry: Finding): Finding => ({ ...entry, problem: 'long body '.repeat(100) });
+
 /** An interactive run of slices Feature and Second, driven through the registered tools; `dialogs` collects every confirm title (all answered yes). */
 async function interactive(root: string) {
   const tools = load();
@@ -274,11 +277,11 @@ describe('batched observation placement', () => {
     using gh = fakeGh();
     using dir = repo({ deferred: { kind: 'github' } });
     const { call, full, ws } = await interactive(dir.root);
-    await full([observation('first', 'naming'), observation('second', 'naming'), observation('gap', 'correctness')]);
+    await full([longBody(observation('first', 'naming')), longBody(observation('second', 'naming')), observation('gap', 'correctness')]);
     gh.failOn(2);
     await assert.rejects(
       call('factory_place', { placements: [{ id: 'thermo-first', placement: 'defer' }, { id: 'thermo-second', placement: 'defer' }, { id: 'thermo-gap', placement: 'fix' }] }),
-      /The deferred sink failed[\s\S]*Placed so far:\nthermo-first: defer to the sink[\s\S]*Still unplaced: thermo-second, thermo-gap[\s\S]*No fix round started/,
+      /The deferred sink failed: HTTP 502\. Placed so far:\nthermo-first: defer to the sink[\s\S]*Still unplaced: thermo-second, thermo-gap[\s\S]*No fix round started/,
     );
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.observations.map(entry => [entry.id, entry.placement]), [['thermo-first', 'deferred']]);
@@ -1001,10 +1004,10 @@ describe('batched observation placement', () => {
     const { ws } = await headlessSubmitRun(dir.root, ['Feature'], {}, { deferred: { kind: 'github' } });
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
-    await review(ws, reviewId, [observation('naming', 'naming'), observation('style', 'style')]);
+    await review(ws, reviewId, [longBody(observation('naming', 'naming')), longBody(observation('style', 'style'))]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
     gh.failOn(2);
-    await assert.rejects(withRun(ws, 'demo', run => completeSlice(ws, run)), /deferred sink failed, so slice 01 is not complete/);
+    await assert.rejects(withRun(ws, 'demo', run => completeSlice(ws, run)), /The deferred sink failed, so slice 01 is not complete: HTTP 502\. Items already filed/);
     const partial = readRun(ws, 'demo');
     assert.notEqual(partial.slices[0]?.status, 'done');
     assert.deepEqual(partial.observations.map(entry => [entry.id, entry.placement]), [['thermo-naming', 'deferred']]);

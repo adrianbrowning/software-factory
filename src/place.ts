@@ -5,8 +5,7 @@
  * applies the defaults when it completes the slice.
  */
 import { z } from 'zod';
-import { draftOf, deferItems, isRecordSlice, itemKey, requireSink } from './deferred.ts';
-import { evidenceLine } from './evidence.ts';
+import { draftOf, deferItems, isRecordSlice, itemKey, requireSink, sinkFailureText } from './deferred.ts';
 import { findingPlace, findingTitle, findUnplaced, placeObservations } from './ledger.ts';
 import { carriedRecords, renderFinding } from './finding-text.ts';
 import { addEvent, needsFullReview, sliceIdSchema, DEFAULT_PLACEMENT, fixesOnceInSlice, greenCommit, Invalidated, requireActive, type Finding, type Run, type Slice, type Unplaced, type Workspace } from './run.ts';
@@ -139,7 +138,7 @@ export async function placeDefaults(ws: Workspace, run: Run) {
   const slice = requireActive(run);
   if (run.mode !== 'headless' || slice.unplaced.length === 0) return { fixes: [], placed: false };
   const { failure, fixes } = await placeObservationBatch(ws, run, planPlace(ws, run, { placements: [] }));
-  if (failure !== undefined) throw new Invalidated(`The deferred sink failed, so slice ${slice.id} is not complete: ${evidenceLine(failure.message, 500)}. Items already filed stay recorded; call factory_complete_slice again.`);
+  if (failure !== undefined) throw new Invalidated(`The deferred sink failed, so slice ${slice.id} is not complete: ${sinkFailureText(failure)}. Items already filed stay recorded; call factory_complete_slice again.`);
   return { fixes, placed: true };
 }
 
