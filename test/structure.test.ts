@@ -121,6 +121,23 @@ export function subSecondSleepsOf(files: { name: string; source: string }[]) {
   return files.flatMap(file => subSecondSleeps(`test/${file.name}`, file.source));
 }
 
+const BARE_MKDTEMP = /\bmkdtempSync\s*\(/;
+const BARE_MKDTEMP_ALLOW = /allow-bare-mkdtemp:\s*[^\s*/"'`]/;
+
+/** One message per line of `source` holding a `mkdtempSync` call, unless the same line carries `allow-bare-mkdtemp: <reason>`. */
+export function bareMkdtemps(file: string, source: string) {
+  return source.split('\n').flatMap((line, i) =>
+    BARE_MKDTEMP.test(line) && !BARE_MKDTEMP_ALLOW.test(line)
+      ? [`${file}:${i + 1}: bare mkdtempSync leaves its directory behind when nothing removes it; use tempDir from test/helpers.ts, or mark a call whose directory an after, finally or dispose removes with allow-bare-mkdtemp: <reason>`]
+      : [],
+  );
+}
+
+/** The bareMkdtemps messages for each {name, source} file whose name ends in `.test.ts`, prefixed `test/<name>`. */
+export function bareMkdtempsOf(files: { name: string; source: string }[]) {
+  return files.filter(file => file.name.endsWith('.test.ts')).flatMap(file => bareMkdtemps(`test/${file.name}`, file.source));
+}
+
 const MODULE_MOCK_FIX = 'extract a pure builder from src/ and test it instead of mocking a module';
 
 /** One message per line holding a `mock.module(...)` or `t.mock.module(...)` call in code, at the line of the `module` name. Comments, strings and other `mock` members are not calls. */
@@ -466,6 +483,45 @@ describe('structure checks: the helpers', () => {
     assert.match(found[0] ?? '', /^test\/x\.test\.ts:2:/);
   });
 
+  describe('bareMkdtempsOf', () => {
+    const mk = 'mkdtemp' + 'Sync';
+    const message = (file: string, line: number) =>
+      `${file}:${line}: bare ${mk} leaves its directory behind when nothing removes it; use tempDir from test/helpers.ts, or mark a call whose directory an after, finally or dispose removes with allow-bare-mkdtemp: <reason>`;
+    const named = (source: string, name = 'x.test.ts') => bareMkdtempsOf([{ name, source }]);
+
+    it('reports each call line with its file, line and text, and nothing else', () => {
+      const source = ['import { ' + mk + ', rmSync } from \'node:fs\';', `const a = ${mk}(join(tmpdir(), 'x-'));`, 'const b = 1;', `const c = fs.${mk} (p);`].join('\n');
+      assert.deepEqual(named(source), [message('test/x.test.ts', 2), message('test/x.test.ts', 4)]);
+    });
+
+    it('gives no message for the import line or a line without a call', () => {
+      assert.deepEqual(named(`import { ${mk}, rmSync } from 'node:fs';\nconst a = 1;`), []);
+    });
+
+    it('allows a call line carrying the marker with a reason', () => {
+      assert.deepEqual(named(`${mk}(p); // allow-bare-mkdtemp: removed in after()`), []);
+      assert.deepEqual(named(`${mk}(p); /* allow-bare-mkdtemp: finally removes it */`), []);
+      assert.deepEqual(named(`${mk}(p); // allow-bare-mkdtemp: (dispose removes it)`), []);
+    });
+
+    it('does not accept a marker without reason text', () => {
+      assert.equal(named(`${mk}(p); // allow-bare-mkdtemp:`).length, 1);
+      assert.equal(named(`${mk}(p); // allow-bare-mkdtemp:   `).length, 1);
+      assert.equal(named(`${mk}(p); /* allow-bare-mkdtemp: */`).length, 1);
+      assert.equal(named(`${mk}(p); /* allow-bare-mkdtemp: **/`).length, 1);
+      assert.equal(named(`${mk}(p); "allow-bare-mkdtemp:"`).length, 1);
+    });
+
+    it('does not accept a valid marker on the line before the call', () => {
+      assert.deepEqual(named(`// allow-bare-mkdtemp: removed in after()\n${mk}(p);`), [message('test/x.test.ts', 2)]);
+    });
+
+    it('skips a file whose name does not end in .test.ts', () => {
+      assert.deepEqual(named(`${mk}(p);`, 'helpers.ts'), []);
+      assert.deepEqual(named(`${mk}(p);`, 'git-env.ts'), []);
+    });
+  });
+
   it('cites a comment with a decision number, by file and line', () => {
     const source = "const a = 1;\n/**\n * Per\n * decision 4, do it.\n */\nconst b = 2; // Decisions 12 and 13\n";
     assert.deepEqual(decisionCitations('src/x.ts', source), [
@@ -697,6 +753,10 @@ describe('structure of test/', () => {
 
   it('has no sub-second sleep without an allow-sub-second-sleep marker', () => {
     assert.deepEqual(subSecondSleepsOf(testFiles), []);
+  });
+
+  it('has no bare mkdtempSync without an allow-bare-mkdtemp marker', () => {
+    assert.deepEqual(bareMkdtempsOf(testFiles), []);
   });
 
   it('has no mock.module call', () => {

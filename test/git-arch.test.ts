@@ -97,7 +97,7 @@ test('an empty PATH component means the working directory', () => {
 });
 
 function runProbes(scripts: Record<string, string>, body: string, check: (dir: string, r: SpawnSyncReturns<string>) => void, hostArg = ''): void {
-  const dir = mkdtempSync(join(tmpdir(), 'probe-'));
+  const dir = mkdtempSync(join(tmpdir(), 'probe-')); // allow-bare-mkdtemp: removed in the finally below
   try {
     for (const [name, content] of Object.entries(scripts)) {
       writeFileSync(join(dir, name), `#!/bin/sh\n${content}`);

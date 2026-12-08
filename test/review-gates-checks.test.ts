@@ -870,7 +870,7 @@ describe('checks list failed test files the slice diff does not change', { concu
   });
 
   it('lists the first run files, not the deciding rerun files, for a check with a rerunFiles template', async () => {
-    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran');
+    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran'); // allow-bare-mkdtemp: removed in the finally below
     try {
       const command = `if [ -e '${marker}' ]; then printf 'FAIL second.test.ts\\n'; else touch '${marker}'; printf 'FAIL first.test.ts\\n'; fi; exit 1`;
       const { fix } = await redRun([command], { rerunFiles: { [command]: 'exit 1 # {files}' } });
