@@ -1001,20 +1001,20 @@ describe('batched observation placement', () => {
   it('keeps the observations filed before a failing GitHub issue, and the retry files only the rest', async () => {
     using gh = fakeGh();
     using dir = repo();
-    const { ws } = await headlessSubmitRun(dir.root, ['Feature'], {}, { deferred: { kind: 'github' } });
+    const { call, ws } = await headlessSubmitRun(dir.root, ['Feature'], {}, { deferred: { kind: 'github' } });
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
     await review(ws, reviewId, [longBody(observation('naming', 'naming')), longBody(observation('style', 'style'))]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
     gh.failOn(2);
-    await assert.rejects(withRun(ws, 'demo', run => completeSlice(ws, run)), /The deferred sink failed, so slice 01 is not complete: HTTP 502\. Items already filed/);
+    await assert.rejects(call('factory_complete_slice', {}), /The deferred sink failed, so slice 01 is not complete: HTTP 502\. Items already filed/);
     const partial = readRun(ws, 'demo');
     assert.notEqual(partial.slices[0]?.status, 'done');
     assert.deepEqual(partial.observations.map(entry => [entry.id, entry.placement]), [['thermo-naming', 'deferred']]);
     assert.deepEqual(partial.slices[0]?.unplaced.map(entry => entry.finding.id), ['thermo-style']);
 
     gh.healed();
-    await withRun(ws, 'demo', run => completeSlice(ws, run));
+    await call('factory_complete_slice', {});
     const done = readRun(ws, 'demo');
     assert.equal(done.slices[0]?.status, 'done');
     assert.deepEqual(done.observations.map(entry => [entry.id, entry.placement]), [['thermo-naming', 'deferred'], ['thermo-style', 'deferred']]);
