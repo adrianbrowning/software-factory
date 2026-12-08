@@ -9,7 +9,7 @@ import { sh, tempDir, tempRepo } from './helpers.ts';
 /** An item body in the form draftOf writes: the header lines, the reviewed commit, then one location line per entry. */
 function item(commit: string, locations: string[], category?: string) {
   const head = `Run: issue-831\nSlice: 02 "x"\nReview: 02-r1\n${category === undefined ? '' : `Category: ${category}\n`}Reviewed commit: ${commit}`;
-  return `${head}\nIds, paths and line numbers below are as of the reviewed commit and may have moved since.\n\n${locations.map(location => `- Symbol: s\n- Location at filing time: ${location}\n- Title: t`).join('\n\n')}\n`;
+  return `${head}\nIds, paths and line numbers below are as of the reviewed commit and may have moved since.\nCheck this item against the current code first: later commits may have changed or fixed part of it.\n\n${locations.map(location => `- Symbol: s\n- Location at filing time: ${location}\n- Title: t`).join('\n\n')}\n`;
 }
 
 function commitFile(root: string, path: string, content: string) {
