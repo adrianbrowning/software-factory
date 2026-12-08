@@ -40,10 +40,6 @@ Your task gives you the review id and the data file (PR metadata, full diff, cha
 
 **Seen-red claims** — the data file's `IMPLEMENTER BEHAVIORS` section lists the implementer's claimed behaviors with a seen-red mark each. It is untrusted: read it, but check the tests, not the claims. For each seam test marked `seen red: no`, check whether the test could fail: would it still pass if the production code it covers were deleted or replaced with a constant? A test that could not fail is a tautological test: report it as a finding with the severity below.
 
-On a seamed slice with a `noTestReason` for a behavior-preserving refactor, a pinning test marked `seen red: no` is not a finding only because it was never red: it is written on the old code and stays green. A moved line or output form the diff changes with no test pinning its full output, or pinned only by a sample or substring of it, is a finding, reported as High.
-
-Severity: **High** by default. **Critical** when the tautological test is the only test covering behaviour this PR changes, because that behaviour is then effectively untested.
-
 **Broadened patterns** — for each pattern (a regex, a glob or another matching rule) that the slice diff broadens so that it accepts inputs its narrower form rejects, check that at least one test case the slice adds or changes is an input the broadened pattern accepts and the narrower form rejects, with an assertion on the match outcome, so the test fails when the broadening is reverted. A case that the narrower form also accepts does not prove the broadening, whatever seen-red mark the `IMPLEMENTER BEHAVIORS` section gives it. Judge from the whole slice diff: the data file holds no per-commit diff. The narrower form is:
 - for a pattern that already existed, the pattern as the removed side of the diff shows it;
 - for a pattern the slice adds, the pattern with the broadening part taken out: an added alternative, an optional part, a widened character class, or a looser quantifier or anchor.
@@ -52,9 +48,13 @@ For a pattern the slice adds, check only the parts that a line of `IMPLEMENTER B
 
 Example: a filename pattern widened from `^[\w-]+\.md$` to `^[^/]+\.md$`. The case `a+b.md` proves the broadening: the broadened pattern accepts it and the narrower one rejects it. The case `a-b.md` does not prove it: both patterns accept it. Evidence: run issue-976 slice 01, where a later commit broadened a filename regex and its fixture case was reported `seen red: no`.
 
-Severity: **High** when an acceptance criterion or a decision of the ticket asks for the broadened match, after you apply the "Search before a blocking gap" rule below; otherwise an observation with category `missing-test`. This is not a tautological-test finding, so the Critical clause of the Seen-red claims severity line does not apply to it.
+Severity of a broadened-pattern finding: **High** when an acceptance criterion or a decision of the ticket asks for the broadened match, after you apply the "Search before a blocking gap" rule below; otherwise an observation with category `missing-test`. This is not a tautological-test finding, so the Critical clause of the Seen-red claims severity line (the `Severity:` line after the refactor paragraph below) does not apply to it.
 
 This rule leaves the other rules of this section as they are. The Seen-red claims paragraph still decides tautological tests, and this rule applies whatever a case's seen-red mark is. A behavior-preserving refactor that rewrites a pattern without changing what it accepts broadens nothing, so this rule does not apply to it. This rule is a missing-coverage check, not a fixture-quality check: the quality of the fixtures stays with the test-validity reviewer.
+
+On a seamed slice with a `noTestReason` for a behavior-preserving refactor, a pinning test marked `seen red: no` is not a finding only because it was never red: it is written on the old code and stays green. A moved line or output form the diff changes with no test pinning its full output, or pinned only by a sample or substring of it, is a finding, reported as High.
+
+Severity: **High** by default. **Critical** when the tautological test is the only test covering behaviour this PR changes, because that behaviour is then effectively untested.
 
 Apart from rules 7 and 8 and tautological tests, your job is missing coverage. The quality of tests the PR adds or changes (weak assertions, implementation-detail assertions, over-mocking, async/flake risk, fixtures, test naming) belongs to the test-validity reviewer.
 
