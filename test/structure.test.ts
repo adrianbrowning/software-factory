@@ -919,7 +919,7 @@ describe('standardsDeclarationProblems', () => {
     ['GetAccessorDeclaration', 'class C { get fooBar() { return 1; } }'],
     ['SetAccessorDeclaration', 'class C { set fooBar(value: number) {} }'],
     ['Parameter', 'function run(fooBar: number) {}'],
-    ['BindingElement', 'function run({ fooBar }: { fooBar: number }) {}'],
+    ['BindingElement', 'function run({ fooBar }: any) {}'],
   ];
   for (const [kind, source] of declaring) {
     it(`accepts a name declared by a ${kind}`, () => {
@@ -960,8 +960,8 @@ describe('standardsDeclarationProblems', () => {
   it('does not end a sentence at a dot inside a span or before a non-whitespace character', () => {
     const map = sources({ 'src/a.ts': '' });
     assert.deepEqual(standardsDeclarationProblems('Its `.describe()` text on `fooBar` is in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
-    assert.deepEqual(standardsDeclarationProblems('Version 1.2 holds `fooBar` in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
-    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is in `src/a.ts` and\nin 1.2 files.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` and `e.g. x` are in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` has version 1.2 and lives in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
   });
 
   it('joins the lines of a paragraph and reports the line that holds the span', () => {
@@ -977,7 +977,7 @@ describe('standardsDeclarationProblems', () => {
   });
 
   it('ties no name to a directory, a non-.ts file, a file outside src/, a path absent from the map, or a span without an uppercase letter', () => {
-    const map = sources({ 'src/a.ts': '', 'src/notes.md': 'fooBar' });
+    const map = sources({ 'src/a.ts': '', 'src/': '', 'src/notes.md': '', 'test/a.ts': '' });
     for (const file of ['src/', 'src/notes.md', 'test/a.ts', 'src/gone.ts']) {
       assert.deepEqual(standardsDeclarationProblems(`The \`fooBar\` is in \`${file}\`.\n`, map), [], file);
     }
