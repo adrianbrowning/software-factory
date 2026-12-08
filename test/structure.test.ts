@@ -494,6 +494,11 @@ describe('structure checks: the helpers', () => {
       assert.deepEqual(named(source), [message('test/x.test.ts', 2), message('test/x.test.ts', 4)]);
     });
 
+    it('bareMkdtemps reports a bare call under the given file name and line, and none for a marked call', () => {
+      assert.deepEqual(bareMkdtemps('f.ts', ['const a = 1;', `const d = ${mk}(p);`].join('\n')), [message('f.ts', 2)]);
+      assert.deepEqual(bareMkdtemps('f.ts', `const d = ${mk}(p); // allow-bare-mkdtemp: removed in after()`), []);
+    });
+
     it('reports a plain call with a join(tmpdir(), ...) argument', () => {
       assert.deepEqual(named(`${mk}(join(tmpdir(), 'x-'))`), [message('test/x.test.ts', 1)]);
     });
