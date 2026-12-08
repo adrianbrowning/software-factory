@@ -148,6 +148,7 @@ export async function newRun(ws: Workspace, inputs: SliceInput[]) {
   await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, inputs)));
 }
 
+/** `step(ws, mutate)` runs `mutate` on run 'demo' as `withRun(ws, 'demo', mutate)` does; test code mutating run 'demo' calls `step` instead of writing `withRun(ws, 'demo', ...)`. */
 export const step = <T>(ws: Workspace, mutate: Parameters<typeof withRun<T>>[2]) => withRun(ws, 'demo', mutate);
 
 /** The text of a review data file's `## <heading>` section, up to the next `## ` heading; '' when the section is absent. */
