@@ -388,8 +388,9 @@ function declaredNames(path: string, source: string) {
  * matching `src/….ts` that is a key of `srcSources`; a sentence naming none gives no message, and a name passes when any of
  * the named files declares it. A file declares a name through a function, class, interface, type alias, enum, variable,
  * method, property, property or method signature, accessor, parameter or binding-element declaration at any depth; imports,
- * exports, object-literal members and plain references do not declare. Fenced blocks and "past history" paragraphs are
- * skipped. The message is `CODING_STANDARDS.md:<line>: \`<span>\` is declared in no src/ file its sentence names: \`src/a.ts\`, …`
+ * exports, object-literal property assignments (`name: value` and shorthand `name`) and plain references do not
+ * declare. Fenced blocks and "past history" paragraphs are skipped. The message is
+ * `CODING_STANDARDS.md:<line>: \`<span>\` is declared in no src/ file its sentence names: \`src/a.ts\`, …`
  * with the named files once each in order of first appearance. The line is 1-based.
  */
 export function standardsDeclarationProblems(standards: string, srcSources: Map<string, string>) {
