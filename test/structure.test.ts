@@ -144,7 +144,7 @@ const SHORT_INCLUDES_MAX_CODE_POINTS = 3;
 
 /**
  * The `.includes(<string literal>)` calls inside the error predicate of each `assert.throws` / `assert.rejects` call: an arrow function or function
- * expression given as the second argument of the call on the plain `assert` identifier. `found` holds `test/<name>:<line>` for every such call
+ * expression, wrapped in any number of parentheses or not, given as the second argument of the call on the plain `assert` identifier. `found` holds `test/<name>:<line>` for every such call
  * whose first argument is a string or substitution-free template literal, whatever its length, at the line the literal starts on. `problems`
  * holds one message for each of them whose literal has at most 3 code points, unless that same line carries `allow-short-includes: <reason>`.
  */
@@ -173,7 +173,8 @@ export function shortIncludesOf(files: { name: string; source: string }[]) {
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'assert') {
         const method = node.expression.name.text;
-        const predicate = node.arguments[1];
+        let predicate = node.arguments[1];
+        while (predicate !== undefined && ts.isParenthesizedExpression(predicate)) predicate = predicate.expression;
         if ((method === 'throws' || method === 'rejects') && predicate !== undefined && (ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) scanPredicate(predicate, method);
       }
       ts.forEachChild(node, visit);
@@ -1008,6 +1009,27 @@ describe('shortIncludesOf', () => {
   it('prefixes each entry with the name of its file', () => {
     const result = shortIncludesOf([{ name: 'a.test.ts', source: throwing("(e: Error) => e.message.includes('a')") }, { name: 'b.ts', source: "\n" + throwing("(e: Error) => e.message.includes('bb')") }]);
     assert.deepEqual(result, { found: ['test/a.test.ts:1', 'test/b.ts:2'], problems: [message(1, "'a'", 'throws', 'a.test.ts'), message(2, "'bb'", 'throws', 'b.ts')] });
+  });
+
+  it('reports a predicate wrapped in parentheses exactly as an unwrapped one, with its found entry', () => {
+    assert.deepEqual(scan("assert.throws(f, ((e: Error) => e.message.includes('id')))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('reports a predicate wrapped in two pairs of parentheses in assert.rejects', () => {
+    assert.deepEqual(scan("assert.rejects(p, (((e: Error) => e.message.includes('ab'))))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'ab'", 'rejects')] });
+  });
+
+  it('reports a parenthesized function expression predicate', () => {
+    assert.deepEqual(scan("assert.throws(f, (function (e: Error) { return e.message.includes('id'); }))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('honours the allow-short-includes marker on a parenthesized predicate', () => {
+    assert.deepEqual(scan("assert.throws(f, ((e: Error) => e.message.includes('id'))) // allow-short-includes: why"), { found: ['test/x.test.ts:1'], problems: [] });
+  });
+
+  it('scans nothing for a parenthesized identifier or regex second argument', () => {
+    assert.deepEqual(scan('assert.throws(f, (pred))'), { found: [], problems: [] });
+    assert.deepEqual(scan('assert.throws(f, (/id/))'), { found: [], problems: [] });
   });
 });
 
