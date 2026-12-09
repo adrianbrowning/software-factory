@@ -503,16 +503,16 @@ line reads `<command>: passed in <ms>ms on a prose-only slice by its proseOnlyCh
 prose-only run that fails, times out or cannot start is discarded: the whole command runs and decides the check as
 described below, and its summary line ends with ` (after a failed prose-only run)`. With `proseOnlyChecks` unset, for
 a check without an entry, or for a slice that is not prose-only, a check runs its whole command unless another rule
-below narrows it. A prose-only slice gets no hint line.
+narrows it. A prose-only slice gets no hint line.
 
 `factory_checks` can also run a narrower command on a comment-only slice. A slice is comment-only when `git diff
 <parent branch>...HEAD` changes only files modified in place (no added, deleted, renamed, copied or mode-changed file)
 whose names end in `.ts`, `.mts` or `.cts`, both sides of each file are UTF-8 text with no NUL byte that parse with no
 syntax error and print the same code once comments are removed, and no added or removed line holds a directive comment
-or shebang (`@ts-`, `eslint-`, `/// <`, `#!`, `c8`, `istanbul` or `v8 ignore`, `prettier-ignore`, `biome-ignore`,
-`@jsx`). This is the condition of the review diff rule for a comment-only diff. A slice that rewords one JSDoc line in
-`src/report.ts` is comment-only. Not comment-only: a changed string literal, an added, deleted or renamed `.ts` file, a
-comment change in a `.js` file, a `.ts` comment change together with a `README.md` change, an added
+or shebang (`@ts-`, `eslint-`, `/// <`, `#!`, `c8 ignore`, `istanbul ignore`, `v8 ignore`, `prettier-ignore`,
+`biome-ignore`, `@jsx`). This is the condition of the review diff rule for a comment-only diff. A slice that rewords one
+JSDoc line in `src/report.ts` is comment-only. Not comment-only: a changed string literal, an added, deleted or renamed
+`.ts` file, a comment change in a `.js` file, a `.ts` comment change together with a `README.md` change, an added
 `// eslint-disable-next-line` line, a `.ts` file with a syntax error, a file with a NUL byte, and an empty commit. When
 `commentOnlyChecks` has an entry for a check (key equal to the check command after trimming both; the value is a
 non-blank command that runs as given, with no `{files}` placeholder and no substitution) and the slice is
@@ -522,7 +522,8 @@ A pass decides the check and the whole command does not run. The summary line re
 comment-only slice by its commentOnlyChecks command: <entry command>`. A comment-only run that fails, times out or
 cannot start is discarded: the whole command runs and decides the check as described below, and its summary line ends
 with ` (after a failed comment-only run)`. The test-only rules take precedence: on a test-only slice a `testOnlyFiles`
-template runs and the entry never does, and on a slice that gets the `Test-only slice:` line the whole command runs.
+template runs for its check and a check without one runs its whole command, on a slice of test paths that is not
+test-only every check runs its whole command, and in both cases the `commentOnlyChecks` entry never runs.
 With `commentOnlyChecks` unset, for a check without an entry, or for a slice that is not comment-only, a check runs its
 whole command unless another rule narrows it.
 

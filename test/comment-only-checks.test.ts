@@ -289,7 +289,7 @@ describe('factory_checks comment-only mode: a slice that is not comment-only run
       },
     ],
     'an added eslint-disable-next-line comment line in a .ts file': [{ 'src/a.ts': A }, t => commitFile(t.ws, 'src/a.ts', `// eslint-disable-next-line no-console\n${A}`)],
-    'a .ts file whose new side has a syntax error': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', '// new\nexport const a = ;\n')],
+    'a .ts file whose new side has a syntax error': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', `${A}/* new\n`)],
     'a copied .ts file (an added file next to a comment change)': [
       { 'src/a.ts': `// old\n${A}` },
       t => {
@@ -324,7 +324,7 @@ describe('factory_checks comment-only mode: a slice that is not comment-only run
       t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`),
     ],
     'a .ts file with a NUL byte on the old side': [{ 'src/a.ts': `// old\0\n${A}` }, t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`)],
-    'a .ts file with a syntax error on the old side': [{ 'src/a.ts': '// old\nexport const a = ;\n' }, t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`)],
+    'a .ts file with a syntax error on the old side': [{ 'src/a.ts': `${A}/* old\n` }, t => commitFile(t.ws, 'src/a.ts', `${A}/* new */\n`)],
     'a .ts file with a NUL byte on one side': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', `// new\0\n${A}`)],
     'an empty diff (an empty commit)': [{}, t => sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty')],
   };
