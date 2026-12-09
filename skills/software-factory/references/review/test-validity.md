@@ -37,6 +37,21 @@ Use the `test-validity-review` checklist. For a PR-scoped review, prioritise:
 - `any` or broad casts in fixtures and mocks that hide invalid data
 - Test names that do not describe the behaviour
 
+**Assertion rules from the ticket.** This applies to each acceptance criterion of the ticket's `## Acceptance criteria` section and each decision of the ticket's "Decisions the user already made" section that sets a rule a test assertion must meet. It also applies to each test the slice adds or changes that such a rule governs.
+
+For each such rule, name the goal it serves. Use the goal the criterion or decision states. When it names only a mechanism, take a goal from the ticket's what to build, its other acceptance criteria or its decisions, and say in the finding where you took the goal from.
+
+Then check whether each governed test still passes for an input or code change that meets the rule's mechanism and breaks its goal. Example (run issue-849): the mechanism "the regex starts with ^ and ends with $" serves the goal "no text can slip between the fixed parts of the pinned wording". The regex /^foo.*: failed$/ meets that mechanism and still lets text in.
+
+Severity comes from this paragraph, not from the "## Severity mapping" table, which maps the severities of the `test-validity-review` skill:
+
+- A governed test that misses a goal the criterion or decision states is `high`, under the requirements-gap rule of `agents/factory-reviewer.md` (the paragraph that starts "A finding that shows the code does not do what an acceptance criterion or a recorded decision names").
+- A governed test that meets a criterion or decision that names only a mechanism, while an input or change that meets the mechanism and breaks the goal still passes, is an `observation` with category `missing-test`. Its `problem` names the criterion or decision, says it names only a mechanism, and names the goal and that input or change.
+
+This rule does not report missing coverage for new logic or tautological tests. Both stay with the testing reviewer, as the "## DO NOT flag" bullets say. It reports only tests that can fail, but not for an input or change the rule's goal targets. It is a static check like the rest of this review (step 6 of "## Your role"). Steps 1 and 3 of "## Your role" stay as they are: an empty `findings` list when the `test-validity-review` skill is not installed, or when no test-surface file changed.
+
+It does not cover acceptance criteria about prose (those are checked by reading the diff, as `agents/factory-reviewer.md` says), production-code checks under `src/`, or the accepted examples of a prose rule the slice adds.
+
 ## DO NOT flag
 
 - Missing coverage for new logic (the testing reviewer handles that)
