@@ -262,7 +262,7 @@ describe('runFirstCheck comment-only mode: a start that throws', () => {
 
 describe('factory_checks comment-only mode: a slice that is not comment-only runs the whole command and never the entry', () => {
   const A = 'export const a = 1;\n';
-  const cases: Record<string, [Record<string, string>, (t: Fixture) => void]> = {
+  const cases: Record<string, [Record<string, string | Buffer>, (t: Fixture) => void]> = {
     'a .ts change that alters code': [{ 'src/a.ts': "export const a = 'a';\n" }, t => commitFile(t.ws, 'src/a.ts', "export const a = 'b';\n")],
     'an added .ts file': [{}, t => commitFile(t.ws, 'src/b.ts', '// note\nexport const b = 1;\n')],
     'a deleted .ts file': [
