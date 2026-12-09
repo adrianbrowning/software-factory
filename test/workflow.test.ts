@@ -1837,21 +1837,19 @@ describe('intake next action', () => {
 });
 
 describe('nextAction in implementer phases', () => {
-  const reportAssertions = (text: string) => {
-    assert.match(text, /read its report file \(reports\/01\.md/);
-    assert.match(text, /stop report in its Open list.*then call factory_checks/);
-  };
+  const implementClause = ', then read its report file (reports/01.md in the run directory) and handle any stop report or shared-helper question in its Open list (skill://software-factory section 4 step 2), then call factory_checks.';
+  const fixClause = ', then read its report file (reports/01.md in the run directory) and handle any stop report in its Open list, then call factory_checks.';
 
-  it('implement: names the report file and says to handle a stop report before factory_checks', async () => {
+  it('implement: names the report file and says to handle a stop report or shared-helper question before factory_checks', async () => {
     using ws = workspace();
     await newRun(ws, [slice('Feature')]);
     await step(ws, run => nextSlice(ws, run));
     const text = nextAction(readRun(ws, 'demo'));
     assert.match(text, /^Spawn factory-implementer for slice 01/);
-    reportAssertions(text);
+    assert.ok(text.endsWith(implementClause), text);
   });
 
-  it('fix: says the same together with the fix file', async () => {
+  it('fix: keeps the stop-report clause with the fix file and names no shared-helper question', async () => {
     using ws = workspace();
     await newRun(ws, [slice('Feature')]);
     await step(ws, run => nextSlice(ws, run));
@@ -1864,7 +1862,8 @@ describe('nextAction in implementer phases', () => {
     const text = nextAction(run);
     assert.equal(run.slices[0]!.phase, 'fix');
     assert.ok(text.includes(fixPath));
-    reportAssertions(text);
+    assert.ok(text.endsWith(fixClause), text);
+    assert.ok(!text.includes('shared-helper'), text);
   });
 });
 
