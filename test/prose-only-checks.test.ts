@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
+import { runFirstCheck } from '../src/check-rerun.ts';
+import type { CommandResult } from '../src/exec.ts';
+import { runChecks } from '../src/review.ts';
+import { readRun } from '../src/run.ts';
+import { nextSlice } from '../src/workflow.ts';
+import { commit, newRun, quietHost, sh, slice, step, workspace } from './helpers.ts';
+
+const CHECK = 'sh .git/check.sh one';
+const SECOND = 'sh .git/check.sh two';
+const ENTRY = 'sh .git/prose.sh';
+const FALLBACK_SUFFIX = ' \\(after a failed prose-only run\\)';
+const PASSED = (command: string, suffix: string) => new RegExp(`^${command.replaceAll('.', '\\.')}: passed in \\d+ms${suffix}$`);
+const BY_ENTRY = ` on a prose-only slice by its proseOnlyChecks command: ${ENTRY.replaceAll('.', '\\.')}`;
+
+type Setup = {
+  checks?: string[];
+  proseOnly?: Record<string, string>;
+  base?: string[];
+  checkExit?: number;
+  proseExit?: number;
+  proseSleep?: number;
+  proseStderr?: string;
+  timeoutMs?: number;
+};
+
+/** A workspace whose check scripts record every run, with a started slice that has no commit yet. */
+async function setup(options: Setup = {}) {
+  const { checks = [CHECK], proseOnly = { [CHECK]: ENTRY }, base = [], checkExit = 0, proseExit = 0, proseSleep = 0, proseStderr, timeoutMs } = options;
+  const ws = workspace({ checks, proseOnlyChecks: proseOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
+  const gitFile = (name: string) => join(ws.root, '.git', name);
+  writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
+  writeFileSync(gitFile('prose.sh'), `echo P >> .git/prose-runs\n${proseStderr === undefined ? '' : `echo '${proseStderr}' >&2\n`}sleep ${proseSleep}\nexit ${proseExit}\n`);
+  for (const file of base) commitFile(ws, file);
+  await newRun(ws, [slice('Feature')]);
+  await step(ws, run => nextSlice(ws, run));
+  const lines = (name: string) => (existsSync(gitFile(name)) ? readFileSync(gitFile(name), 'utf8').split('\n').filter(Boolean) : []);
+  return { ws, checkRuns: () => lines('check-runs'), proseRuns: () => lines('prose-runs').length };
+}
+
+function commitFile(ws: { root: string }, file: string) {
+  mkdirSync(dirname(join(ws.root, file)), { recursive: true });
+  commit(ws as Parameters<typeof commit>[0], file);
+}
+
+/** Asserts that the run used the whole command only: the entry never ran, and today's single-run summary line. */
+async function assertWholeCommandOnly(t: Awaited<ReturnType<typeof setup>>) {
+  const result = await step(t.ws, run => runChecks(t.ws, run));
+  assert.ok(result.passed);
+  assert.equal(t.proseRuns(), 0);
+  assert.deepEqual(t.checkRuns(), ['one']);
+  assert.match(result.summary.join('\n'), PASSED(CHECK, ''));
+  return result;
+}
+
+describe('factory_checks prose-only mode: the proseOnlyChecks command decides', () => {
+  it('runs the entry once, never the whole command, matches the key after trimming, and reports the pinned summary', async () => {
+    const t = await setup({ proseOnly: { [`  ${CHECK}  `]: ENTRY } });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), []);
+    assert.equal(result.hint, '');
+    assert.equal(result.summary.length, 1);
+    assert.match(result.summary[0] ?? '', PASSED(CHECK, BY_ENTRY));
+    const event = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass');
+    assert.match(event?.detail ?? '', PASSED(CHECK, BY_ENTRY));
+  });
+
+  it('accepts README.md together with AGENTS.md, and a second check without an entry runs its whole command', async () => {
+    const t = await setup({ checks: [CHECK, SECOND] });
+    using ws = t.ws;
+    commitFile(ws, 'README.md');
+    commitFile(ws, 'AGENTS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['two']);
+    assert.match(result.summary[0] ?? '', PASSED(CHECK, BY_ENTRY));
+    assert.match(result.summary[1] ?? '', PASSED(SECOND, ''));
+    assert.equal(result.hint, '');
+  });
+
+  it('does not refuse a passing entry run whose stderr holds a command-not-found line', async () => {
+    const t = await setup({ proseStderr: 'sh: foo: command not found' });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), []);
+    assert.match(result.summary.join('\n'), PASSED(CHECK, BY_ENTRY));
+  });
+});
+
+describe('factory_checks prose-only mode: an entry run that does not pass falls back to the whole command', () => {
+  it('runs the whole command after a failed entry run, which decides the check', async () => {
+    const t = await setup({ proseExit: 1 });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.ok(!('fixPath' in result) || result.fixPath === undefined);
+    assert.match(result.summary.join('\n'), PASSED(CHECK, FALLBACK_SUFFIX));
+  });
+
+  it('fails the check through today\'s flow when the whole command also fails', async () => {
+    const t = await setup({ proseExit: 1, checkExit: 1 });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one', 'one']);
+    assert.ok(result.fixPath);
+    assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+    assert.match(result.summary.join('\n'), new RegExp(`^sh \\.git/check\\.sh one: failed \\(exit 1\\) in \\d+ms on rerun \\(first failed \\(exit 1\\) in \\d+ms\\)${FALLBACK_SUFFIX}$`));
+  });
+
+  it('runs the whole command after an entry run that times out', async () => {
+    using _quiet = quietHost();
+    const t = await setup({ proseSleep: 5, timeoutMs: 1_000 });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.match(result.summary.join('\n'), PASSED(CHECK, FALLBACK_SUFFIX));
+  });
+});
+
+describe('factory_checks prose-only mode: a slice that is not prose-only runs the whole command and never the entry', () => {
+  it('when the slice changes only docs/guide.md', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'docs/guide.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice changes README.md together with src/a.ts', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'README.md');
+    commitFile(t.ws, 'src/a.ts');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  // CHANGELOG, not README: README.MD would collide with the committed README.md on a case-insensitive file system.
+  it('when the slice changes only a file whose extension is .MD', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'CHANGELOG.MD');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice changes only notes.markdown', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'notes.markdown');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice changes only test_notes.md', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'test_notes.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice changes only a.test.md', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'a.test.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  for (const name of ['test_notes.md', 'a.test.md']) {
+    it(`when the slice changes README.md together with ${name}`, async () => {
+      const t = await setup();
+      commitFile(t.ws, 'README.md');
+      commitFile(t.ws, name);
+      using _ws = t.ws;
+      await assertWholeCommandOnly(t);
+    });
+  }
+
+  it('when the slice changes a root .md file whose name starts with a dash', async () => {
+    const t = await setup();
+    writeFileSync(join(t.ws.root, '-x.md'), 'x\n');
+    sh(t.ws.root, 'add', '--', '-x.md');
+    sh(t.ws.root, 'commit', '-qm', 'dash md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice deletes a committed root OLD.md', async () => {
+    const t = await setup({ base: ['OLD.md'] });
+    sh(t.ws.root, 'rm', '-q', 'OLD.md');
+    sh(t.ws.root, 'commit', '-qm', 'remove OLD.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when proseOnlyChecks is unset', async () => {
+    const t = await setup({ proseOnly: {} });
+    commitFile(t.ws, 'CODING_STANDARDS.md');
+    using _ws = t.ws;
+    assert.equal((await assertWholeCommandOnly(t)).hint, '');
+  });
+});
+
+describe('runFirstCheck prose-only mode: a start that throws', () => {
+  const passed = { clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode: 0, loadEnd: 0, lastStream: undefined, loadStart: 0, stderr: '', stdout: '', timedOut: false } satisfies CommandResult;
+
+  it('discards an entry start that throws, and the whole command decides', async () => {
+    using ws = workspace({ proseOnlyChecks: { [CHECK]: ENTRY } });
+    const commands: string[] = [];
+    const shell = async (command: string) => {
+      commands.push(command);
+      if (commands.length === 1) throw new Error('E2BIG');
+      return passed;
+    };
+    const entry = await runFirstCheck(ws, CHECK, undefined, {}, undefined, shell, true);
+    assert.deepEqual(commands, [ENTRY, CHECK]);
+    assert.deepEqual(entry, { command: CHECK, result: passed, proseOnly: { command: ENTRY, passed: false } });
+  });
+});

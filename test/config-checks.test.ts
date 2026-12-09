@@ -50,3 +50,22 @@ describe('parseConfig testOnlyFiles', () => {
     assert.throws(() => parseConfig({ testOnlyFiles: { 'pnpm run test': 'pnpm exec vitest run' } }), /testOnlyFiles[\s\S]*pnpm run test/);
   });
 });
+
+describe('parseConfig proseOnlyChecks', () => {
+  it('accepts commands and returns them unchanged', () => {
+    const config = parseConfig({ proseOnlyChecks: { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' } });
+    assert.deepEqual(config.proseOnlyChecks, { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' });
+  });
+
+  it('defaults to no entries', () => {
+    assert.deepEqual(parseConfig({}).proseOnlyChecks, {});
+  });
+
+  for (const value of ['', '   ']) {
+    it(`rejects the blank value ${JSON.stringify(value)} with the issue message at the key's path`, () => {
+      assert.throws(() => parseConfig({ proseOnlyChecks: { 'pnpm run test': value } }), {
+        message: '.omp/factory.json: ✖ proseOnlyChecks "pnpm run test" must not be blank\n  → at proseOnlyChecks["pnpm run test"]',
+      });
+    });
+  }
+});

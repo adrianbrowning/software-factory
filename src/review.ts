@@ -7,7 +7,7 @@ import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
-import { changedTestFiles, changesOnlyTestPaths, describeCheck, describeHost, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
+import { changedTestFiles, changesOnlyTestPaths, describeCheck, describeHost, isProseOnlySlice, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
@@ -200,17 +200,19 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const testFiles = await changedTestFiles(ws.root, slice.parentBranch);
   // The hint also covers a slice of test paths with a test file that changedTestFiles rejects (a helper under test/ next to a test file, a deleted test file, a path starting with `-`), where no template runs.
   const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
+  // A prose-only slice (every changed path is a root-level .md file) runs a check's `proseOnlyChecks` command first; the diff is read only when that key is set.
+  const proseSlice = testFiles === undefined && Object.keys(ws.config.proseOnlyChecks).length > 0 && await isProseOnlySlice(ws.root, slice.parentBranch);
   for (const command of run.checks) {
     signal?.throwIfAborted();
-    results.push(await runFirstCheck(ws, command, testFiles, env, signal));
+    results.push(await runFirstCheck(ws, command, testFiles, env, signal, undefined, proseSlice));
   }
   signal?.throwIfAborted();
   // A shell that cannot find a command exits 127 and prints `sh: <cmd>: command not found` (dash: `sh: 1: <cmd>: not
   // found`). A wrapper such as a package manager can print the shell's line and exit with another code. Either way a
   // command is missing from the environment (PATH, or an uninstalled dependency), which a code fix cannot change.
-  // A test-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
+  // A test-only or prose-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
   const missing = results.filter(
-    ({ result, testOnly }) => testOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
+    ({ proseOnly, result, testOnly }) => testOnly?.passed !== true && proseOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
   );
   if (missing.length > 0) {
     const listed = missing.map(({ command, result }) => `- ${command}:\n${evidence(result.stderr, 500)}`).join('\n');
