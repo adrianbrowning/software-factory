@@ -11,7 +11,7 @@ const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const MAX_LINES = 1000;
 const TESTS = fileURLToPath(new URL('./', import.meta.url));
 const TICKET_DECISION = /decisions? \d+/i;
-type Comment = { line: number; text: string };
+type Comment = { line: number; pos: number; text: string };
 
 /** The content of every listed path under `root` that exists, whatever its extension; binary files are decoded too, so an ASCII phrase in them is still found. */
 function contentsOfFiles(root: string, paths: string[]): Map<string, string> {
@@ -30,7 +30,7 @@ export function commentsOf(source: string): Comment[] {
   const found = new Map<number, Comment>();
   const add = (ranges: ts.CommentRange[] | undefined) => {
     for (const range of ranges ?? []) {
-      found.set(range.pos, { line: file.getLineAndCharacterOfPosition(range.pos).line + 1, text: source.slice(range.pos, range.end) });
+      found.set(range.pos, { line: file.getLineAndCharacterOfPosition(range.pos).line + 1, pos: range.pos, text: source.slice(range.pos, range.end) });
     }
   };
   const visit = (node: ts.Node) => {
@@ -136,6 +136,58 @@ export function bareMkdtemps(file: string, source: string) {
 /** The bareMkdtemps messages for each {name, source} file whose name ends in `.test.ts`, prefixed `test/<name>`. */
 export function bareMkdtempsOf(files: { name: string; source: string }[]) {
   return files.filter(file => file.name.endsWith('.test.ts')).flatMap(file => bareMkdtemps(`test/${file.name}`, file.source));
+}
+
+const EXPECT_ERROR_LINE = /^\/\/\/?\s*@ts-expect-error/;
+const EXPECT_ERROR_BLOCK = /^\/\*+\s*@ts-expect-error/;
+
+/**
+ * The `@ts-expect-error` directives of each file whose name ends in `.test.ts`, and a problem for each one that is outside every
+ * `it(...)` or `test(...)` callback or has no positive control in the innermost one. A directive is a `//` or block comment, found
+ * by the TypeScript scanner, that starts with `@ts-expect-error`; text in a string or template literal never is one. The test is
+ * the innermost call of the plain identifier `it` or `test` (not `it.only`) with a function argument whose body holds the directive.
+ * Its control is a variable declaration with a type annotation inside that callback, at any depth, whose statement does not start
+ * on the line after a directive. `found` holds `test/<name>:<line>` per directive, `problems` one message per failing directive.
+ */
+export function expectErrorControlsOf(files: { name: string; source: string }[]) {
+  const found: string[] = [];
+  const problems: string[] = [];
+  for (const file of files.filter(f => f.name.endsWith('.test.ts'))) {
+    const sf = ts.createSourceFile('x.ts', file.source, ts.ScriptTarget.Latest, true);
+    const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+    const directives = commentsOf(file.source).filter(comment => (comment.text.startsWith('/*') ? EXPECT_ERROR_BLOCK : EXPECT_ERROR_LINE).test(comment.text));
+    const afterDirective = new Set(directives.map(directive => directive.line + 1));
+    const bodies: ts.Node[] = [];
+    const collect = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === 'it' || node.expression.text === 'test')) {
+        for (const arg of node.arguments) if (ts.isFunctionExpression(arg) || ts.isArrowFunction(arg)) bodies.push(arg.body);
+      }
+      ts.forEachChild(node, collect);
+    };
+    collect(sf);
+    const hasControl = (body: ts.Node) => {
+      let control = false;
+      const visit = (node: ts.Node) => {
+        if (ts.isVariableDeclaration(node) && node.type) {
+          const list = node.parent;
+          const statement = ts.isVariableDeclarationList(list) && ts.isVariableStatement(list.parent) ? list.parent : list;
+          if (!afterDirective.has(lineOf(statement.getStart(sf)))) control = true;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(body);
+      return control;
+    };
+    for (const directive of directives) {
+      const where = `test/${file.name}:${directive.line}`;
+      found.push(where);
+      const owners = bodies.filter(body => body.getStart(sf) <= directive.pos && directive.pos < body.end);
+      const owner = owners.reduce<ts.Node | undefined>((inner, body) => (inner === undefined || body.getStart(sf) > inner.getStart(sf) ? body : inner), undefined);
+      if (owner === undefined) problems.push(`${where}: @ts-expect-error is outside an it() or test() callback, so it has no test to hold its positive control`);
+      else if (!hasControl(owner)) problems.push(`${where}: @ts-expect-error has no positive control in its test; add the same value typed with no directive (Negative type tests in CODING_STANDARDS.md)`);
+    }
+  }
+  return { found, problems };
 }
 
 const MODULE_MOCK_FIX = 'extract a pure builder from src/ and test it instead of mocking a module';
@@ -780,6 +832,86 @@ describe('reading every listed file for the test-scope check, binary files inclu
   });
 });
 
+describe('expectErrorControlsOf', () => {
+  const noControl = (line: number, file = 'a.test.ts') =>
+    `test/${file}:${line}: @ts-expect-error has no positive control in its test; add the same value typed with no directive (Negative type tests in CODING_STANDARDS.md)`;
+  const outside = (line: number, file = 'a.test.ts') =>
+    `test/${file}:${line}: @ts-expect-error is outside an it() or test() callback, so it has no test to hold its positive control`;
+  const scan = (source: string, name = 'a.test.ts') => expectErrorControlsOf([{ name, source }]);
+  const lines = (...parts: string[]) => parts.join('\n');
+  const directive = '// @ts-expect-error';
+
+  it('accepts a directive whose it callback holds a typed control declaration', () => {
+    const source = lines("it('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [] });
+  });
+
+  it('reports a directive whose only typed declaration is the one on the line after it', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+
+  it('reports a directive whose control sits in a sibling it callback', () => {
+    const source = lines("it('a', () => {", '  const control: T = ok;', '});', "it('b', () => {", `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:5'], problems: [noControl(5)] });
+  });
+
+  it('reports a directive whose control declaration has no type annotation', () => {
+    const source = lines("it('x', () => {", '  const control = ok;', `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [noControl(3)] });
+  });
+
+  it('accepts a directive in a test callback with a typed control', () => {
+    const source = lines("test('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [] });
+  });
+
+  it('reports each of two directives in one callback with no undirected typed declaration', () => {
+    const source = lines("it('x', () => {", `  ${directive} one`, '  const a: T = wrong;', `  ${directive} two`, '  const b: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2', 'test/a.test.ts:4'], problems: [noControl(2), noControl(4)] });
+  });
+
+  it('reports a directive outside every it or test callback', () => {
+    const source = lines("describe('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [outside(2)] });
+  });
+
+  it('finds a block comment directive and one with no space after the slashes', () => {
+    const source = lines("it('x', () => {", '  const control: T = ok;', '  /* @ts-expect-error */', '  bad();', '  //@ts-expect-error', '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3', 'test/a.test.ts:5'], problems: [] });
+  });
+
+  it('ignores directive text in string and template literals and in a comment that only mentions it', () => {
+    const source = lines(
+      "it('x', () => {",
+      "  const s = '  // @ts-expect-error wrong type';",
+      '  const t = `',
+      '// @ts-expect-error in a template',
+      '`;',
+      '  // see @ts-expect-error below',
+      '});',
+    );
+    assert.deepEqual(scan(source), { found: [], problems: [] });
+  });
+
+  it('skips a file whose name does not end in .test.ts', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source, 'helpers.ts'), { found: [], problems: [] });
+  });
+
+  it('treats an it.only callback as no test, so its directive is outside every callback', () => {
+    const source = lines("it.only('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [outside(3)] });
+  });
+
+  it('counts a typed declaration at any depth of the callback, and a satisfies expression as no control', () => {
+    const deep = lines("it('x', () => {", '  if (cond) {', '    const control: T = ok;', '  }', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(deep), { found: ['test/a.test.ts:5'], problems: [] });
+    const satisfied = lines("it('x', () => {", '  const control = ok satisfies T;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(satisfied), { found: ['test/a.test.ts:3'], problems: [noControl(3)] });
+  });
+});
+
 describe('structure of test/', () => {
   it('has every *.test.ts file load git-env-guard.ts, directly or through helpers.ts', () => {
     assert.deepEqual(guardImportProblems(testFiles), []);
@@ -799,6 +931,13 @@ describe('structure of test/', () => {
 
   it('has no bare mkdtempSync without an allow-bare-mkdtemp marker', () => {
     assert.deepEqual(bareMkdtempsOf(testFiles), []);
+  });
+
+  it('has a positive control in the test of each @ts-expect-error directive', () => {
+    const { found, problems } = expectErrorControlsOf(testFiles);
+    assert.deepEqual(problems, []);
+    assert.ok(found.find(entry => entry.startsWith('test/review-record.test.ts:')), `no directive found in test/review-record.test.ts: ${found.join(', ')}`);
+    assert.deepEqual(found.filter(entry => entry.startsWith('test/comment-only.test.ts:')), []);
   });
 
   it('has no mock.module call', () => {
