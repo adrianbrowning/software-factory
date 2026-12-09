@@ -21,11 +21,13 @@ The implementer test-scope wording (the implementer runs only the typecheck, the
 
 Writing or reviewing omp event hooks, or tests that share module state: follow CODING_STANDARDS.md.
 
+A change to a `factory_*` tool reply or to documented behavior also updates `skills/software-factory/SKILL.md`, and the README section when the README describes that command or behavior, in the same slice.
+
+## Running tests
+
 Prove hook or child-session behavior with a real omp run, see docs/smoke-testing.md.
 
 When a change touches a file under .github/workflows/, run locally, in the order the workflow lists them, each `run:` command the change adds or changes that this machine can run. A local act run of the CI `check` job (`act pull_request -j check -P ubuntu-latest=catthehacker/ubuntu:act-latest --container-architecture linux/amd64`) fails at the actions/setup-node step with exit 127 (`node` not found in $PATH), so act does not prove the job. The GitHub Actions run on the PR is the first full proof of the job. Name the steps only that run proves: in the implementer report's Open list in a factory run, else in the PR body. Once the PR is open, `gh pr checks <pr> --watch` waits for that run.
-
-A change to a `factory_*` tool reply or to documented behavior also updates `skills/software-factory/SKILL.md`, and the README section when the README describes that command or behavior, in the same slice.
 
 Tests run on node:test, not vitest; run one test file with `sh scripts/test.sh <file>` or `pnpm run test <file>`. A raw `node --test` run of a test file fails at once unless `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` are already set, because the test files check those two variables, which the git-env preload sets.
 
