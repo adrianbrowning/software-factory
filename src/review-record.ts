@@ -140,10 +140,10 @@ export function targetingAfter(review: { id: string; sha: string }, domains: rea
 }
 
 const SIBLING_COMMENT_NOTE =
-  '\n- Sibling comments: search src/, README.md, agents/ and skills/ for key words of the fact the comment states and fix in this round every other comment the diff makes false for that fact, not only the one at this location.';
+  "\n- Sibling comments: search the repository's source files, its README, and any agent and skill prompt files for key words of the fact the comment states and fix in this round every other comment the diff makes false for that fact, not only the one at this location.";
 
 const DOCUMENTED_BEHAVIOR_NOTE =
-  '\n- Documented behavior: if the fix changes behavior that prose states, search src/, README.md, agents/ and skills/ for key words of that behavior and fix in this round every doc comment and README, agent or skill statement the fix makes false, not only the code.';
+  "\n- Documented behavior: if the fix changes behavior that prose states, search the repository's source files, its README, and any agent and skill prompt files for key words of that behavior and fix in this round every doc comment and README, agent or skill statement the fix makes false, not only the code.";
 
 /**
  * A finding as a fix record in `group`: its id and summary `[severity] <location>: title` as the fix item, and its location-free `title`. The section of a

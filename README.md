@@ -682,11 +682,12 @@ findings by id,
 and factory-assigned ids for a bug (`bug-f<N>`, or `bug-f<N>-<n>` for a bug added to a red review's fix file), a reopen
 reason (`reopen-f<N>`), a failed check (`check-f<N>-<k>`),
 and a working tree the checks changed (`tree-f<N>`). The section of a comments-domain finding ends with a
-sibling-comment note: search `src/`, `README.md`, `agents/` and `skills/` for key words of the fact the comment states
-and fix every other comment the diff makes false for it in the same round. The section of a bug-domain finding ends with
-a documented-behavior note: if the fix changes behavior that prose states, search `src/`, `README.md`, `agents/` and
-`skills/` for key words of the changed behavior and fix every doc comment and README, agent or skill statement the fix
-makes false in the same round. The review data file lists the ticket, then a `## LATER SLICES`
+sibling-comment note: search the repository's source files, its README, and any agent and skill prompt files for key
+words of the fact the comment states and fix every other comment the diff makes false for it in the same round. The
+section of a bug-domain finding ends with a documented-behavior note: if the fix changes behavior that prose states,
+search the repository's source files, its README, and any agent and skill prompt files for key words of the changed
+behavior and fix every doc comment and README, agent or skill statement the fix makes false in the same round.
+The review data file lists the ticket, then a `## LATER SLICES`
 section with each not-done slice stacked after the reviewed one, in stack order (id, title, what to build, acceptance
 criteria), or says none follows; reviewers and the validator do not count work a later slice lists as a gap in this
 slice, except a Paired docs finding. Then come each check's result and duration on the reviewed commit, a
