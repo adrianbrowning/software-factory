@@ -571,7 +571,6 @@ describe('checks that time out on an idle host', () => {
   });
 });
 
-// Date.now and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suite above.
 // setTimeout is mocked process-wide, so these tests run alone, outside the concurrent suites.
 describe('holdTimeouts armed() limit', () => {
   it('rejects with a message when no timeout of the held delay is armed within the limit', async () => {
@@ -596,6 +595,7 @@ describe('holdTimeouts armed() limit', () => {
   });
 });
 
+// Date.now and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks and a host clock jump', () => {
   /**
    * Runs checks with a Date.now that moves 60 s ahead for each file in `jumps`, so a check command that creates a file
