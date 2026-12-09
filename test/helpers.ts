@@ -599,6 +599,8 @@ export async function waitUntil(ready: () => boolean, what: string, limitMs = 12
  * and reaped instead of outliving the test, and rethrows the wait's error.
  */
 export async function fireWhenReady(timeouts: TimeoutHolder, run: Promise<unknown>, ready: () => boolean, what: string) {
+  // Marks `run` handled at once, so a run that rejects before its timeout is armed cannot surface as an unhandled rejection; the caller still awaits `run` itself.
+  run.catch(() => {});
   const timeout = await timeouts.armed();
   try {
     await waitUntil(ready, what);
