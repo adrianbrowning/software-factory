@@ -53,6 +53,10 @@ type ToolDefinition<S extends z.ZodType, Scope> = {
 };
 
 const FLAGGED_UNION = '$flaggedUnion';
+/** JSON Schema keywords whose value is data, not a schema: the walk never reads a node under them. */
+const DATA_KEYWORDS = new Set(['const', 'default', 'enum', 'examples']);
+/** JSON Schema keywords whose value maps names to schemas, so its own keys are names, not keywords. */
+const NAME_MAPS = new Set(['$defs', 'definitions', 'dependentSchemas', 'patternProperties', 'properties']);
 
 /**
  * The JSON Schema of `schema` as a tool advertises it (the plain `z.toJSONSchema`), and one line per zod union with a custom `error` that this JSON Schema renders as anyOf or oneOf, in depth-first order.
@@ -70,14 +74,16 @@ function advertise(schema: z.ZodType) {
     },
   }) as Record<string, unknown>;
   const found = new Map<string, string>();
-  const walk = (markedNode: unknown, plainNode: unknown, pointer: string) => {
+  const walk = (markedNode: unknown, plainNode: unknown, pointer: string, names = false) => {
     if (typeof markedNode !== 'object' || markedNode === null || typeof plainNode !== 'object' || plainNode === null) return;
     const record = markedNode as Record<string, unknown>;
     const plain = plainNode as Record<string, unknown>;
-    const keyword = 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
+    const keyword = names ? undefined : 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
     if (record[FLAGGED_UNION] === true && keyword !== undefined) found.set(pointer, keyword);
     for (const [key, child] of Object.entries(record)) {
-      if (key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) {
+      // Under a name map a key is a property name, even one spelled like a keyword.
+      if (!names && DATA_KEYWORDS.has(key)) continue;
+      if (!names && key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) {
         // The mark keeps zod from folding an intersection into its union, so the marked tree can hold allOf where the plain node is folded. A member that holds the union stands for the plain node itself; any other member was folded into each branch of the plain union, at the same index.
         const members = child.filter((member): member is Record<string, unknown> => typeof member === 'object' && member !== null);
         const holdsUnion = (member: Record<string, unknown>) => Array.isArray(member.anyOf) || Array.isArray(member.oneOf);
@@ -86,7 +92,7 @@ function advertise(schema: z.ZodType) {
           if (holdsUnion(member) || !Array.isArray(branches)) walk(member, plain, pointer);
           else branches.forEach((branch, index) => walk(member, branch, `${pointer}/${keyword}/${index}`));
         }
-      } else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+      } else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, !names && NAME_MAPS.has(key));
     }
   };
   walk(marked, parameters, '');

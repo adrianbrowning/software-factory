@@ -119,6 +119,19 @@ describe('toolRegistrar refuses a zod union with a custom error rendered as anyO
     assert.deepEqual(registered, []);
   });
 
+  it('refuses a flagged union whose default value holds the marker keys, naming only the union node', () => {
+    const { pi, registered } = fakePi();
+    const looksFlagged = z.strictObject({ $flaggedUnion: z.boolean(), anyOf: z.array(z.string()) });
+    const union = z.union([looksFlagged, z.strictObject({ b: z.string() })], { error: () => 'x' });
+    const schema = z.strictObject({ p: union.default({ $flaggedUnion: true, anyOf: [] }) });
+    assert.deepEqual((z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>).p!.default, { $flaggedUnion: true, anyOf: [] });
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/p anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
   it('refuses a z.xor with a custom error as oneOf', () => {
     const { pi, registered } = fakePi();
     const schema = z.strictObject({ p: z.xor(branches(), { error: () => 'x' }) });
@@ -235,6 +248,36 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
     assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
     const p = (registered[0]!.parameters.properties as Record<string, Record<string, unknown>>).p!;
     assert.equal(p.pattern, '^a');
+  });
+
+  it('registers a union-free default whose value holds the marker and anyOf keys', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({
+      p: z.object({ $flaggedUnion: z.boolean(), anyOf: z.array(z.string()) }).default({ $flaggedUnion: true, anyOf: [] }),
+    });
+    toolRegistrar(pi).tool(definition('factory_x', schema));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
+  it('registers a union-free property whose examples value holds the marker and anyOf keys', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({
+      p: z.object({ $flaggedUnion: z.boolean(), anyOf: z.array(z.string()) }).meta({ examples: [{ $flaggedUnion: true, anyOf: [] }] }),
+    });
+    const rendered = (z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>).p!;
+    assert.deepEqual(rendered.examples, [{ $flaggedUnion: true, anyOf: [] }]);
+    toolRegistrar(pi).tool(definition('factory_x', schema));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
+  it('refuses a flagged union in a property named like a data keyword', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ default: flaggedUnion(), enum: flaggedUnion() });
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/default anyOf\n  /properties/enum anyOf`,
+    );
+    assert.deepEqual(registered, []);
   });
 
   it('registers permissive objects with no union', () => {
