@@ -69,6 +69,35 @@ describe('run mode', () => {
   });
 });
 
+describe('factory_start reply names the run mode', () => {
+  const text = (reply: string) => (JSON.parse(reply) as { content: { text: string }[] }).content[0]!.text;
+
+  it('names headless on the resume reply of a /factory headless run, and its Next line asks the user nothing', async () => {
+    using repo = tempRepo('factory-headless-resume-mode-', CHECKS_OK);
+    await session(repo.root).command('headless ticket.md');
+
+    resetModuleState();
+    const again = session(repo.root);
+    const resumed = text(await again.call('factory_start', { resume: 'ticket' }));
+    assert.match(resumed, /Run "ticket" is intake\. Mode: headless\. Checks: test -f ok\./);
+    const next = resumed.split('\n').find(line => line.startsWith('Next: ')) ?? '';
+    assert.match(next, /Ask the user no questions/);
+    assert.doesNotMatch(next, /Clarify the issue with the user/);
+  });
+
+  it('names interactive on the reply of a new interactive run and on its resume, never headless', async () => {
+    using repo = tempRepo('factory-interactive-mode-', CHECKS_OK);
+    const { call } = session(repo.root);
+    const created = text(await call('factory_start', { feature: 'demo', source: SOURCE }));
+    assert.match(created, /Run "demo" is intake\. Mode: interactive\. Checks: /);
+
+    resetModuleState();
+    const resumed = text(await session(repo.root).call('factory_start', { resume: 'demo' }));
+    assert.match(resumed, /Mode: interactive\./);
+    assert.doesNotMatch(resumed, /Mode: headless\./);
+  });
+});
+
 describe('/factory headless', () => {
   it('starts a run with mode headless through the same start path, then sends a turn that continues it', async () => {
     using repo = tempRepo('factory-headless-cmd-', CHECKS_OK);
