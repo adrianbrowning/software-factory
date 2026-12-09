@@ -472,7 +472,7 @@ describe('implementer sessions', () => {
         `Nothing stored. Slice 01 has test seams (cli) and a noTestReason, so its new pinning tests are committed before the production change, but these test-only commits come after the production commit ${production}:\n${tests.join('\n')}\nReorder these commits, which no stored report lists, so each test-only commit comes before the first production commit and its tests are seen green on the old code, or fold a test-only commit whose tests need the refactored code into the commit that changes that code, then submit again.`;
       const start = (root: string, extra: Record<string, unknown> = {}) => startedRun(root, 'true', { noTestReason: 'behavior stays the same', ...extra });
 
-      it('refuses a test-only commit after a production commit with the exact text, writes no report file, and stores after each remedy it names', async () => {
+      it('refuses a test-only commit after a production commit with the exact text, writes no report file, and stores after the reorder remedy it names', async () => {
         using repo = emptyRepo();
         const { call, implementer } = await start(repo.root);
         const parent = head(repo.root);
@@ -484,7 +484,7 @@ describe('implementer sessions', () => {
         const pinB = short(repo.root);
         assert.equal(await message(call, unseen, implementer), refusal([pinA, pinB], production));
         assert.equal(existsSync(file(repo.root)), false);
-        // Remedy 1: reorder so each test-only commit comes before the production commit.
+        // Reorder remedy: the test-only commits go before the production commit.
         git(repo.root, 'reset', '-q', '--hard', parent);
         commitFile(repo.root, 'test/a.test.ts', 'pin a');
         commitFile(repo.root, 'test/b.test.ts', 'pin b');
@@ -613,12 +613,14 @@ describe('implementer sessions', () => {
         const { call, implementer } = await start(repo.root);
         commitFile(repo.root, 'test/a.test.ts');
         commitFile(repo.root, 'src/a.ts');
-        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [{ behavior: 'b1', seenRed: false, test: 't' }] }, implementer), /Stored the report/);
         commitFile(repo.root, 'test/b.test.ts', 'pin b');
-        const reply = await call('factory_implementer_report', unseen, implementer);
+        const reply = await call('factory_implementer_report', { ...unseen, behaviors: [{ behavior: 'b2', seenRed: false, test: 't' }] }, implementer);
         assert.match(reply, /Replaced the stored report/);
         assert.doesNotMatch(reply, /order|reorder|production/i);
-        assert.match(readFileSync(file(repo.root), 'utf8'), /Behaviors:/);
+        const stored = readFileSync(file(repo.root), 'utf8');
+        assert.match(stored, /→ b2 /);
+        assert.doesNotMatch(stored, /→ b1 /);
       });
 
       it('does not refuse a fix-mode report', async () => {
