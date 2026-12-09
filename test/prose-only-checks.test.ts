@@ -33,7 +33,8 @@ async function setup(options: Setup = {}) {
   const ws = workspace({ checks, proseOnlyChecks: proseOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
   writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
-  writeFileSync(gitFile('prose.sh'), `echo P >> .git/prose-runs\necho "$*" >> .git/prose-args\n${proseStderr === undefined ? '' : `echo '${proseStderr}' >&2\n`}sleep ${proseSleep}\nexit ${proseExit}\n`);
+  const sleep = proseSleep > 0 ? `trap 'exit 0' TERM\nsleep ${proseSleep} &\nwait\n` : '';
+  writeFileSync(gitFile('prose.sh'), `echo P >> .git/prose-runs\necho "$*" >> .git/prose-args\n${proseStderr === undefined ? '' : `echo '${proseStderr}' >&2\n`}${sleep}exit ${proseExit}\n`);
   for (const file of base) commitFile(ws, file);
   await newRun(ws, [slice('Feature')]);
   await step(ws, run => nextSlice(ws, run));
