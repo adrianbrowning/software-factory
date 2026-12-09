@@ -1481,6 +1481,21 @@ describe('exitSuffixProblems', () => {
     assert.deepEqual(exitSuffixProblems(text), []);
   });
 
+  it('requires the exact heading: a longer `## Running checks extra` heading is not the section', () => {
+    const text = ['## Running checks extra', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notFound);
+  });
+
+  it('uses the first `## Running checks` heading: a suffix only under a duplicate later heading is not held', () => {
+    const text = ['## Running checks', 'Run the checks.', '## Final report', 'y', '## Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('ends the section only at a `## ` line: a `### ` sub-heading does not end it', () => {
+    const text = ['## Running checks', 'Intro.', '### Details', `Append \`${SUFFIX}\`.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
   it('holds for the git-tracked agents/factory-implementer.md', () => {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const tracked = contentsOfFiles(root, ['agents/factory-implementer.md']);
