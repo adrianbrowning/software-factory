@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { beforeEach, describe, it } from 'node:test';
 import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
-import { forgetRun, readRun, runDir, saveRun, statePath } from '../src/run.ts';
+import { forgetRun, readRun, runDir, saveRun, statePath, withRun } from '../src/run.ts';
 import { loadSource } from '../src/gates.ts';
 import { fetchGithubIssue, githubSource, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
 import { resetModuleState } from '../src/index.ts';
@@ -122,6 +122,23 @@ describe('the mode sentence stays out of the other texts', () => {
     const paused = await call('factory_status', {});
     assert.match(paused, /The run is paused\./);
     assert.doesNotMatch(paused, MODE);
+  });
+
+  it('is not in the Next line of a running headless run in the implement phase, or of a done one', async () => {
+    using repo = tempRepo('factory-mode-sentence-next-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    await call('factory_plan', { slices: [slice('One')] });
+    await call('factory_next', {});
+    const implementing = await call('factory_status', {});
+    assert.match(implementing, /Spawn factory-implementer for slice 01/);
+    assert.doesNotMatch(implementing, MODE);
+
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    await withRun(ws, 'ticket', run => { run.status = 'done'; });
+    const done = await call('factory_status', {});
+    assert.match(done, /The stack is ready\./);
+    assert.doesNotMatch(done, MODE);
   });
 });
 
