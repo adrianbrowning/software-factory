@@ -1346,11 +1346,22 @@ describe('factory_decide', () => {
     assert.equal(run.events.at(-1)?.detail, 'Plain decision.; Second builds the export. (built by slice 02 (Second))');
     const ticket = (index: number) => readFileSync(ticketPath(ws, 'demo', run.slices[index] ?? assert.fail('no slice')), 'utf8');
     assert.match(ticket(0), new RegExp(`\\n1\\. Plain decision\\.\\n2\\. Second builds the export\\. ${BUILT_BY_SECOND.replace(/[.()]/g, '\\$&')}\\n`));
-    assert.match(ticket(1), /\n1\. Plain decision\.\n2\. Second builds the export\.\n/);
+    assert.match(ticket(1), /\n1\. Plain decision\.\n2\. Second builds the export\. Built by this slice\.\n/);
 
     await withRun(ws, 'demo', run => runChecks(ws, run));
+    const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+    const first = readFileSync(opened.dataFile, 'utf8');
+    await review(ws, opened.reviewId, []);
+    await withRun(ws, 'demo', run => recordReview(ws, run));
+    assert.ok(first.includes(`\n2. Second builds the export. ${BUILT_BY_SECOND}\n`));
+    assert.ok(!first.includes('Built by this slice.'));
+
+    await withRun(ws, 'demo', run => completeSlice(ws, run));
+    await withRun(ws, 'demo', run => nextSlice(ws, run));
+    commit(ws, 'two');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
     const { dataFile } = await withRun(ws, 'demo', run => startReview(ws, run));
-    assert.ok(readFileSync(dataFile, 'utf8').includes(`2. Second builds the export. ${BUILT_BY_SECOND}\n`));
+    assert.ok(readFileSync(dataFile, 'utf8').includes('\n2. Second builds the export. Built by this slice.\n'));
   });
 
   it('lists a decision recorded for a slice as an acceptance line in its ticket and in the review data ticket copy', async () => {

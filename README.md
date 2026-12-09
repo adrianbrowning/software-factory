@@ -704,7 +704,8 @@ factory-observed typecheck section and open items stay out), the
 diff, and the changed files. A decision can name the slice that builds it (`factory_decide` item `{ text, slice }`, or
 `ownsDecisions` on a `factory_plan` slice); that slice's state keeps the decision numbers it owns, and the tickets and
 review data of the slices before it mark the decision as built by that slice, so their reviewers report only code
-that contradicts it (the Paired docs rule of the scope reference is the exception). On a slice with seams and no
+that contradicts it (the Paired docs rule of the scope reference is the exception); the owner's own ticket and review
+data end the decision's line with "Built by this slice.". On a slice with seams and no
 `noTestReason`, the owner's ticket also lists each owned decision in force as an acceptance line whose raw text
 starts `- [ ] Decision N, built by this slice:`; the testing reviewer reports each case of it that no test
 covers as high.

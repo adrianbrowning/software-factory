@@ -1,13 +1,17 @@
 import { builtBy, replacesMark, type Run, type Slice } from './run.ts';
 
-/** Numbered, so a validator can name the decision a finding conflicts with. A decision a later slice than `slice` builds is marked with that slice; a replaced decision and its replacer are marked, so reviewers do not ask for what a replaced decision said. */
+/** Numbered, so a validator can name the decision a finding conflicts with. A decision a later slice than `slice` builds is marked with that slice, and a decision `slice` itself builds ends with " Built by this slice." (after the text and the autonomous mark, before the replaces and REPLACED marks); a replaced decision and its replacer are marked, so reviewers do not ask for what a replaced decision said. */
 export function renderDecisions(run: Run, slice: Slice) {
   if (run.decisions.length === 0) return 'None recorded.';
   const later = run.slices.slice(run.slices.indexOf(slice) + 1);
   return run.decisions
     .map((decision, index) => {
       const owner = later.find(item => item.ownsDecisions.includes(index + 1));
-      const mark = owner === undefined ? '' : ` ${builtBy(owner, 'Built')}: this slice need not build it; report only code that contradicts it.`;
+      const mark = slice.ownsDecisions.includes(index + 1)
+        ? ' Built by this slice.'
+        : owner === undefined
+          ? ''
+          : ` ${builtBy(owner, 'Built')}: this slice need not build it; report only code that contradicts it.`;
       const author = decision.author === 'autonomous' ? ' [AUTONOMOUS: made by a headless run without the user; check the code against it, it is not a waiver]' : '';
       const by = run.decisions.findIndex(item => item.supersedes?.includes(index + 1)) + 1;
       return `${index + 1}. ${decision.text}${author}${mark}${replacesMark(decision.supersedes)}${by === 0 ? '' : ` [REPLACED by decision ${by}: no longer in force; do not check the code against it or ask for what it said]`}`;
