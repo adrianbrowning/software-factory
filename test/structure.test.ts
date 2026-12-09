@@ -1130,6 +1130,10 @@ describe('scratchDirTemplateJoins and nativeScratchDirJoinsOf', () => {
     assert.deepEqual(flagged('const a = `${join(scratchDir, f)}`;\nconst b = `${join(config.scratchDir, f)}`;'), []);
   });
 
+  it('does not flag a first argument whose properties are not named config and scratchDir', () => {
+    assert.deepEqual(flagged('const a = `${join(ws.other.scratchDir, f)}`;\nconst b = `${join(ws.config.other, f)}`;'), []);
+  });
+
   it('does not flag join text in a string literal or a comment', () => {
     assert.deepEqual(flagged("const a = 'join(ws.config.scratchDir, f)';\n// `${join(ws.config.scratchDir, f)}`\n/* `${join(ws.config.scratchDir, f)}` */"), []);
   });
