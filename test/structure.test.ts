@@ -910,6 +910,16 @@ describe('expectErrorControlsOf', () => {
     assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
   });
 
+  it('holds a directive to the innermost callback, so a control only in the outer callback does not count', () => {
+    const source = lines("it('outer', () => {", '  const control: T = ok;', "  it('inner', () => {", `    ${directive} reason`, '    bad();', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:4'], problems: [noControl(4)] });
+  });
+
+  it('accepts a directive whose innermost callback holds the control while the outer callback holds none', () => {
+    const source = lines("it('outer', () => {", "  it('inner', () => {", '    const control: T = ok;', `    ${directive} reason`, '    bad();', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:4'], problems: [] });
+  });
+
   it('counts a typed declaration at any depth of the callback, and a satisfies expression as no control', () => {
     const deep = lines("it('x', () => {", '  if (cond) {', '    const control: T = ok;', '  }', `  ${directive} reason`, '  bad();', '});');
     assert.deepEqual(scan(deep), { found: ['test/a.test.ts:5'], problems: [] });
