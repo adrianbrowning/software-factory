@@ -37,11 +37,11 @@ Use the `test-validity-review` checklist. For a PR-scoped review, prioritise:
 - `any` or broad casts in fixtures and mocks that hide invalid data
 - Test names that do not describe the behaviour
 
-**Assertion rules from the ticket.** This applies to each acceptance criterion of the ticket's `## Acceptance criteria` section and each decision of the ticket's "Decisions the user already made" section that sets a rule a test assertion must meet. It also applies to each test the slice adds or changes that such a rule governs.
+**Assertion rules from the ticket.** This applies to each acceptance criterion of the ticket's `## Acceptance criteria` section and each decision of the ticket's "Decisions the user already made" section that sets a rule a test the slice adds or changes must meet. The rule can be about the test's assertions, or about its fixtures or inputs (what they hold and how the test builds them). It also applies to each test the slice adds or changes that such a rule governs.
 
-For each such rule, name the goal it serves. Use the goal the criterion or decision states. When it names only a mechanism, take a goal from the ticket's what to build, its other acceptance criteria or its decisions, and say in the finding where you took the goal from.
+For each such rule, name the goal it serves. Use the goal the criterion or decision states. When it names only a mechanism, take a goal from the ticket's what to build, its other acceptance criteria or its decisions, and say in the finding where you took the goal from. When the ticket states no goal at all, you can take it from what the governed test exists to catch (for example, a legacy-reader test exists to catch a reader that stops reading the old format), and say in the finding that you inferred the goal that way.
 
-Then check whether each governed test still passes for an input or code change that meets the rule's mechanism and breaks its goal. Example (run issue-849): the mechanism "the regex starts with ^ and ends with $" serves the goal "no text can slip between the fixed parts of the pinned wording". The regex /^foo.*: failed$/ meets that mechanism and still lets text in.
+Then check whether each governed test still passes for an input or code change that meets the rule's mechanism and breaks its goal. Example (run issue-849): the mechanism "the regex starts with ^ and ends with $" serves the goal "no text can slip between the fixed parts of the pinned wording". The regex /^foo.*: failed$/ meets that mechanism and still lets text in. Example (run issue-398): the mechanism "the tests write the section text themselves" serves the goal "the legacy input must not come from the production renderer the test covers". A test helper that calls the production renderer meets the mechanism and misses the goal.
 
 Severity comes from this paragraph, not from the "## Severity mapping" table, which maps the severities of the `test-validity-review` skill:
 
