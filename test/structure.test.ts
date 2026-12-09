@@ -146,7 +146,7 @@ const EXPECT_ERROR_BLOCK = /^\/\*+\s*@ts-expect-error/;
  * `it(...)` or `test(...)` callback or has no positive control in the innermost one. A directive is a `//` or block comment, found
  * by the TypeScript scanner, that starts with `@ts-expect-error`; text in a string or template literal never is one. The test is
  * the innermost call of the plain identifier `it` or `test` (not `it.only`) with a function argument whose body holds the directive.
- * Its control is a variable declaration with a type annotation inside that callback, at any depth, whose statement does not start
+ * Its control is a variable declaration with a type annotation inside that callback, at any depth but outside any nested it or test callback, whose statement does not start
  * on the line after a directive. `found` holds `test/<name>:<line>` per directive, `problems` one message per failing directive.
  */
 export function expectErrorControlsOf(files: { name: string; source: string }[]) {
@@ -168,6 +168,7 @@ export function expectErrorControlsOf(files: { name: string; source: string }[])
     const hasControl = (body: ts.Node) => {
       let control = false;
       const visit = (node: ts.Node) => {
+        if (node !== body && bodies.includes(node)) return;
         if (ts.isVariableDeclaration(node) && node.type) {
           const list = node.parent;
           const statement = ts.isVariableDeclarationList(list) && ts.isVariableStatement(list.parent) ? list.parent : list;
@@ -902,6 +903,11 @@ describe('expectErrorControlsOf', () => {
   it('treats an it.only callback as no test, so its directive is outside every callback', () => {
     const source = lines("it.only('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  bad();', '});');
     assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [outside(3)] });
+  });
+
+  it('does not count a typed declaration in a test callback nested inside the directive\'s own', () => {
+    const source = lines("it('outer', () => {", `  ${directive} reason`, '  bad();', "  it('inner', () => {", '    const control: T = ok;', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
   });
 
   it('counts a typed declaration at any depth of the callback, and a satisfies expression as no control', () => {
