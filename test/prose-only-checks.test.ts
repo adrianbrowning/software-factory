@@ -324,6 +324,19 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
     });
   }
 
+  it('runs the whole command only when the slice changes a directory that differs from the listed one only by Unicode normalization', async () => {
+    const t = await setup({ dirs: ['caf\u00e9'] });
+    const path = 'cafe\u0301/guide.md';
+    // Through the index, with git's macOS precomposition off: otherwise git itself would rewrite the NFD spelling to NFC.
+    sh(t.ws.root, 'config', 'core.precomposeunicode', 'false');
+    const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
+    sh(t.ws.root, 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+    sh(t.ws.root, 'commit', '-qm', `add ${path}`);
+    sh(t.ws.root, 'checkout', '--', path);
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
   it('runs the whole command only when the slice deletes a committed docs/old.md', async () => {
     const t = await setup({ dirs: DOCS, base: ['docs/old.md'] });
     sh(t.ws.root, 'rm', '-q', 'docs/old.md');
