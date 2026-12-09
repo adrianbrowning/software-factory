@@ -115,6 +115,14 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
     assert.deepEqual((registered[0]!.parameters.properties as Record<string, unknown>).p, { type: ['string', 'number'] });
   });
 
+  it('registers a flagged-looking union nested in a union that zod compacts to a type array, as the plain JSON schema renders it', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ p: z.union([z.union([z.string(), z.number()], { error: 'x' }), z.boolean()], { error: 'y' }) });
+    assert.deepEqual((z.toJSONSchema(schema).properties as Record<string, unknown>).p, { type: ['string', 'number', 'boolean'] });
+    toolRegistrar(pi).tool(definition('factory_x', schema));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
   it('registers a property z.never with a custom error outside any union, which renders not', () => {
     const { pi, registered } = fakePi();
     toolRegistrar(pi).tool(definition('factory_x', z.strictObject({ p: z.never({ error: 'x' }).optional() })));

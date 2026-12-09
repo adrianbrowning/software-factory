@@ -55,11 +55,13 @@ type ToolDefinition<S extends z.ZodType, Scope> = {
 const FLAGGED_UNION = '$flaggedUnion';
 
 /**
- * The JSON Schema of `schema` as a tool advertises it, and one line per zod union with a custom `error` that this JSON Schema renders as anyOf or oneOf, in depth-first order.
+ * The JSON Schema of `schema` as a tool advertises it (the plain `z.toJSONSchema`), and one line per zod union with a custom `error` that this JSON Schema renders as anyOf or oneOf, in depth-first order.
  * Each line is two spaces, the JSON pointer of the union's node ('(root)' for the root), one space and the keyword.
  */
 function advertise(schema: z.ZodType) {
-  const parameters = z.toJSONSchema(schema, {
+  const parameters = z.toJSONSchema(schema) as Record<string, unknown>;
+  // A second conversion marks each union with a custom error. The mark can change how zod compacts an enclosing union, so only the plain schema decides what is rendered as anyOf or oneOf: the walk follows the marked one and reads the plain node at the same place.
+  const marked = z.toJSONSchema(schema, {
     override({ zodSchema, jsonSchema }) {
       const { type, error } = zodSchema._zod.def;
       // A wrapper (optional, default, ...) copies the properties of the node it wraps, the mark included; a nullable adds its own anyOf around the union, so the union is the node that carries the mark.
@@ -68,17 +70,17 @@ function advertise(schema: z.ZodType) {
     },
   }) as Record<string, unknown>;
   const lines: string[] = [];
-  const walk = (node: unknown, pointer: string) => {
-    if (typeof node !== 'object' || node === null) return;
-    const record = node as Record<string, unknown>;
+  const walk = (markedNode: unknown, plainNode: unknown, pointer: string) => {
+    if (typeof markedNode !== 'object' || markedNode === null || typeof plainNode !== 'object' || plainNode === null) return;
+    const record = markedNode as Record<string, unknown>;
+    const plain = plainNode as Record<string, unknown>;
     if (record[FLAGGED_UNION] === true) {
-      delete record[FLAGGED_UNION];
-      const keyword = 'anyOf' in record ? 'anyOf' : 'oneOf' in record ? 'oneOf' : undefined;
+      const keyword = 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
       if (keyword !== undefined) lines.push(`  ${pointer || '(root)'} ${keyword}`);
     }
-    for (const [key, child] of Object.entries(record)) walk(child, `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+    for (const [key, child] of Object.entries(record)) walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
   };
-  walk(parameters, '');
+  walk(marked, parameters, '');
   return { lines, parameters };
 }
 
