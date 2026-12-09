@@ -583,6 +583,23 @@ describe('implementer sessions', () => {
         assert.equal(await message(call, unseen, implementer), refusal([pin], production));
       });
 
+      it('classifies a merge commit by its changes against its first parent', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        const branch = String(git(repo.root, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
+        git(repo.root, 'switch', '-qc', 'side');
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        git(repo.root, 'switch', '-q', branch);
+        commitFile(repo.root, 'test/c.test.ts', 'pin c');
+        git(repo.root, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+        writeFileSync(join(repo.root, 'src.ts'), 'x\n');
+        git(repo.root, 'add', '.');
+        git(repo.root, 'commit', '-qm', 'merge side');
+        const production = short(repo.root);
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        assert.equal(await message(call, unseen, implementer), refusal([short(repo.root)], production));
+      });
+
       it('stores a test-only commit that follows an empty commit and no production commit', async () => {
         using repo = emptyRepo();
         const { call, implementer } = await start(repo.root);

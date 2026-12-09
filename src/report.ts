@@ -143,7 +143,7 @@ const STOP_REPORT = /NEEDS SEAM|SLICE TOO BIG|MISSING DEPENDENCY/;
 /**
  * Refuses a slice with seams and a noTestReason whose commits (`own`, newest first) hold a test-only commit after a
  * production commit, oldest first. A commit is test-only when it changes at least one path and every path it changes
- * (against its own parent) matches TEST_PATH, and production when it changes at least one path that does not; a commit
+ * (against its own parent, the first parent for a merge commit) matches TEST_PATH, and production when it changes at least one path that does not; a commit
  * that changes both counts as production, and a commit that changes no path is neither. The refusal names the first
  * production commit and each later test-only commit as `<short sha> <subject>`.
  */
@@ -151,7 +151,7 @@ async function refuseTestCommitAfterProduction(ws: Workspace, slice: Slice, own:
   let production: string | undefined;
   const late: string[] = [];
   for (const commit of [...own].reverse()) {
-    const paths = (await git(ws.root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--no-renames', commit.sha)).split('\0').filter(Boolean);
+    const paths = (await git(ws.root, 'diff', '--name-only', '-z', '--no-renames', `${commit.sha}^1`, commit.sha)).split('\0').filter(Boolean);
     if (paths.length === 0) continue;
     if (!paths.every(path => TEST_PATH.test(path))) production ??= commit.oneline;
     else if (production !== undefined) late.push(commit.oneline);
