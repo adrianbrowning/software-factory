@@ -206,7 +206,20 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
 
   it('registers a property z.never with a custom error outside any union, which renders not', () => {
     const { pi, registered } = fakePi();
-    toolRegistrar(pi).tool(definition('factory_x', z.strictObject({ p: z.never({ error: 'x' }).optional() })));
+    const schema = z.strictObject({ p: z.never({ error: 'x' }).optional() });
+    assert.ok('not' in (z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>).p!);
+    toolRegistrar(pi).tool(definition('factory_x', schema));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
+  it('registers a nullable object with a custom error, which is not a union although it renders anyOf', () => {
+    const { pi, registered } = fakePi();
+    const nullable = z.nullable(z.strictObject({ a: z.string() }));
+    // zod's nullable takes no params, so the custom error goes on its definition, where a union keeps its own.
+    nullable._zod.def.error = () => 'x';
+    const schema = z.strictObject({ p: nullable });
+    assert.ok('anyOf' in (z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>).p!);
+    toolRegistrar(pi).tool(definition('factory_x', schema));
     assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
   });
 
