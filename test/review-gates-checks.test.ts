@@ -546,7 +546,7 @@ describe('checks that time out on an idle host', () => {
     using _quiet = quietHost();
     using slow = tempDir('factory-slow-');
     using timeouts = holdTimeouts(300);
-    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
+    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 3600`], checkTimeoutMs: 300 });
     await newRun(ws2, [slice('Feature')]);
     await step(ws2, run => nextSlice(ws2, run));
     commit(ws2, 'work.txt');
@@ -572,6 +572,30 @@ describe('checks that time out on an idle host', () => {
 });
 
 // Date.now and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suite above.
+// setTimeout is mocked process-wide, so these tests run alone, outside the concurrent suites.
+describe('holdTimeouts armed() limit', () => {
+  it('rejects with a message when no timeout of the held delay is armed within the limit', async () => {
+    using timeouts = holdTimeouts(7001);
+    await assert.rejects(timeouts.armed(30), (error: unknown) => error instanceof Error && error.message === 'Gave up waiting for a check timeout to be armed');
+  });
+
+  it('resolves with the held timeout armed before the limit and clears the limit timer', async () => {
+    const pending = () => process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length;
+    const before = pending();
+    using timeouts = holdTimeouts(7002);
+    const armed = timeouts.armed(60);
+    assert.equal(pending(), before + 1);
+    let fired = 0;
+    setTimeout(() => { fired++; }, 7002);
+    const held = await armed;
+    assert.equal(pending(), before);
+    held.fire();
+    assert.equal(fired, 1);
+    await new Promise<void>(resolve => setTimeout(resolve, 120));
+    assert.equal(fired, 1);
+  });
+});
+
 describe('checks and a host clock jump', () => {
   /**
    * Runs checks with a Date.now that moves 60 s ahead for each file in `jumps`, so a check command that creates a file
@@ -620,7 +644,7 @@ describe('checks and a host clock jump', () => {
 
   it('refuses a timed-out check whose run saw a clock jump', async () => {
     using jumps = tempDir('factory-jumps-');
-    await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$; sleep 30`], async ws => {
+    await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$; sleep 3600`], async ws => {
       using timeouts = holdTimeouts(2000);
       ws.config.checkTimeoutMs = 2000;
       const refused = assert.rejects(step(ws, run => runChecks(ws, run)), /environment error[\s\S]*Then call factory_checks again\.$/);

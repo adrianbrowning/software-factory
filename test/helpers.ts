@@ -538,10 +538,13 @@ export interface HeldTimeout {
  * Holds every setTimeout armed with delay `ms` (the `checkTimeoutMs` a test gives its checks) until the test fires it, so a
  * check times out only after the test has seen the command's work, and a check the test never fires cannot time out, whatever
  * the host load. `armed()` resolves with the next held timeout in arming order: `runShell` arms its timeout right after it
- * spawns the command, so an `armed()` that resolved means the command is running. Other setTimeout delays run as usual.
+ * spawns the command, so an `armed()` that resolved means the command is running. `armed(limitMs)` rejects with 'Gave up waiting
+ * for a check timeout to be armed' after `limitMs` of real time (default 120_000, as `waitUntil`), so a run that never starts
+ * its check fails the test instead of hanging it; the limit timer is a real one that is never held, whatever `ms` is. Other
+ * setTimeout delays run as usual.
  * setTimeout is replaced process-wide: use it only in a test that runs alone (not in a concurrent suite), and dispose it.
  */
-export function holdTimeouts(ms: number): Disposable & { armed: () => Promise<HeldTimeout> } {
+export function holdTimeouts(ms: number): Disposable & { armed: (limitMs?: number) => Promise<HeldTimeout> } {
   const realSetTimeout = globalThis.setTimeout;
   const arrived: HeldTimeout[] = [];
   const waiting: Array<(held: HeldTimeout) => void> = [];
@@ -557,9 +560,21 @@ export function holdTimeouts(ms: number): Disposable & { armed: () => Promise<He
     return handle;
   }) as typeof setTimeout);
   return {
-    armed: () => {
+    armed: (limitMs = 120_000) => {
       const timeout = arrived.shift();
-      return timeout === undefined ? new Promise<HeldTimeout>(resolve => waiting.push(resolve)) : Promise.resolve(timeout);
+      if (timeout !== undefined) return Promise.resolve(timeout);
+      return new Promise<HeldTimeout>((resolve, reject) => {
+        // Never the held delay, so the mock cannot catch its own limit timer.
+        const limit = realSetTimeout(() => {
+          waiting.splice(waiting.indexOf(arrive), 1);
+          reject(new Error('Gave up waiting for a check timeout to be armed'));
+        }, limitMs === ms ? limitMs + 1 : limitMs);
+        const arrive = (held: HeldTimeout) => {
+          clearTimeout(limit);
+          resolve(held);
+        };
+        waiting.push(arrive);
+      });
     },
     [Symbol.dispose]: () => held.mock.restore(),
   };
