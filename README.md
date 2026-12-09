@@ -502,8 +502,8 @@ a slice edits only `CODING_STANDARDS.md`. A pass decides the check and the whole
 line reads `<command>: passed in <ms>ms on a prose-only slice by its proseOnlyChecks command: <entry command>`. A
 prose-only run that fails, times out or cannot start is discarded: the whole command runs and decides the check as
 described below, and its summary line ends with ` (after a failed prose-only run)`. With `proseOnlyChecks` unset, for
-a check without an entry, or for a slice that is not prose-only, every check runs as before. A prose-only slice gets
-no hint line.
+a check without an entry, or for a slice that is not prose-only, a check runs its whole command unless another rule
+below narrows it. A prose-only slice gets no hint line.
 
 `factory_checks` can also run a narrower command on a comment-only slice. A slice is comment-only when `git diff
 <parent branch>...HEAD` changes only files modified in place (no added, deleted, renamed, copied or mode-changed file)
