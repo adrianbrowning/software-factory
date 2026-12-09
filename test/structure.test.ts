@@ -1471,6 +1471,16 @@ describe('exitSuffixProblems', () => {
     assert.deepEqual(exitSuffixProblems(text), notHeld);
   });
 
+  it('does not pin the wording of the Running checks paragraph: other prose around the suffix passes', () => {
+    const text = ['## Running checks', `Reworded: finish with \`${SUFFIX}\`, then read the number.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('does not check the Final report section: a text whose only suffix is in Running checks passes', () => {
+    const text = ['## Running checks', `Append \`${SUFFIX}\`.`, '## Final report', 'No mention of the suffix here.'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
   it('holds for the git-tracked agents/factory-implementer.md', () => {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const tracked = contentsOfFiles(root, ['agents/factory-implementer.md']);
