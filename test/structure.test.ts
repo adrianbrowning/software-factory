@@ -1030,6 +1030,7 @@ describe('shortIncludesOf', () => {
   it('scans nothing for a parenthesized identifier or regex second argument', () => {
     assert.deepEqual(scan('assert.throws(f, (pred))'), { found: [], problems: [] });
     assert.deepEqual(scan('assert.throws(f, (/id/))'), { found: [], problems: [] });
+    assert.deepEqual(scan("assert.throws(f, (list.includes('id')))"), { found: [], problems: [] });
   });
 });
 
