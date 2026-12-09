@@ -534,6 +534,10 @@ export interface HeldTimeout {
   fire: () => void;
 }
 
+export interface TimeoutHolder extends Disposable {
+  armed: (limitMs?: number) => Promise<HeldTimeout>;
+}
+
 /**
  * Holds every setTimeout armed with delay `ms` (the `checkTimeoutMs` a test gives its checks) until the test fires it, so a
  * check times out only after the test has seen the command's work, and a check the test never fires cannot time out, whatever
@@ -544,7 +548,7 @@ export interface HeldTimeout {
  * setTimeout delays run as usual.
  * setTimeout is replaced process-wide: use it only in a test that runs alone (not in a concurrent suite), and dispose it.
  */
-export function holdTimeouts(ms: number): Disposable & { armed: (limitMs?: number) => Promise<HeldTimeout> } {
+export function holdTimeouts(ms: number): TimeoutHolder {
   const realSetTimeout = globalThis.setTimeout;
   const arrived: HeldTimeout[] = [];
   const waiting: Array<(held: HeldTimeout) => void> = [];
@@ -587,4 +591,21 @@ export async function waitUntil(ready: () => boolean, what: string, limitMs = 12
     if (performance.now() - start > limitMs) throw new Error(`Gave up waiting for ${what}`);
     await new Promise<void>(resolve => setImmediate(resolve));
   }
+}
+
+/**
+ * Waits for the next held timeout (the check command is running), then for `ready()` (the command's work is on disk), then
+ * fires the timeout. When the wait fails it still fires the timeout and waits for `run` to settle, so the command is killed
+ * and reaped instead of outliving the test, and rethrows the wait's error.
+ */
+export async function fireWhenReady(timeouts: TimeoutHolder, run: Promise<unknown>, ready: () => boolean, what: string) {
+  const timeout = await timeouts.armed();
+  try {
+    await waitUntil(ready, what);
+  } catch (error) {
+    timeout.fire();
+    await run.catch(() => {});
+    throw error;
+  }
+  timeout.fire();
 }

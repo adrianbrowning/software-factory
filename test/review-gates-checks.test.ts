@@ -8,7 +8,7 @@ import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
 import { parseConfig } from '../src/config.ts';
-import { checkRuns, commit, countedCheck, finding, fixItems, green, holdTimeouts, newRun, quietHost, review, sh, slice, start, step, tempDir, waitUntil, workspace } from './helpers.ts';
+import { checkRuns, commit, countedCheck, finding, fireWhenReady, fixItems, green, holdTimeouts, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
 
 describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () => {
   it('drops the stored check results whenever the checked commit stops being current', async () => {
@@ -551,10 +551,8 @@ describe('checks that time out on an idle host', () => {
     await step(ws2, run => nextSlice(ws2, run));
     commit(ws2, 'work.txt');
     const checked = step(ws2, run => runChecks(ws2, run));
-    const timeout = await timeouts.armed();
     // The timeout fires only once the command's echo is on disk, whatever the load.
-    await waitUntil(() => existsSync(join(slow.root, 'n')) && readFileSync(join(slow.root, 'n'), 'utf8') === 'x\n', 'the check command to write n');
-    timeout.fire();
+    await fireWhenReady(timeouts, checked, () => existsSync(join(slow.root, 'n')) && readFileSync(join(slow.root, 'n'), 'utf8') === 'x\n', 'the check command to write n');
     assert.ok(!(await checked).passed);
     assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
   });
@@ -573,9 +571,14 @@ describe('checks that time out on an idle host', () => {
 
 // setTimeout is mocked process-wide, so these tests run alone, outside the concurrent suites.
 describe('holdTimeouts armed() limit', () => {
+  const gaveUp = (error: unknown) => error instanceof Error && error.message === 'Gave up waiting for a check timeout to be armed';
+
   it('rejects with a message when no timeout of the held delay is armed within the limit', async () => {
     using timeouts = holdTimeouts(7001);
-    await assert.rejects(timeouts.armed(30), (error: unknown) => error instanceof Error && error.message === 'Gave up waiting for a check timeout to be armed');
+    await assert.rejects(timeouts.armed(30), gaveUp);
+    // The timed-out waiter is gone, so a timeout armed now goes to the next armed() call.
+    setTimeout(() => {}, 7001);
+    await assert.doesNotReject(timeouts.armed(1000));
   });
 
   it('resolves with the held timeout armed before the limit and clears the limit timer', async () => {
@@ -590,8 +593,47 @@ describe('holdTimeouts armed() limit', () => {
     assert.equal(pending(), before);
     held.fire();
     assert.equal(fired, 1);
-    await new Promise<void>(resolve => setTimeout(resolve, 120));
-    assert.equal(fired, 1);
+  });
+
+  describe('on a mocked clock', () => {
+    /** Enables mock timers before the holdTimeouts under test captures setTimeout, so its limit timer is tickable. */
+    function mockClock(): Disposable {
+      mock.timers.enable({ apis: ['setTimeout'] });
+      return { [Symbol.dispose]: () => mock.timers.reset() };
+    }
+    // Resolves to a reader of whether `promise` has settled; it does not wait on the promise itself.
+    const trackSettled = (promise: Promise<unknown>) => {
+      let settled = false;
+      promise.then(() => { settled = true; }, () => { settled = true; });
+      return async () => {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        return settled;
+      };
+    };
+
+    it('gives up after 120_000 ms by default, not before', async () => {
+      using _clock = mockClock();
+      using timeouts = holdTimeouts(7003);
+      const armed = timeouts.armed();
+      const settled = trackSettled(armed);
+      mock.timers.tick(119_999);
+      assert.equal(await settled(), false);
+      mock.timers.tick(1);
+      assert.equal(await settled(), true);
+      await assert.rejects(armed, gaveUp);
+    });
+
+    it('never lets the limit timer use the held delay: a limit equal to it gives up one ms later', async () => {
+      using _clock = mockClock();
+      using timeouts = holdTimeouts(500);
+      const armed = timeouts.armed(500);
+      const settled = trackSettled(armed);
+      mock.timers.tick(500);
+      assert.equal(await settled(), false);
+      mock.timers.tick(1);
+      assert.equal(await settled(), true);
+      await assert.rejects(armed, gaveUp);
+    });
   });
 });
 
@@ -648,10 +690,8 @@ describe('checks and a host clock jump', () => {
       using timeouts = holdTimeouts(2000);
       ws.config.checkTimeoutMs = 2000;
       const refused = assert.rejects(step(ws, run => runChecks(ws, run)), /environment error[\s\S]*Then call factory_checks again\.$/);
-      const timeout = await timeouts.armed();
       // The timeout fires only once the command's touch (the clock jump) is on disk, whatever the load.
-      await waitUntil(() => readdirSync(jumps.root).length === 1, 'the check command to touch the jumps directory');
-      timeout.fire();
+      await fireWhenReady(timeouts, refused, () => readdirSync(jumps.root).length === 1, 'the check command to touch the jumps directory');
       await refused;
       assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 0);
     });
