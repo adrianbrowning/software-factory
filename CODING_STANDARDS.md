@@ -161,7 +161,9 @@ The repository states no supported-platform list. A reviewer or validator does n
 
 Copy `reportFile` in `src/run.ts`: it builds the relative report path with `posix.join`, and `reportPath` joins it to the run dir with the native `join` for file I/O.
 
-Example (issue-788 slice 01, past history): a fix round found `reportFile` built with the native `join`, so the Next line would say `reports\01.md` on Windows. This is a reviewer judgement rule; no test enforces it.
+Example (issue-788 slice 01, past history): a fix round found `reportFile` built with the native `join`, so the Next line would say `reports\01.md` on Windows.
+
+`test/structure.test.ts` fails with a file:line message for a native `join` call in a `src/` file whose first argument is `config.scratchDir` on a receiver and that is itself a template literal substitution, and other native-join relative paths in agent text stay a reviewer judgement rule.
 
 ## Plugin text cites no plugin-only paths
 

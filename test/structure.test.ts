@@ -272,6 +272,36 @@ export function objectLiteralAssertionsOf(files: { name: string; source: string 
   return files.flatMap(file => objectLiteralAssertions(`src/${file.name}`, file.source));
 }
 
+const SCRATCH_DIR_JOIN_MESSAGE = 'native join of config.scratchDir interpolated into a template literal; build the relative path with posix.join';
+
+/** One record per `join(<receiver>.config.scratchDir, ...)` or `posix.join(...)` call that is itself a `${...}` substitution of a template literal (tagged or not, parentheses around the call ignored): `native` is true for the bare `join` callee, and `line` is the line the call starts. */
+export function scratchDirTemplateJoins(file: string, source: string) {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const found: { line: number; native: boolean }[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isTemplateSpan(node)) {
+      let call = node.expression;
+      while (ts.isParenthesizedExpression(call)) call = call.expression;
+      const first = ts.isCallExpression(call) ? call.arguments[0] : undefined;
+      const chain = first !== undefined && ts.isPropertyAccessExpression(first) && first.name.text === 'scratchDir' && ts.isPropertyAccessExpression(first.expression) && first.expression.name.text === 'config';
+      if (ts.isCallExpression(call) && chain) {
+        const callee = call.expression;
+        const native = ts.isIdentifier(callee) && callee.text === 'join';
+        const posix = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'posix' && callee.name.text === 'join';
+        if (native || posix) found.push({ line: sf.getLineAndCharacterOfPosition(call.getStart(sf)).line + 1, native });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/** The messages for the native scratchDir joins of each {name, source} file, prefixed `src/<name>`. */
+export function nativeScratchDirJoinsOf(files: { name: string; source: string }[]) {
+  return files.flatMap(file => scratchDirTemplateJoins(file.name, file.source).filter(record => record.native).map(record => `src/${file.name}:${record.line}: ${SCRATCH_DIR_JOIN_MESSAGE}`));
+}
+
 /** The first import cycle reachable from each file of `graph`, as `a.ts -> b.ts -> a.ts`. */
 export function cyclesOf(graph: Map<string, string[]>) {
   const cycles = new Map<string, string>();
@@ -1052,6 +1082,81 @@ describe('objectLiteralAssertions', () => {
   });
 });
 
+describe('scratchDirTemplateJoins and nativeScratchDirJoinsOf', () => {
+  const message = (name: string, line: number) => `src/${name}:${line}: native join of config.scratchDir interpolated into a template literal; build the relative path with posix.join`;
+  const flagged = (source: string) => nativeScratchDirJoinsOf([{ name: 'x.ts', source }]);
+
+  it('flags a native join of ws.config.scratchDir as a template substitution, at the line the call starts', () => {
+    assert.deepEqual(flagged("const a = 1;\nconst b = `${join(ws.config.scratchDir, feature, 'issues')}`;"), [message('x.ts', 2)]);
+  });
+
+  it('flags the call when parentheses surround it', () => {
+    assert.deepEqual(flagged("const b = `${(join(ws.config.scratchDir, 'x'))}`;"), [message('x.ts', 1)]);
+  });
+
+  it('flags the call in a tagged template, on any receiver', () => {
+    assert.deepEqual(flagged('const b = tag`${join(workspace.config.scratchDir, f)}`;'), [message('x.ts', 1)]);
+  });
+
+  it('reports the line where a multi-line call starts', () => {
+    assert.deepEqual(flagged(['const b = `x ${', '  join(', '    ws.config.scratchDir,', '    f,', '  )', '}`;'].join('\n')), [message('x.ts', 2)]);
+  });
+
+  it('does not flag posix.join of config.scratchDir', () => {
+    assert.deepEqual(flagged('const b = `${posix.join(ws.config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag an absolute path built from ws.root, inside or outside a template', () => {
+    assert.deepEqual(flagged('const a = `${join(ws.root, ws.config.scratchDir)}`;\nconst b = join(ws.root, ws.config.scratchDir);'), []);
+  });
+
+  it('does not flag a join outside a template literal', () => {
+    assert.deepEqual(flagged('const p = join(ws.config.scratchDir, f);'), []);
+  });
+
+  it('does not flag a join that is only a branch of a conditional substitution', () => {
+    assert.deepEqual(flagged("const b = `${ok ? join(ws.config.scratchDir, f) : ''}`;"), []);
+  });
+
+  it('does not flag a join wrapped in another call', () => {
+    assert.deepEqual(flagged('const b = `${String(join(ws.config.scratchDir, f))}`;'), []);
+  });
+
+  it('does not flag a member-callee join other than posix.join', () => {
+    assert.deepEqual(flagged('const b = `${path.join(ws.config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag a first argument without a receiver.config.scratchDir chain', () => {
+    assert.deepEqual(flagged('const a = `${join(scratchDir, f)}`;\nconst b = `${join(config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag join text in a string literal or a comment', () => {
+    assert.deepEqual(flagged("const a = 'join(ws.config.scratchDir, f)';\n// `${join(ws.config.scratchDir, f)}`\n/* `${join(ws.config.scratchDir, f)}` */"), []);
+  });
+
+  it('nativeScratchDirJoinsOf prefixes src/<name> for every given file and skips a clean file', () => {
+    assert.deepEqual(
+      nativeScratchDirJoinsOf([
+        { name: 'bad.ts', source: 'const a = 1;\nconst b = `${join(ws.config.scratchDir, f)}`;\nconst c = 2;' },
+        { name: 'ok.ts', source: 'const a = `${posix.join(ws.config.scratchDir, f)}`;' },
+      ]),
+      [message('bad.ts', 2)],
+    );
+  });
+
+  it('scratchDirTemplateJoins records native false for posix.join and native true for join, each at the line the call starts, and nothing for join(ws.root, ws.config.scratchDir)', () => {
+    const source = [
+      'const a = `${posix.join(ws.config.scratchDir, f)}`;',
+      'const b = `${join(ws.config.scratchDir, f)}`;',
+      'const c = `${join(ws.root, ws.config.scratchDir)}`;',
+    ].join('\n');
+    assert.deepEqual(scratchDirTemplateJoins('x.ts', source), [
+      { line: 1, native: false },
+      { line: 2, native: true },
+    ]);
+  });
+});
+
 describe('structure of src/', () => {
   it('has no comment that cites a ticket decision number', () => {
     assert.deepEqual(files.flatMap(file => decisionCitations(`src/${file.name}`, file.source)), []);
@@ -1073,6 +1178,18 @@ describe('structure of src/', () => {
 
   it('has no object literal asserted with as T or <T>', () => {
     assert.deepEqual(objectLiteralAssertionsOf(files), []);
+  });
+
+  it('has no native join of config.scratchDir interpolated into a template literal, and still finds the posix.join substitutions of src/index.ts', () => {
+    assert.deepEqual(nativeScratchDirJoinsOf(files), []);
+    const index = files.find(file => file.name === 'index.ts')?.source ?? '';
+    const lineOf = (needle: string) => index.slice(0, index.indexOf(needle)).split('\n').length;
+    const issues = lineOf("posix.join(ws.config.scratchDir, feature, 'issues')");
+    const retro = lineOf("posix.join(ws.config.scratchDir, feature, 'retro.md')");
+    assert.deepEqual(scratchDirTemplateJoins('index.ts', index).filter(record => !record.native), [
+      { line: issues, native: false },
+      { line: retro, native: false },
+    ]);
   });
 });
 
