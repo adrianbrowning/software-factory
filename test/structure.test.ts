@@ -918,7 +918,10 @@ describe('shortIncludesOf', () => {
     { title: 'a short literal in an assert.rejects arrow predicate', source: "await assert.rejects(f(), (e: Error) => e.message.includes('id'));", literal: "'id'", method: 'rejects' },
     { title: 'an empty double-quoted literal', source: throwing('(e: Error) => e.message.includes("")'), literal: '""' },
     { title: 'a substitution-free template literal of 2 characters', source: throwing('(e: Error) => e.message.includes(`ab`)'), literal: '`ab`' },
-    { title: 'a literal of 3 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ ')"), literal: "'✖ '" },
+    { title: 'a literal of 2 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ ')"), literal: "'✖ '" },
+    { title: 'a literal of 3 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ x')"), literal: "'✖ x'" },
+    { title: 'a literal of exactly 3 code points', source: throwing("(e: Error) => e.message.includes('abc')"), literal: "'abc'" },
+    { title: 'a literal of 2 astral code points holding 4 UTF-16 units', source: throwing("(e: Error) => e.message.includes('😀😀')"), literal: "'😀😀'" },
     { title: 'a negated call', source: throwing("(e: Error) => !e.message.includes('x')"), literal: "'x'" },
     { title: 'an optional-chaining call', source: throwing("(e: Error) => e.message?.includes('id')"), literal: "'id'" },
     { title: 'a function-expression predicate', source: throwing("function (e: Error) { return e.message.includes('id'); }"), literal: "'id'" },
@@ -941,6 +944,7 @@ describe('shortIncludesOf', () => {
     { title: 'a regex test in a predicate', source: throwing('(e: Error) => /id/.test(e.message)') },
     { title: 'a startsWith call in a predicate', source: throwing("(e: Error) => e.message.startsWith('id')") },
     { title: 'a predicate of a call on a receiver other than assert', source: "expect.throws(() => f(), (e: Error) => e.message.includes('id'));" },
+    { title: 'a short includes in the predicate of assert.doesNotThrow', source: 'assert.doesNotThrow(() => f(), (e: Error) => e.message.includes(\'id\'));' },
   ];
   for (const { title, source } of unflagged) {
     it(`reports nothing for ${title}`, () => {
@@ -951,6 +955,11 @@ describe('shortIncludesOf', () => {
   it('reports the line the literal starts on for a call split over several lines, and found uses the same line', () => {
     const source = ['assert.throws(', '  () => f(),', '  (e: Error) =>', '    e.message.includes(', "      'id',", '    ),', ');'].join('\n');
     assert.deepEqual(scan(source), { found: ['test/x.test.ts:5'], problems: [message(5, "'id'")] });
+  });
+
+  it('reports a literal once when an assert.throws is nested in the predicate of another', () => {
+    const source = "assert.throws(f, (e: Error) => { assert.throws(g, (i: Error) => i.message.includes('id')); return true; });";
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
   });
 
   it('does not take a marker on the line of the call when the literal starts on a later line', () => {
