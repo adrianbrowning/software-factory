@@ -60,7 +60,7 @@ const FLAGGED_UNION = '$flaggedUnion';
  */
 function advertise(schema: z.ZodType) {
   const parameters = z.toJSONSchema(schema) as Record<string, unknown>;
-  // A second conversion marks each union with a custom error. The mark can change how zod compacts an enclosing union, so only the plain schema decides what is rendered as anyOf or oneOf: the walk follows the marked one and reads the plain node at the same place.
+  // A second conversion marks each union with a custom error. The mark can change how zod compacts an enclosing union or folds an intersection, so only the plain schema decides what is rendered as anyOf or oneOf: the walk follows the marked one and reads the plain node at the same place.
   const marked = z.toJSONSchema(schema, {
     override({ zodSchema, jsonSchema }) {
       const { type, error } = zodSchema._zod.def;
@@ -76,9 +76,14 @@ function advertise(schema: z.ZodType) {
     const plain = plainNode as Record<string, unknown>;
     if (record[FLAGGED_UNION] === true) {
       const keyword = 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
-      if (keyword !== undefined) lines.push(`  ${pointer || '(root)'} ${keyword}`);
+      const line = `  ${pointer || '(root)'} ${keyword}`;
+      if (keyword !== undefined && !lines.includes(line)) lines.push(line);
     }
-    for (const [key, child] of Object.entries(record)) walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+    for (const [key, child] of Object.entries(record)) {
+      // The mark keeps zod from folding an intersection into its union, so the marked tree can hold allOf where the plain node is folded: each member then stands for the plain node itself.
+      if (key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) for (const member of child) walk(member, plain, pointer);
+      else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+    }
   };
   walk(marked, parameters, '');
   return { lines, parameters };

@@ -99,6 +99,73 @@ describe('toolRegistrar refuses a zod union with a custom error rendered as anyO
       error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/a~1b~0c anyOf`,
     );
   });
+
+  it('names the root as (root) when the schema is itself a flagged union', () => {
+    const { pi, registered } = fakePi();
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', flaggedUnion())),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  (root) anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
+  it('refuses a flagged union under default', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ d: flaggedUnion().default({ a: 'x' }) });
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/d anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
+  it('refuses a z.xor with a custom error as oneOf', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ p: z.xor(branches(), { error: () => 'x' }) });
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/p oneOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
+  it('refuses a custom-error union with a z.never branch, which renders anyOf', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ p: z.union([z.strictObject({ a: z.string() }), z.never()], { error: () => 'x' }) });
+    const rendered = Object.keys(z.toJSONSchema(schema).properties?.p ?? {});
+    const keyword = rendered.includes('anyOf') ? 'anyOf' : 'oneOf';
+    assert.ok(rendered.includes(keyword));
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/p ${keyword}`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
+  it('refuses a flagged union that zod distributes into the anyOf of an intersection', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ p: z.intersection(flaggedUnion(), z.strictObject({ c: z.string() })) });
+    const rendered = Object.keys(z.toJSONSchema(schema).properties?.p ?? {});
+    assert.ok(rendered.includes('anyOf') && !rendered.includes('allOf'));
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/p anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
+  it('refuses a flagged union in one of two intersected objects that both hold the same union property', () => {
+    const { pi, registered } = fakePi();
+    const plainUnion = z.union(branches());
+    const schema = z.intersection(z.strictObject({ p: flaggedUnion() }), z.strictObject({ p: plainUnion }));
+    const rendered = Object.keys(z.toJSONSchema(schema).properties?.p ?? {});
+    assert.ok(rendered.includes('anyOf') && !rendered.includes('allOf'));
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error => error instanceof Error && error.message === `${firstLine('factory_x')}\n  /properties/p anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
 });
 
 describe('toolRegistrar registers a definition that holds no flagged union', () => {
