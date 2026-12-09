@@ -98,6 +98,33 @@ describe('factory_start reply names the run mode', () => {
   });
 });
 
+describe('the mode sentence stays out of the other texts', () => {
+  const MODE = /Mode: (headless|interactive)\./;
+
+  it('is not in the /factory headless start message or the /factory resume continuation', async () => {
+    using repo = tempRepo('factory-mode-sentence-cmd-', CHECKS_OK);
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md');
+    await command('resume ticket');
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent.filter(message => MODE.test(message)), []);
+  });
+
+  it('is not in the factory_status text or its next action, in intake or paused', async () => {
+    using repo = tempRepo('factory-mode-sentence-status-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    const intake = await call('factory_status', {});
+    assert.match(intake, /Ask the user no questions/);
+    assert.doesNotMatch(intake, MODE);
+
+    await call('factory_pause', { reason: 'testing' });
+    const paused = await call('factory_status', {});
+    assert.match(paused, /The run is paused\./);
+    assert.doesNotMatch(paused, MODE);
+  });
+});
+
 describe('/factory headless', () => {
   it('starts a run with mode headless through the same start path, then sends a turn that continues it', async () => {
     using repo = tempRepo('factory-headless-cmd-', CHECKS_OK);
