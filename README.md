@@ -522,8 +522,9 @@ A pass decides the check and the whole command does not run. The summary line re
 comment-only slice by its commentOnlyChecks command: <entry command>`. A comment-only run that fails, times out or
 cannot start is discarded: the whole command runs and decides the check as described below, and its summary line ends
 with ` (after a failed comment-only run)`. The test-only rules take precedence: on a test-only slice a `testOnlyFiles`
-template runs for its check and a check without one runs its whole command, on a slice of test paths that is not
-test-only every check runs its whole command, and in both cases the `commentOnlyChecks` entry never runs.
+template runs for its check and a check without one runs its whole command (the `Test-only slice:` line lists those),
+on a slice that gets the line for every check each check runs its whole command, and in both cases the
+`commentOnlyChecks` entry never runs.
 With `commentOnlyChecks` unset, for a check without an entry, or for a slice that is not comment-only, a check runs its
 whole command unless another rule narrows it.
 
