@@ -69,23 +69,38 @@ function advertise(schema: z.ZodType) {
       else if (type === 'nullable') delete jsonSchema[FLAGGED_UNION];
     },
   }) as Record<string, unknown>;
-  const lines: string[] = [];
+  const found = new Map<string, string>();
   const walk = (markedNode: unknown, plainNode: unknown, pointer: string) => {
     if (typeof markedNode !== 'object' || markedNode === null || typeof plainNode !== 'object' || plainNode === null) return;
     const record = markedNode as Record<string, unknown>;
     const plain = plainNode as Record<string, unknown>;
-    if (record[FLAGGED_UNION] === true) {
-      const keyword = 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
-      const line = `  ${pointer || '(root)'} ${keyword}`;
-      if (keyword !== undefined && !lines.includes(line)) lines.push(line);
-    }
+    const keyword = 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
+    if (record[FLAGGED_UNION] === true && keyword !== undefined) found.set(pointer, keyword);
     for (const [key, child] of Object.entries(record)) {
-      // The mark keeps zod from folding an intersection into its union, so the marked tree can hold allOf where the plain node is folded: each member then stands for the plain node itself.
-      if (key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) for (const member of child) walk(member, plain, pointer);
-      else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+      if (key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) {
+        // The mark keeps zod from folding an intersection into its union, so the marked tree can hold allOf where the plain node is folded. A member that holds the union stands for the plain node itself; any other member was folded into each branch of the plain union, at the same index.
+        const members = child.filter((member): member is Record<string, unknown> => typeof member === 'object' && member !== null);
+        const holdsUnion = (member: Record<string, unknown>) => Array.isArray(member.anyOf) || Array.isArray(member.oneOf);
+        const branches = keyword === undefined ? undefined : plain[keyword];
+        for (const member of members) {
+          if (holdsUnion(member) || !Array.isArray(branches)) walk(member, plain, pointer);
+          else branches.forEach((branch, index) => walk(member, branch, `${pointer}/${keyword}/${index}`));
+        }
+      } else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
     }
   };
   walk(marked, parameters, '');
+  // Walking folded members can reach a union out of order, so the lines follow the position of each union node in the plain schema, depth-first.
+  const order = new Map<string, number>();
+  const position = (node: unknown, pointer: string) => {
+    if (typeof node !== 'object' || node === null) return;
+    order.set(pointer, order.size);
+    for (const [key, child] of Object.entries(node)) position(child, `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+  };
+  position(parameters, '');
+  const lines = [...found]
+    .sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+    .map(([pointer, keyword]) => `  ${pointer || '(root)'} ${keyword}`);
   return { lines, parameters };
 }
 

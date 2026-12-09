@@ -154,6 +154,20 @@ describe('toolRegistrar refuses a zod union with a custom error rendered as anyO
     assert.deepEqual(registered, []);
   });
 
+  it('refuses a flagged union in the object member of a distributed intersection at each folded branch', () => {
+    const { pi, registered } = fakePi();
+    const schema = z.strictObject({ p: z.intersection(z.strictObject({ q: flaggedUnion() }), flaggedUnion()) });
+    const rendered = z.toJSONSchema(schema).properties?.p;
+    assert.deepEqual(rendered && typeof rendered === 'object' && Object.keys(rendered), ['anyOf']);
+    assert.throws(
+      () => toolRegistrar(pi).tool(definition('factory_x', schema)),
+      error =>
+        error instanceof Error &&
+        error.message === `${firstLine('factory_x')}\n  /properties/p anyOf\n  /properties/p/anyOf/0/properties/q anyOf\n  /properties/p/anyOf/1/properties/q anyOf`,
+    );
+    assert.deepEqual(registered, []);
+  });
+
   it('refuses a flagged union in one of two intersected objects that both hold the same union property', () => {
     const { pi, registered } = fakePi();
     const plainUnion = z.union(branches());
