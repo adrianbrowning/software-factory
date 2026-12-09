@@ -270,6 +270,18 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
     assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
   });
 
+  it('registers a union-free property whose const or enum value holds the marker and anyOf keys', () => {
+    const marker = { $flaggedUnion: true, anyOf: [] };
+    const looksFlagged = () => z.object({ $flaggedUnion: z.boolean(), anyOf: z.array(z.string()) });
+    const schema = z.strictObject({ c: looksFlagged().meta({ const: marker }), e: looksFlagged().meta({ enum: [marker] }) });
+    const rendered = z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>;
+    assert.deepEqual(rendered.c!.const, marker);
+    assert.deepEqual(rendered.e!.enum, [marker]);
+    const { pi, registered } = fakePi();
+    toolRegistrar(pi).tool(definition('factory_x', schema));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
   it('refuses a flagged union in a property named like a data keyword', () => {
     const { pi, registered } = fakePi();
     const schema = z.strictObject({ default: flaggedUnion(), enum: flaggedUnion() });
