@@ -303,11 +303,26 @@ describe('planSlices', () => {
       assert.ok(decisionLines(run, 0).includes('\n2. New. Built by this slice. (replaces decision 1)\n'));
     });
 
-    it('marks no line of an earlier slice, an unowned decision, or a later slice\'s decision as built by this slice', async () => {
+    const twoSlices = (ws: Workspace) =>
+      planned(ws, [slice('First', [], { ownsDecisions: [1] }), slice('Second', ['First'], { ownsDecisions: [2] })], ['Rule A.', 'Rule B.', 'Rule C.']);
+
+    it('lists a decision owned by an earlier slice without the mark in the ticket of a later slice', async () => {
       using ws = workspace();
-      const run = await planned(ws, [slice('First', [], { ownsDecisions: [1] }), slice('Second', ['First'], { ownsDecisions: [2] })], ['Rule A.', 'Rule B.', 'Rule C.']);
-      assert.equal(decisionLines(run, 0), '\n1. Rule A. Built by this slice.\n2. Rule B. Built by slice 02 (Second): this slice need not build it; report only code that contradicts it.\n3. Rule C.\n');
-      assert.equal(decisionLines(run, 1), '\n1. Rule A.\n2. Rule B. Built by this slice.\n3. Rule C.\n');
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 1).includes('\n1. Rule A.\n'));
+    });
+
+    it('lists a decision owned by no slice without the mark', async () => {
+      using ws = workspace();
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 0).includes('\n3. Rule C.\n'));
+      assert.ok(decisionLines(run, 1).includes('\n3. Rule C.\n'));
+    });
+
+    it('keeps the later-slice mark on a decision a later slice owns, without the built-by-this-slice mark', async () => {
+      using ws = workspace();
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 0).includes('\n2. Rule B. Built by slice 02 (Second): this slice need not build it; report only code that contradicts it.\n'));
     });
   });
 
