@@ -154,7 +154,13 @@ const oneBehavior = [{ behavior: 'does it', seenRed: true, red: 'failed', test: 
 const emptyRepo = () => tempRepo('factory-index-', { 'README.md': 'base\n' });
 
 describe('implementer sessions', () => {
-  /** Starts a run on slice 01 of the empty repo at `root`, with the main and factory-implementer callers. */
+  /**
+   * Starts a run on slice 01 of the empty repo at `root`, with the main and factory-implementer callers.
+   *
+   * Slice 01's `parentBranch` is the full base commit sha that `factory_plan` pinned for baseRef 'main', not the
+   * branch name 'main', so a refusal message that names the slice's parent prints that sha. A test gets it with
+   * `String(git(root, 'rev-parse', 'HEAD')).trim()` after `startedRun` returns and before the test makes its own commits.
+   */
   const startedRun = async (root: string, checks = 'true', sliceExtra: Record<string, unknown> = {}) => {
     const handlers = new Map<string, Handler>();
     const tools = load({ handlers });
