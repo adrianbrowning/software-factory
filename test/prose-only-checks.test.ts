@@ -238,6 +238,13 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
+  it('when the slice has an empty diff (an empty commit)', async () => {
+    const t = await setup();
+    sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
   it('when proseOnlyChecks is unset', async () => {
     const t = await setup({ proseOnly: {} });
     commitFile(t.ws, 'CODING_STANDARDS.md');
