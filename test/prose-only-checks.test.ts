@@ -33,12 +33,12 @@ async function setup(options: Setup = {}) {
   const ws = workspace({ checks, proseOnlyChecks: proseOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
   writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
-  writeFileSync(gitFile('prose.sh'), `echo P >> .git/prose-runs\n${proseStderr === undefined ? '' : `echo '${proseStderr}' >&2\n`}sleep ${proseSleep}\nexit ${proseExit}\n`);
+  writeFileSync(gitFile('prose.sh'), `echo P >> .git/prose-runs\necho "$*" >> .git/prose-args\n${proseStderr === undefined ? '' : `echo '${proseStderr}' >&2\n`}sleep ${proseSleep}\nexit ${proseExit}\n`);
   for (const file of base) commitFile(ws, file);
   await newRun(ws, [slice('Feature')]);
   await step(ws, run => nextSlice(ws, run));
   const lines = (name: string) => (existsSync(gitFile(name)) ? readFileSync(gitFile(name), 'utf8').split('\n').filter(Boolean) : []);
-  return { ws, checkRuns: () => lines('check-runs'), proseRuns: () => lines('prose-runs').length };
+  return { ws, checkRuns: () => lines('check-runs'), proseRuns: () => lines('prose-runs').length, proseArgs: () => lines('prose-args') };
 }
 
 function commitFile(ws: { root: string }, file: string) {
@@ -70,6 +70,18 @@ describe('factory_checks prose-only mode: the proseOnlyChecks command decides', 
     assert.match(result.summary[0] ?? '', PASSED(CHECK, BY_ENTRY));
     const event = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass');
     assert.match(event?.detail ?? '', PASSED(CHECK, BY_ENTRY));
+  });
+
+  it('runs an entry that holds a literal {files} unchanged, with no substitution', async () => {
+    const t = await setup({ proseOnly: { [CHECK]: `${ENTRY} {files}` } });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.proseArgs(), ['{files}']);
+    assert.deepEqual(t.checkRuns(), []);
+    assert.match(result.summary.join('\n'), PASSED(CHECK, `${BY_ENTRY} \\{files\\}`));
   });
 
   it('accepts README.md together with AGENTS.md, and a second check without an entry runs its whole command', async () => {
@@ -153,10 +165,19 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  // CHANGELOG, not README: README.MD would collide with the committed README.md on a case-insensitive file system.
-  it('when the slice changes only a file whose extension is .MD', async () => {
+  it('when the slice changes only README.MD', async () => {
     const t = await setup();
-    commitFile(t.ws, 'CHANGELOG.MD');
+    // Through the index, not the working tree: on a case-insensitive file system README.MD would overwrite the committed README.md.
+    const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
+    sh(t.ws.root, 'update-index', '--add', '--cacheinfo', `100644,${blob},README.MD`);
+    sh(t.ws.root, 'commit', '-qm', 'add README.MD');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice changes only skills/software-factory/SKILL.md', async () => {
+    const t = await setup();
+    commitFile(t.ws, 'skills/software-factory/SKILL.md');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
@@ -205,6 +226,14 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     const t = await setup({ base: ['OLD.md'] });
     sh(t.ws.root, 'rm', '-q', 'OLD.md');
     sh(t.ws.root, 'commit', '-qm', 'remove OLD.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('when the slice renames a root .md file, which lists its deleted old path', async () => {
+    const t = await setup({ base: ['OLD.md'] });
+    sh(t.ws.root, 'mv', 'OLD.md', 'NEW.md');
+    sh(t.ws.root, 'commit', '-qm', 'rename OLD.md');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
