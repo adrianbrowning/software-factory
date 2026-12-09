@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runFirstCheck } from '../src/check-rerun.ts';
 import type { CommandResult } from '../src/exec.ts';
 import { runChecks } from '../src/review.ts';
-import { readRun, type Workspace } from '../src/run.ts';
+import { activeSlice, readRun, type Slice, type Workspace } from '../src/run.ts';
 import { nextSlice } from '../src/workflow.ts';
 import { newRun, quietHost, sh, slice, step, workspace } from './helpers.ts';
 
@@ -24,7 +24,7 @@ type Setup = {
   checks?: string[];
   comment?: Record<string, string>;
   testOnly?: Record<string, string>;
-  base?: Record<string, string>;
+  base?: Record<string, string | Buffer>;
   checkExit?: number;
   commentExit?: number;
   commentSleep?: number;
@@ -61,7 +61,7 @@ async function setup(options: Setup = {}): Promise<Fixture> {
   return { ws, scripts, checkRuns: () => lines('check-runs'), commentRuns: () => lines('comment-runs').length, commentArgs: () => lines('comment-args'), targetedRuns: () => lines('targeted-runs') };
 }
 
-function commitFile(ws: { root: string }, file: string, content = 'x\n') {
+function commitFile(ws: { root: string }, file: string, content: string | Buffer = 'x\n') {
   mkdirSync(dirname(join(ws.root, file)), { recursive: true });
   writeFileSync(join(ws.root, file), content);
   sh(ws.root, 'add', '--', file);
@@ -214,6 +214,35 @@ describe('factory_checks comment-only mode: an entry run that does not pass fall
   });
 });
 
+describe('factory_checks comment-only mode: the slice-state conditions of the diff rule do not gate the entry', () => {
+  const arranged: Record<string, (target: Slice, ws: Workspace) => void> = {
+    'a targeted review': (target, ws) => {
+      target.targeting = { base: sh(ws.root, 'rev-parse', 'main'), domains: ['bug'], from: '01-r1' };
+    },
+    'a Record deferred items slice': target => {
+      target.record = true;
+    },
+    'an unresolved item': target => {
+      target.unresolved = ['an accepted finding'];
+    },
+  };
+  for (const [name, arrange] of Object.entries(arranged)) {
+    it(`runs the entry on a slice with ${name}`, async () => {
+      const t = await setup({ base: { 'src/a.ts': A_OLD } });
+      using ws = t.ws;
+      commitFile(ws, 'src/a.ts', A_NEW);
+      const result = await step(ws, run => {
+        arrange(activeSlice(run) as Slice, ws);
+        return runChecks(ws, run);
+      });
+      assert.ok(result.passed);
+      assert.equal(t.commentRuns(), 1);
+      assert.deepEqual(t.checkRuns(), []);
+      assert.match(result.summary.join('\n'), PASSED(CHECK, BY_ENTRY));
+    });
+  }
+});
+
 describe('runFirstCheck comment-only mode: a start that throws', () => {
   const passed = { clockJumpMs: 0, cpuBusyPercent: 0, cpus: 1, durationMs: 1, exitCode: 0, loadEnd: 0, lastStream: undefined, loadStart: 0, stderr: '', stdout: '', timedOut: false } satisfies CommandResult;
 
@@ -261,6 +290,41 @@ describe('factory_checks comment-only mode: a slice that is not comment-only run
     ],
     'an added eslint-disable-next-line comment line in a .ts file': [{ 'src/a.ts': A }, t => commitFile(t.ws, 'src/a.ts', `// eslint-disable-next-line no-console\n${A}`)],
     'a .ts file whose new side has a syntax error': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', '// new\nexport const a = ;\n')],
+    'a copied .ts file (an added file next to a comment change)': [
+      { 'src/a.ts': `// old\n${A}` },
+      t => {
+        writeFileSync(join(t.ws.root, 'src/a.ts'), `// new\n${A}`);
+        writeFileSync(join(t.ws.root, 'src/b.ts'), `// old\n${A}`);
+        sh(t.ws.root, 'add', '-A');
+        sh(t.ws.root, 'commit', '-qm', 'copy and comment');
+      },
+    ],
+    'a .ts file whose mode changes next to a comment change': [
+      { 'src/a.ts': `// old\n${A}` },
+      t => {
+        writeFileSync(join(t.ws.root, 'src/a.ts'), `// new\n${A}`);
+        chmodSync(join(t.ws.root, 'src/a.ts'), 0o755);
+        sh(t.ws.root, 'add', 'src/a.ts');
+        sh(t.ws.root, 'update-index', '--chmod=+x', 'src/a.ts');
+        sh(t.ws.root, 'commit', '-qm', 'comment and mode');
+      },
+    ],
+    'a .ts file that becomes a symbolic link': [
+      { 'src/a.ts': `// old\n${A}` },
+      t => {
+        rmSync(join(t.ws.root, 'src/a.ts'));
+        symlinkSync('b.ts', join(t.ws.root, 'src/a.ts'));
+        sh(t.ws.root, 'add', 'src/a.ts');
+        sh(t.ws.root, 'commit', '-qm', 'symlink');
+      },
+    ],
+    'a .ts file with invalid UTF-8 on the new side': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', Buffer.concat([Buffer.from('// new '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${A}`)]))],
+    'a .ts file with invalid UTF-8 on the old side': [
+      { 'src/a.ts': Buffer.concat([Buffer.from('// old '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${A}`)]) },
+      t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`),
+    ],
+    'a .ts file with a NUL byte on the old side': [{ 'src/a.ts': `// old\0\n${A}` }, t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`)],
+    'a .ts file with a syntax error on the old side': [{ 'src/a.ts': '// old\nexport const a = ;\n' }, t => commitFile(t.ws, 'src/a.ts', `// new\n${A}`)],
     'a .ts file with a NUL byte on one side': [{ 'src/a.ts': `// old\n${A}` }, t => commitFile(t.ws, 'src/a.ts', `// new\0\n${A}`)],
     'an empty diff (an empty commit)': [{}, t => sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty')],
   };
