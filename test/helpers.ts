@@ -87,6 +87,7 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       maxRounds: 1,
       models: {},
       proseOnlyChecks: {},
+      proseOnlyDirs: [],
       rerunFiles: {},
       rerunFilesTries: 3,
       scratchDir: '.scratch',

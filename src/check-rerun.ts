@@ -103,17 +103,21 @@ export async function changesOnlyTestPaths(root: string, parentBranch: string) {
 }
 
 /**
- * Whether the slice is prose-only: `git diff --name-only -z --no-renames <parent>...HEAD` lists at least one path, every
- * path is a file directly in the repository root whose name ends in lowercase `.md`, none starts with `-`, none has a
- * test file name (`TEST_FILE_NAME`), and no path is deleted at HEAD (with `--no-renames` a rename lists its deleted old path).
+ * Whether the slice is prose-only: `git diff --name-only -z --no-renames <parent>...HEAD` lists at least one path, no path
+ * starts with `-` or has a test file name (`TEST_FILE_NAME`), no path is deleted at HEAD (with `--no-renames` a rename lists
+ * its deleted old path), and every path is a Markdown file: a file directly in the repository root whose name ends in
+ * lowercase `.md`, or a lowercase `.md` file at any depth under a `proseOnlyDirs` directory (the path starts with the
+ * directory and `/`). The comparison is case-sensitive, so no other subdirectory counts.
  */
-export async function isProseOnlySlice(root: string, parentBranch: string) {
+export async function isProseOnlySlice(root: string, parentBranch: string, proseOnlyDirs: readonly string[] = []) {
   const files = await diffPaths(root, parentBranch);
-  if (files.length === 0 || files.some(file => !ROOT_MARKDOWN.test(file) || file.startsWith('-') || TEST_FILE_NAME.test(file))) return false;
+  const isProse = (file: string) => ROOT_MARKDOWN.test(file) || proseOnlyDirs.some(dir => file.startsWith(`${dir}/`) && NESTED_MARKDOWN.test(file.slice(dir.length + 1)));
+  if (files.length === 0 || files.some(file => !isProse(file) || file.startsWith('-') || TEST_FILE_NAME.test(file))) return false;
   return (await diffPaths(root, parentBranch, '--diff-filter=D')).length === 0;
 }
 
 const ROOT_MARKDOWN = /^[^/]+\.md$/;
+const NESTED_MARKDOWN = /^(?:[^/]+\/)*[^/]+\.md$/;
 
 /**
  * The first run of a check. For a check with a `testOnlyFiles` template on a test-only slice (`testFiles` is the slice's

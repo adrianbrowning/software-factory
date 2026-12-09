@@ -200,8 +200,8 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const testFiles = await changedTestFiles(ws.root, slice.parentBranch);
   // The hint also covers a slice of test paths with a test file that changedTestFiles rejects (a helper under test/ next to a test file, a deleted test file, a path starting with `-`), where no template runs.
   const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
-  // A prose-only slice (every changed path is a root-level .md file) runs a check's `proseOnlyChecks` command first; the diff is read only when that key is set.
-  const proseSlice = testFiles === undefined && Object.keys(ws.config.proseOnlyChecks).length > 0 && await isProseOnlySlice(ws.root, slice.parentBranch);
+  // A prose-only slice (every changed path is a root-level .md file or a lowercase .md file under a `proseOnlyDirs` directory, case-sensitive) runs a check's `proseOnlyChecks` command first; the diff is read only when that key is set.
+  const proseSlice = testFiles === undefined && Object.keys(ws.config.proseOnlyChecks).length > 0 && await isProseOnlySlice(ws.root, slice.parentBranch, ws.config.proseOnlyDirs);
   for (const command of run.checks) {
     signal?.throwIfAborted();
     results.push(await runFirstCheck(ws, command, testFiles, env, signal, undefined, proseSlice));

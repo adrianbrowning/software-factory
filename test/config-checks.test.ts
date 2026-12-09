@@ -69,3 +69,22 @@ describe('parseConfig proseOnlyChecks', () => {
     });
   }
 });
+
+describe('parseConfig proseOnlyDirs', () => {
+  it('defaults to no directories', () => {
+    assert.deepEqual(parseConfig({}).proseOnlyDirs, []);
+  });
+
+  it('accepts relative directory paths and returns them unchanged', () => {
+    const dirs = ['docs', 'docs/guides', 'my notes'];
+    assert.deepEqual(parseConfig({ proseOnlyDirs: dirs }).proseOnlyDirs, dirs);
+  });
+
+  for (const entry of ['', '/docs', 'docs/', './docs', '../docs', 'docs/../src', 'docs//guides', 'docs\\guides', '-docs']) {
+    it(`rejects the entry ${JSON.stringify(entry)} with the issue message at the entry's path`, () => {
+      assert.throws(() => parseConfig({ proseOnlyDirs: [entry] }), {
+        message: `.omp/factory.json: ✖ proseOnlyDirs entry "${entry}" must be a relative directory path with no empty, "." or ".." segment\n  → at proseOnlyDirs[0]`,
+      });
+    });
+  }
+});
