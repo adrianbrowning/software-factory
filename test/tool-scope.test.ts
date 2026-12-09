@@ -255,6 +255,8 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
     const schema = z.strictObject({
       p: z.object({ $flaggedUnion: z.boolean(), anyOf: z.array(z.string()) }).default({ $flaggedUnion: true, anyOf: [] }),
     });
+    const rendered = (z.toJSONSchema(schema).properties as Record<string, Record<string, unknown>>).p!;
+    assert.deepEqual(rendered.default, { $flaggedUnion: true, anyOf: [] });
     toolRegistrar(pi).tool(definition('factory_x', schema));
     assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
   });
