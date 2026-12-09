@@ -210,6 +210,20 @@ describe('toolRegistrar registers a definition that holds no flagged union', () 
     assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
   });
 
+  it('registers a custom error on a refine, which is not a union', () => {
+    const { pi, registered } = fakePi();
+    toolRegistrar(pi).tool(definition('factory_x', z.strictObject({ p: z.string().refine(() => true, { error: 'x' }) })));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+  });
+
+  it('registers a pattern keyword, which is not a union', () => {
+    const { pi, registered } = fakePi();
+    toolRegistrar(pi).tool(definition('factory_x', z.strictObject({ p: z.string().regex(/^a/) })));
+    assert.deepEqual(registered.map(tool => tool.name), ['factory_x']);
+    const p = (registered[0]!.parameters.properties as Record<string, Record<string, unknown>>).p!;
+    assert.equal(p.pattern, '^a');
+  });
+
   it('registers permissive objects with no union', () => {
     const { pi, registered } = fakePi();
     toolRegistrar(pi).startTool(definition('factory_x', z.strictObject({ escalate: z.array(escalateInputSchema) })));
