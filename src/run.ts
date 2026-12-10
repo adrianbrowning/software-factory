@@ -40,11 +40,11 @@ export const SEVERITIES = ['critical', 'high', 'observation'] as const;
 export const OBSERVATION_CATEGORIES = ['correctness', 'missing-test', 'misleading-doc', 'naming', 'structure', 'style'] as const;
 export type ObservationCategory = (typeof OBSERVATION_CATEGORIES)[number];
 
-/** Where a slice's batch of observations puts one by default: work that is wrong or unproven waits in the end queue, taste is left. 'fix-once' fixes the observation in this slice while the slice has none placed as fixed (so a slice never loops on fix rounds), then it takes the end-queue default. `fixesOnceInSlice` is the one owner of whether a category is fixed once in a given slice: the table's 'fix-once' rows, plus 'correctness' on a follow-up slice built from end-queue items (slice.fromEndQueue). defaultChoice in place.ts reads it and holds no category rule of its own; a fixed-once observation then defers to the sink or leaves on a follow-up slice, never the end queue. */
+/** Where a slice's batch of observations puts one by default: work that is wrong is queued at the end, taste is left. 'fix-once' (misleading-doc, missing-test) fixes the observation in this slice while the slice has none placed as fixed (so a slice never loops on fix rounds), then it takes the end-queue default. `fixesOnceInSlice` is the one owner of whether a category is fixed once in a given slice: the table's 'fix-once' rows, plus 'correctness' on a follow-up slice built from end-queue items (slice.fromEndQueue). defaultChoice in place.ts reads it and holds no category rule of its own; a fixed-once observation then defers to the sink or leaves on a follow-up slice, never the end queue. */
 export const DEFAULT_PLACEMENT = {
   correctness: 'end',
   'misleading-doc': 'fix-once',
-  'missing-test': 'end',
+  'missing-test': 'fix-once',
   naming: 'leave',
   structure: 'leave',
   style: 'leave',
@@ -78,7 +78,7 @@ export const findingSchema = z.object({
     .string()
     .regex(/^[a-z0-9-]+$/)
     .describe('Stable id: {domain}-{kebab-case-title}, no line numbers'),
-  line: z.number().int().positive().optional().describe('New-file line inside one of the diff hunks for this path; omit for file-level findings'),
+  line: z.number().int().positive().optional().describe('New-file line inside one of the new-side hunk ranges listed for this path in CHANGED FILES; omit for file-level findings'),
   path: text.describe('Repo-relative path from the CHANGED FILES list'),
   problem: text.describe('What is wrong and why it matters'),
   severity: z.enum(SEVERITIES),
@@ -135,7 +135,7 @@ export const sliceInputSchema = z.object({
   noTestReason: text
     .optional()
     .describe('Empty seams: why the slice has nothing to test. With seams: a behavior-preserving refactor, why no test needs to go red first'),
-  /** Numbers of recorded decisions this slice builds; a slice before it marks them as built later (renderDecisions). */
+  /** Numbers of recorded decisions this slice builds; a slice before it marks them as built later (renderDecisions), and its own ticket lists each in force as an acceptance line (ownedDecisionLines), only on a slice with at least one seam and no noTestReason. */
   ownsDecisions: z
     .array(z.number().int().positive())
     .optional()
@@ -159,6 +159,19 @@ const phaseSchema = z.enum(['checks', 'fix', 'implement', 'ready', 'review']);
 /** SHA-1 or SHA-256 object name. */
 const sha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
 
+const carriedBase = { green: z.boolean(), review: text, sliceId: text, sliceTitle: text };
+/**
+ * One item carried into a slice: an observation (the finding, with the review, the slice and green flag of the review that kept it)
+ * or a note (the redacted note text with the same fields). Its ledger key is `itemKey(review, finding.id)`, never read from rendered text; `renderCarriedRecord` writes the ticket section.
+ */
+export const carriedRecordSchema = z.discriminatedUnion('kind', [
+  z.object({ ...carriedBase, finding: findingSchema, kind: z.literal('observation') }),
+  z.object({ ...carriedBase, kind: z.literal('note'), note: text }),
+]);
+export type CarriedRecord = z.infer<typeof carriedRecordSchema>;
+/** An item of a slice's `carried` list: a record, or a rendered section string (a legacy state-file section, or an end-queue section factory_follow_up moved in). */
+export type CarriedItem = string | CarriedRecord;
+
 /** An observation waiting for placement: the finding, the category that sets its default, the review it came from, and that review's commit. */
 const unplacedSchema = z.object({
   category: z.enum(OBSERVATION_CATEGORIES),
@@ -177,6 +190,10 @@ export type Unplaced = z.infer<typeof unplacedSchema>;
  */
 const submissionSchema = z.object({ agentId: text, amended: z.boolean().optional(), hash: text });
 
+/** A factory-reviewer session recorded at the start of its agent loop for one domain of the review; `ended` is set at its agent_end or session_shutdown. */
+const reviewerSessionSchema = z.object({ agentId: text, domain: z.enum(REVIEW_DOMAINS), ended: z.boolean(), processId: z.number().int(), sessionId: text });
+export type ReviewerSession = z.infer<typeof reviewerSessionSchema>;
+
 const skippedDomainSchema = z.object({ domain: z.enum(REVIEW_DOMAINS), reason: text.describe('Why the diff needs no review in this domain') });
 export const skippedDomainsSchema = z.array(skippedDomainSchema);
 
@@ -188,19 +205,21 @@ const reviewSchema = z.object({
   id: text,
   /** Changed paths and the new-side line ranges of their hunks; a finding must point inside them. */
   lines: z.record(text, z.array(z.tuple([z.number().int().positive(), z.number().int().positive()]))).default({}),
+  /** Reviewer sessions the hooks recorded for this review; a new review starts with none. */
+  reviewers: z.array(reviewerSessionSchema).default([]),
   sha,
   snapshot: text,
   /** Domains the orchestrator left out for this diff; every other domain must submit. */
   skipped: skippedDomainsSchema.default([]),
-  /** Set on a targeted review (see `Slice.targeting`): the review it follows and the new-side lines of the fix diff. Only observations are limited to these lines; blocking findings may be anywhere in the slice diff. */
-  targeted: z.object({ from: text, lines: z.record(text, z.array(z.tuple([z.number().int().positive(), z.number().int().positive()]))) }).optional(),
+  /** Set on a targeted review (see `Slice.targeting`): the review it follows and the new-side lines of the fix diff. Only observations are limited to these lines (or, with no line, to a changed file that has no hunk lines, for example a deleted file); blocking findings may be anywhere in the slice diff. `observationOnly` marks the review of an observation-only round (`Slice.targeting.observationOnly`), which keeps no observation at all. */
+  targeted: z.object({ from: text, observationOnly: z.literal(true).optional(), lines: z.record(text, z.array(z.tuple([z.number().int().positive(), z.number().int().positive()]))) }).optional(),
   submissions: z.partialRecord(z.enum(REVIEW_DOMAINS), submissionSchema),
   validation: submissionSchema.optional(),
 });
 
 /**
  * One thing a fix round asked the implementer to fix: a review finding by its id, or a factory-assigned id for a bug
- * (`bug-f<N>`), a reopen reason (`reopen-f<N>`), a failed check (`check-f<N>-<k>`), or a working tree the checks
+ * (`bug-f<N>`, or `bug-f<N>-<n>` for a bug added to a red review's fix file), a reopen reason (`reopen-f<N>`), a failed check (`check-f<N>-<k>`), or a working tree the checks
  * changed (`tree-f<N>`). `path` and `round` name the fix file that asked for it.
  */
 const fixItemSchema = z.object({ id: text, path: text, round: z.number().int().positive(), summary: text });
@@ -208,20 +227,26 @@ export type FixItem = z.infer<typeof fixItemSchema>;
 
 const sliceSchema = sliceInputSchema.extend({
   branch: text,
-  /** Work carried in from earlier slices' green reviews (factory_carry), as ticket sections; renderTicket lists them. */
-  carried: z.array(text).default([]),
+  /** Work carried in from earlier slices' green reviews (factory_carry, factory_place), as records that renderTicket renders as sections. A string is the legacy form: a rendered section from a state file saved before records, or an end-queue section factory_follow_up moved in; it is rendered verbatim. */
+  carried: z.array(z.union([text, carriedRecordSchema])).default([]),
   /**
    * The checks the slice passed: the commit, and the result of each of the run's checks, in order. A done slice read
    * from an older state file may hold no results (see legacySlice); a legacy pass is trusted to match the run's
    * checks, which a run never changes once kept.
    */
-  checked: z.object({ results: z.array(text), sha }).optional(),
+  checked: z.object({ firstAttemptLogs: z.array(text).optional(), results: z.array(text), sha }).optional(),
   compactions: z.number().int().nonnegative(),
+  /** The parent branch tip this slice's branch was cut from; nextSlice sets it and restack moves it to the parent's new tip. A completing slice that was never reopened restacks its first later branch from here. */
+  cutSha: sha.optional(),
   /** Branch tip when a done slice was reopened; completing it restacks every later slice from this commit. */
   doneSha: sha.optional(),
   fixPath: text.optional(),
   /** Commit the current fix file describes; checks on the same commit mean the fix round changed nothing. */
   fixFromSha: sha.optional(),
+  /** The red factory_checks runs on one commit since the slice last passed checks or ran them on another commit: the commit and the fix rounds those runs counted. A pass on the same commit gives them back (giveBackRounds). `stalled` marks a red run that stalled the slice without counting its round; a stall continue counts it. */
+  redChecks: z.object({ files: z.number().int().nonnegative().optional(), rounds: z.number().int().nonnegative(), sha, stalled: z.literal(true).optional() }).optional(),
+  /** Id of the red review whose fix file is the slice's current one (`fixPath`); set by a red review, cleared by every other fix file and by restartSlice. factory_fix adds a bug to that fix file only while this is set. */
+  redReview: text.optional(),
   /** Fix items from every fix round since the slice's last recorded review; recording a review clears them, and its fix file asks again for the blocking findings and open items. */
   fixItems: z.array(fixItemSchema).default([]),
   /** Fix files written for the slice, counted or not; the next fix file is `<id>-f<fixFiles + 1>`. `fixRounds` is only the fix budget count. A slice saved without it starts from the higher of `fixRounds` and the N in its retained `fixPath` (`<id>-f<N>.md`); see legacySlice. */
@@ -232,7 +257,7 @@ const sliceSchema = sliceInputSchema.extend({
    * so a newer decision needs a new review. A green review from a state file that predates the count has none.
    */
   green: z.object({ decisions: z.number().int().nonnegative().optional(), targeted: z.literal(true).optional() }).optional(),
-  /** Whether the slice's last full green review stands: set by a full green, cleared by a red review and by a fix round that counts. A targeted green completes the slice only while it holds. */
+  /** Whether the slice's last full green review stands: set by a full green and by a full review a headless run accepted unresolved, cleared by a red review and by a fix round that counts. A targeted green completes the slice only while it holds. */
   fullGreen: z.boolean().optional(),
   id: sliceIdSchema,
   /** Decision numbers (1-based) the slice builds; a state file from before ownership owns none. */
@@ -249,12 +274,12 @@ const sliceSchema = sliceInputSchema.extend({
   record: z.literal(true).optional(),
   /** Shared by every Record slice of one batch, so a split Record slice's children fail or succeed together (recordFailed). Absent on a Record slice from an older state file. */
   recordBatch: text.optional(),
-  /** Set while the slice waits for the user to decide on an exhausted fix budget. */
+  /** Set while the slice is stalled: its fix budget is used up (an interactive run waits for the user's decision), or a headless red checks run kept the last fix round for review findings. */
   stalled: z.boolean(),
   /** Kept observations of the slice's reviews, red ones too, that no placement has handled yet; factory_place and factory_complete_slice drain it. Each placement removes its observation (placeObservations). restartSlice keeps them: the slice's commits stay and the ledger keeps its entries too, so they still wait for the slice's batch placement. */
   unplaced: z.array(unplacedSchema).default([]),
-  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. */
-  targeting: z.object({ base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text }).optional(),
+  /** Set by a red review, and by an observation-only fix round: the next review is targeted, over `domains` (plus the required ones), on the changes since `base`, the commit of the review `from`. Cleared when a review is recorded. `observationOnly` marks the round of an observation-only fix round (no bug); a stored targeting without it is the targeting of a red review. `accepted` lists the ids of the review `from`'s accepted-unresolved blocking findings that joined the round: only its targeted green clears their `slice.unresolved` entries. */
+  targeting: z.object({ accepted: z.array(text).optional(), base: sha, domains: z.array(z.enum(REVIEW_DOMAINS)), from: text, observationOnly: z.boolean().optional() }).optional(),
   status: z.enum(['active', 'done', 'pending']),
   /** Exit code of the last unfiltered run of each typecheck command the factory saw in the current implementer session (see ./typecheck.ts); a new implementer session clears it. */
   typecheckRuns: z.record(z.string(), z.number().int()).optional(),
@@ -317,16 +342,26 @@ const agentRecordSchema = z.object({
 });
 export type AgentRecord = z.infer<typeof agentRecordSchema>;
 
-/** A recorded decision. `autonomous` marks one a headless run made without the user. Older state files hold plain strings, loaded as the user's. */
+/** A recorded decision. `autonomous` marks one a headless run made without the user. `supersedes` holds the numbers of the earlier decisions this one replaces. Older state files hold plain strings, loaded as the user's, and records without `supersedes`, which replace nothing. */
 const decisionSchema = z.preprocess(
   value => (typeof value === 'string' ? { text: value } : value),
-  z.object({ author: z.enum(['autonomous', 'user']).default('user'), text }),
+  z.object({ author: z.enum(['autonomous', 'user']).default('user'), supersedes: z.array(z.number().int()).min(1).optional(), text }),
 );
 export type Decision = z.infer<typeof decisionSchema>;
+
+/** ` (replaces decision N)` for a decision that replaces earlier ones, else empty: the ticket, the factory_decide dialog body and the decision event name the replaced numbers with it. */
+export function replacesMark(supersedes: number[] | undefined) {
+  return supersedes === undefined ? '' : ` (replaces decision${supersedes.length === 1 ? '' : 's'} ${supersedes.join(', ')})`;
+}
 
 /** Whether decision `number` (1-based) is one a headless run made without the user. An autonomous decision is checked, never a waiver. */
 export function isAutonomous(decisions: Decision[], number: number | undefined) {
   return number !== undefined && decisions[number - 1]?.author === 'autonomous';
+}
+
+/** Whether decision `number` is autonomous and still in force: a decision a later one replaces binds nobody, so a finding that cites it may be dropped. */
+export function isActiveAutonomous(decisions: Decision[], number: number | undefined) {
+  return isAutonomous(decisions, number) && !decisions.some(item => item.supersedes?.includes(number!));
 }
 
 /**
@@ -406,6 +441,8 @@ const runSchema = z.object({
    * It shares the factory.json input schema, so any change to modelsSchema must still accept every stored run.
    */
   models: modelsSchema.default({}),
+  /** Thinking level of the orchestrator session when the run started (`unset` when it had none), kept for every spawned agent. Absent in runs from before it was kept. */
+  spawnThinking: text.optional(),
   /** Whether the run asks the user at its gates or decides alone. Runs from before it was kept are interactive. */
   mode: z.enum(['headless', 'interactive']).default('interactive'),
   /** Every observation the run has handled (carried, deferred, fixed or left), in order. A state file from before it was kept has none: its entries come from `carriedObservations` and its deferred items (see legacyObservations). */
@@ -419,15 +456,17 @@ const runSchema = z.object({
   status: z.enum(['done', 'intake', 'paused', 'running', 'stalled']),
   trunk: text,
   /**
-   * Work carried with factory_carry `to: "end"`, as ticket sections: it waits on the run until the next
-   * factory_follow_up takes all of it into its slice's ticket. The retro waits for an empty queue.
+   * Work carried with factory_carry `to: "end"` or factory_place's end placement, as records: it waits on the run until the next
+   * factory_follow_up moves all of it, unchanged, into its slice's `carried` list. The retro waits for an empty queue.
+   * A string is the legacy form: a rendered section from a state file saved before records, shown verbatim.
    */
-  waiting: z.array(text).default([]),
+  waiting: z.array(z.union([text, carriedRecordSchema])).default([]),
   version: z.union([z.literal(1), z.literal(2)]),
   /** The factory version that last saved the file. Absent in version 1 files. */
   factoryVersion: z.string().optional(),
 }).transform(({ carriedObservations, slices, version: _version, ...run }) => {
-  const sections = [...run.waiting.map(section => ({ text: section, to: 'end' })), ...slices.flatMap(slice => slice.carried.map(section => ({ text: section, to: slice.id })))];
+  // LEGACY-STATE(carried-sections): only string sections hold rendered text for legacyObservations to read; records carry their own fields.
+  const sections = [...run.waiting.flatMap(item => (typeof item === 'string' ? [{ text: item, to: 'end' }] : [])), ...slices.flatMap(slice => slice.carried.flatMap(item => (typeof item === 'string' ? [{ text: item, to: slice.id }] : [])))];
   // A state file with an `observations` list is current: its deferred items are not read as observations.
   const observations = run.observations ?? legacyObservations(carriedObservations, run.deferred, sections);
   // LEGACY-STATE(version-1): a version 1 file loads as the current version; the next save writes version 2.
@@ -515,7 +554,7 @@ export function readRun(ws: Workspace, feature: string): Run {
   try {
     raw = JSON.parse(content);
   } catch (error) {
-    throw new Error(`Corrupt factory state ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Corrupt factory state ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   const header = stateHeaderSchema.safeParse(raw);
   if (header.success && header.data.version > STATE_VERSION) {
@@ -584,13 +623,33 @@ export function activeSlice(run: Run) {
   return run.slices.find(slice => slice.status === 'active');
 }
 
-/** The one explanation every reply gives for a slice that used up its fix budget. */
-export function stallNotice(run: Run, slice: Slice) {
-  if (run.mode === 'headless') return `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds. A headless run cannot raise it, so the run does not continue past this slice.`;
-  return `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds. Tell the user that /factory resume ${run.feature} asks whether to raise it and resume.`;
+/**
+ * True when every fix item of the slice's latest fix round (the items whose round equals `fixFiles`) is a check or
+ * tree item, so a red factory_checks run stalled it. A headless resume reruns the checks of such a stall.
+ */
+export function stalledOnRedChecks(slice: Slice) {
+  const latest = slice.fixItems.filter(item => item.round === slice.fixFiles);
+  return latest.length > 0 && latest.every(item => /^(check|tree)-f\d/.test(item.id));
 }
 
-/** Throws the stall notice when the active slice used up its fix budget. */
+/** True when a stalled slice has a fix round left: a red checks run stalled it to keep that last round for review findings. */
+export function keptLastRound(slice: Slice) {
+  return slice.stalled && slice.fixRounds < slice.roundLimit;
+}
+
+/** The one explanation every reply gives for a stalled slice: its fix budget used up, or a red checks run that kept the last fix round for review findings. */
+export function stallNotice(run: Run, slice: Slice) {
+  const base = keptLastRound(slice)
+    ? `Red checks stalled slice ${slice.id} "${slice.title}" after ${slice.fixRounds} of ${slice.roundLimit} fix rounds: the last fix round is kept for review findings.`
+    : `The fix budget of slice ${slice.id} "${slice.title}" is used up after ${slice.roundLimit} fix rounds.`;
+  if (run.mode === 'headless') {
+    const resume = stalledOnRedChecks(slice) ? ` Only a stall by red checks resumes: /factory resume ${run.feature} reruns the checks on the same commit without raising the budget.` : '';
+    return `${base} A headless run cannot raise it, so the run does not continue past this slice.${resume}`;
+  }
+  return `${base} Tell the user that /factory resume ${run.feature} asks whether to raise it and resume.`;
+}
+
+/** Throws the stall notice when the active slice is stalled. */
 export function requireNotStalled(run: Run) {
   const slice = activeSlice(run);
   if (slice?.stalled) throw new Error(stallNotice(run, slice));
@@ -629,22 +688,22 @@ export function hasPass(slice: Slice) {
 }
 
 /**
- * The slice's passing check results when they still stand on `sha`, so the checks need not run again: the slice holds
+ * The slice's passing checks (results and first-attempt log paths) when they still stand on `sha`, so the checks need not run again: the slice holds
  * a pass (`hasPass`) on that commit. Otherwise undefined.
  */
 export function standingChecks(slice: Slice, sha: string) {
   const checked = slice.checked;
-  return checked?.sha === sha && hasPass(slice) ? checked.results : undefined;
+  return checked?.sha === sha && hasPass(slice) ? checked : undefined;
 }
 
-/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with. */
+/** Drops the slice's green review: its green mark, its review, and any unresolved items it was accepted with, except while an observation-only round is under way (`targeting.observationOnly`): the round rechecks only the accepted findings that joined it (`targeting.accepted`), so the other unresolved items stay on record; its targeted green removes the rechecked ones (recordReview). */
 export function clearGreen(slice: Slice) {
   slice.green = undefined;
   slice.review = undefined;
-  slice.unresolved = undefined;
+  if (slice.targeting?.observationOnly !== true) slice.unresolved = undefined;
 }
 
-/** Drops the slice's full green; it leaves `targeting` alone (the red branch replaces it, requestFix callers set it first). Not part of clearGreen: a full green survives an observation-only fix round. Called on a red review and a counted fix round. */
+/** Drops the slice's full green (set by a full green review and by a full review a headless run accepted unresolved); it leaves `targeting` alone (the red branch replaces it, requestFix callers set it first). Not part of clearGreen: a full green survives an observation-only fix round. Called on a red review and a counted fix round. */
 export function clearFullGreen(slice: Slice) {
   slice.fullGreen = false;
 }
@@ -668,4 +727,9 @@ export function discardReview(run: Run, slice: Slice, reason: string) {
   slice.review = undefined;
   addEvent(run, 'review-invalidated', `${review.id}: ${reason}`, slice);
   return review.id;
+}
+
+/** True while the slice's last green review was targeted and no full green stands (`slice.fullGreen`, set by a full green and by a full review accepted unresolved); a full green survives an observation-only fix round and is cleared by a red review or a counted fix round. */
+export function needsFullReview(slice: Slice) {
+  return slice.green?.targeted === true && slice.fullGreen !== true;
 }

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import os from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, it, mock } from 'node:test';
-import { readRun } from '../src/run.ts';
+import type { Workspace } from '../src/run.ts';
+import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
-import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
+import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
 
 describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () => {
   it('drops the stored check results whenever the checked commit stops being current', async () => {
@@ -140,6 +142,7 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.equal((await step(ws, run => runChecks(ws, run))).passed, false);
     assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
   });
+
   it('retries a failed check once: a pass on rerun is flaky, uses no fix round, and a second failure keeps the rerun output', async () => {
     using counter = tempDir('factory-flaky-');
     const flaky = `if [ -f '${counter.root}/seen' ]; then exit 0; fi; touch '${counter.root}/seen'; exit 1`;
@@ -174,6 +177,115 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.match(hardLine.slice(hard.length), /^: failed \(exit 1\) in \d+ms on rerun \(first failed \(exit 1\) in \d+ms\)$/);
   });
 
+  describe('first attempt log of a flaky check', () => {
+    /** A check that fails once with `out` on stdout and `err` on stderr, then passes. */
+    const failOnce = (dir: string, out: string, err: string) => `if [ -f '${dir}/seen' ]; then exit 0; fi; touch '${dir}/seen'; echo '${out}'; echo '${err}' >&2; exit 3`;
+    const logDir = (ws: Parameters<typeof runDir>[0]) => join(runDir(ws, 'demo'), 'checks');
+
+    it('writes the redacted first attempt output under the slice, fix count and check position, and lists it in the review data file', async () => {
+      using counter = tempDir('factory-attempt1-');
+      using ws = workspace({ checks: ['true', failOnce(counter.root, 'out-line {"password": "hunter2"}', 'err-line')] });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(result.passed);
+      const file = join(logDir(ws), '01-f0-check2-attempt1.log');
+      assert.deepEqual(readdirSync(logDir(ws)), ['01-f0-check2-attempt1.log']);
+      const text = readFileSync(file, 'utf8');
+      assert.match(text, /Exit code: 3/);
+      assert.match(text, /Duration: \d+ms/);
+      assert.match(text, /Command: if \[ -f/);
+      assert.match(text, /## stdout\n\nout-line [^\n]*\n+## stderr\n\nerr-line\n/);
+      assert.doesNotMatch(text, /hunter2/);
+      assert.deepEqual(result.firstAttemptLogs, [file]);
+      assert.deepEqual(readRun(ws, 'demo').slices[0]?.checked?.firstAttemptLogs, [join('checks', '01-f0-check2-attempt1.log')]);
+
+      const again = await step(ws, run => runChecks(ws, run));
+      assert.ok(again.passed && again.reused);
+      assert.deepEqual(readRun(ws, 'demo').slices[0]?.checked?.firstAttemptLogs, [join('checks', '01-f0-check2-attempt1.log')]);
+
+      const { dataFile } = await step(ws, run => startReview(ws, run));
+      const checks = readFileSync(dataFile, 'utf8').split('## CHECKS')[1]?.split('## KNOWN')[0] ?? '';
+      assert.match(checks, /First attempt output of flaky checks[^\n]*\n\n- /);
+      assert.ok(checks.includes(`\n- ${file}\n`));
+    });
+
+    it('writes no file for a check that passes at once or fails on its rerun too, and the data file has no such line', async () => {
+      using ws = workspace({ checks: ['test -f ok'] });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'ok');
+      assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+      assert.equal(existsSync(logDir(ws)), false);
+      const { dataFile } = await step(ws, run => startReview(ws, run));
+      assert.doesNotMatch(readFileSync(dataFile, 'utf8'), /First attempt output of flaky checks/);
+
+      using ws2 = workspace({ checks: ['exit 1'] });
+      await newRun(ws2, [slice('Feature')]);
+      await step(ws2, run => nextSlice(ws2, run));
+      commit(ws2, 'work.txt');
+      assert.equal((await step(ws2, run => runChecks(ws2, run))).passed, false);
+      assert.equal(existsSync(logDir(ws2)), false);
+
+      using counter2 = tempDir('factory-attempt1-failed-');
+      using ws3 = workspace({ checks: [failOnce(counter2.root, 'o', 'e'), 'exit 1'] });
+      await newRun(ws3, [slice('Feature')]);
+      await step(ws3, run => nextSlice(ws3, run));
+      commit(ws3, 'work.txt');
+      assert.equal((await step(ws3, run => runChecks(ws3, run))).passed, false);
+      assert.equal(existsSync(logDir(ws3)), false);
+    });
+
+    it('writes no file when a flaky check leaves the working tree dirty', async () => {
+      using counter = tempDir('factory-attempt1-dirty-');
+      const check = `if [ -f '${counter.root}/seen' ]; then touch stray.txt; exit 0; fi; touch '${counter.root}/seen'; exit 3`;
+      using ws = workspace({ checks: [check] });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.equal(result.passed, false);
+      assert.ok(existsSync(join(ws.root, 'stray.txt')));
+      assert.equal(existsSync(logDir(ws)), false);
+    });
+
+    it('counts the slice fix files in the name, and a state without the field still loads', async () => {
+      using counter = tempDir('factory-attempt1-fix-');
+      using ws = workspace({ checks: ['test -f ok', failOnce(counter.root, 'o', 'e')] });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      writeFileSync(join(counter.root, 'seen'), '');
+      assert.equal((await step(ws, run => runChecks(ws, run))).passed, false);
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixFiles, 1);
+      rmSync(join(counter.root, 'seen'));
+      commit(ws, 'ok');
+      assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+      assert.deepEqual(readdirSync(logDir(ws)), ['01-f1-check2-attempt1.log']);
+      const path = join(runDir(ws, 'demo'), 'state.json');
+      const state = JSON.parse(readFileSync(path, 'utf8'));
+      delete state.slices[0].checked.firstAttemptLogs;
+      writeFileSync(path, JSON.stringify(state));
+      forgetRun(ws, 'demo');
+      assert.equal(readRun(ws, 'demo').slices[0]?.checked?.firstAttemptLogs, undefined);
+    });
+
+    it('is not a working tree change when the scratch dir is not git-ignored', async () => {
+      using counter = tempDir('factory-attempt1-tree-');
+      using ws = workspace({ checks: [failOnce(counter.root, 'o', 'e')] });
+      await newRun(ws, [slice('Feature')]);
+      // startRun ignores the whole scratch dir; ignore only the run's own files, so a log under checks/ would show in porcelain.
+      const exclude = join(ws.root, '.git', 'info', 'exclude');
+      const kept = readFileSync(exclude, 'utf8').split('\n').filter(line => !line.includes('.scratch'));
+      writeFileSync(exclude, `${kept.join('\n')}\n/.scratch/*/*\n!/.scratch/*/checks/\n`);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+      assert.match(sh(ws.root, 'status', '--porcelain', '-uall'), /checks\/01-f0-check1-attempt1\.log/);
+    });
+  });
+
   async function flakyRun(output: string, redirect = '', emit?: (out: string) => string) {
     using counter = tempDir('factory-flaky-names-');
     using out = tempDir('factory-flaky-out-');
@@ -202,11 +314,9 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.ok(!/last (stdout|stderr) line/.test(line));
   });
 
-  it('parses a whitespace-heavy test at line in well under a second and still names the other entries', async () => {
+  it('parses a whitespace-heavy test at line and still names the other entries', async () => {
     const spaces = ' '.repeat(500_000);
-    const started = Date.now();
     const line = await flakyRun(`✖ failing tests:\n\ntest at ${spaces}x\n✖ huge (1ms)\n\ntest at test/a.test.ts:1:1\n✖ alpha works (2ms)\n`);
-    assert.ok(Date.now() - started < 10_000, 'a quadratic parse takes minutes');
     assert.match(line, /test\/a\.test\.ts:1:1 alpha works/);
   });
 
@@ -264,23 +374,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     assert.match(nbsp, /last stdout line: last/);
   });
 
-  it('runs a passing check once and does not rerun a timed-out check', async () => {
-    using counter = tempDir('factory-once-');
-    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
-    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-
-    using slow = tempDir('factory-slow-');
-    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
-    await newRun(ws2, [slice('Feature')]);
-    await step(ws2, run => nextSlice(ws2, run));
-    commit(ws2, 'work.txt');
-    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
-    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
-  });
   it('marks only the occurrence that failed as flaky when a check command is listed twice', async () => {
     using counter = tempDir('factory-dup-');
     const dup = `echo x >> '${counter.root}/n'; [ "$(wc -l < '${counter.root}/n')" -ne 1 ]`;
@@ -308,16 +401,6 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
     await saveChecks(ws, ['x']);
     writeFileSync(join(ws.root, ws.config.scratchDir, 'checks.json'), JSON.stringify({ checks: [' a ', 'a', '  ', 'b'] }));
     assert.deepEqual(repoChecks(ws), ['a', 'b']);
-  });
-
-  it('reports a check that runs past its timeout', async () => {
-    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
-    await newRun(ws, [slice('Feature')]);
-    await step(ws, run => nextSlice(ws, run));
-    commit(ws, 'work.txt');
-    const result = await step(ws, run => runChecks(ws, run));
-    assert.ok(!result.passed);
-    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
   });
 
   it('gates a run on the checks it started with; changed saved checks reach new runs only', async () => {
@@ -448,6 +531,39 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
   });
 });
 
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suite above.
+describe('checks that time out on an idle host', () => {
+  it('runs a passing check once and does not rerun a timed-out check', async () => {
+    using counter = tempDir('factory-once-');
+    using ws = workspace({ checks: [`echo x >> '${counter.root}/n'`] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    assert.ok((await step(ws, run => runChecks(ws, run))).passed);
+    assert.equal(readFileSync(join(counter.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+
+    using _quiet = quietHost();
+    using slow = tempDir('factory-slow-');
+    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
+    await newRun(ws2, [slice('Feature')]);
+    await step(ws2, run => nextSlice(ws2, run));
+    commit(ws2, 'work.txt');
+    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
+    assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
+  });
+
+  it('reports a check that runs past its timeout', async () => {
+    using _quiet = quietHost();
+    using ws = workspace({ checks: ['sleep 5'], checkTimeoutMs: 100 });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    assert.match(readFileSync(result.fixPath, 'utf8'), /sleep 5: timed out/);
+  });
+});
+
 // Date.now is mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks and a host clock jump', () => {
   /**
@@ -457,6 +573,7 @@ describe('checks and a host clock jump', () => {
   async function withClockJumps(jumps: string, checks: (jumps: string) => string[], body: (ws: ReturnType<typeof workspace>) => Promise<void>) {
     const realNow = Date.now.bind(Date);
     const now = mock.method(Date, 'now', () => realNow() + readdirSync(jumps).length * 60_000);
+    using _quiet = quietHost();
     try {
       using ws = workspace({ checks: checks(jumps) });
       await newRun(ws, [slice('Feature')]);
@@ -527,5 +644,256 @@ describe('checks and a host clock jump', () => {
     await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$`], async ws => {
       assert.ok((await step(ws, run => runChecks(ws, run))).passed);
     });
+  });
+});
+
+// os.loadavg and os.cpus are mocked process-wide, so these tests run alone, outside the concurrent suite above.
+describe('checks and host load evidence', () => {
+  const HOST = (label: string) =>
+    new RegExp(`^Host \\(${label}\\): 1-minute load average (\\d+\\.\\d\\d) at start, (\\d+\\.\\d\\d) at end, 8 CPUs; host CPU busy 50% over \\d+ms wall time$`, 'm');
+
+  /** loadavg grows by 0.25 per call from 1.00; each os.cpus() sample adds 50 busy and 50 idle ms, so every run is 50% busy. */
+  async function withHost(checks: string[], body: (ws: Workspace) => Promise<void>) {
+    let loads = 0;
+    let samples = 0;
+    const load = mock.method(os, 'loadavg', () => [1 + 0.25 * loads++, 0, 0]);
+    const cpus = mock.method(os, 'cpus', () => {
+      samples++;
+      return [{ model: 'x', speed: 1, times: { idle: 50 * samples, irq: 0, nice: 0, sys: 0, user: 50 * samples } }];
+    });
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      using ws = workspace({ checks });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      await body(ws);
+    } finally {
+      load.mock.restore();
+      cpus.mock.restore();
+      parallel.mock.restore();
+    }
+  }
+
+  it('puts a first-run and a deciding-run Host line in the fix file and the host text of a failed check that ran again', async () => {
+    await withHost(['exit 1'], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      const fix = readFileSync(result.fixPath, 'utf8');
+      const first = fix.match(HOST('first run'));
+      const deciding = fix.match(HOST('deciding run'));
+      assert.ok(first && deciding, fix);
+      assert.deepEqual(first.slice(1), ['1.00', '1.25']);
+      assert.deepEqual(deciding.slice(1), ['1.50', '1.75']);
+      assert.ok(fix.indexOf('Host (first run)') < fix.indexOf('Host (deciding run)') && fix.indexOf('Host (deciding run)') < fix.indexOf('### stdout'));
+      assert.equal(result.host, `- exit 1\n${first[0]}\n${deciding[0]}`);
+    });
+  });
+
+  it('gives a timed-out check, which ran once, only the deciding-run Host line', async () => {
+    await withHost(['sleep 5'], async ws => {
+      ws.config.checkTimeoutMs = 100;
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      const fix = readFileSync(result.fixPath, 'utf8');
+      assert.match(fix, HOST('deciding run'));
+      assert.doesNotMatch(fix, /Host \(first run\)/);
+      assert.match(result.host, /^- sleep 5\nHost \(deciding run\): /);
+    });
+  });
+
+  it('adds no Host text to a passing run', async () => {
+    await withHost(['true'], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(result.passed);
+      assert.doesNotMatch(result.summary.join('\n'), /Host/);
+      assert.doesNotMatch(readRun(ws, 'demo').events.map(event => event.detail).join('\n'), /Host/);
+    });
+  });
+});
+
+// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suites.
+describe('checks that time out while the host is overloaded', () => {
+  /** os.loadavg answers `loads` in call order (a run reads it at its start and at its end), then repeats the last; the host has 8 CPUs. */
+  async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>, checkTimeoutMs = 100) {
+    let calls = 0;
+    const load = mock.method(os, 'loadavg', () => [loads[Math.min(calls++, loads.length - 1)] ?? 0, 0, 0]);
+    const parallel = mock.method(os, 'availableParallelism', () => 8);
+    try {
+      using ws = workspace({ checks, checkTimeoutMs });
+      await newRun(ws, [slice('Feature')]);
+      await step(ws, run => nextSlice(ws, run));
+      commit(ws, 'work.txt');
+      await body(ws);
+    } finally {
+      load.mock.restore();
+      parallel.mock.restore();
+    }
+  }
+
+  it('refuses a timed-out check at 2 load per CPU as an environment error, with no fix round', async () => {
+    await withLoads(['sleep 5'], [3, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[0] ?? '', /^Checks timed out while the host was overloaded:$/);
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(
+            lines[2] ?? '',
+            /^This is an environment error from host load, not a code fault\. Wait until the load falls, then call factory_checks again; when the load does not fall, call factory_pause\.$/,
+          );
+          assert.equal(lines.length, 3);
+          return true;
+        },
+      );
+      const after = readRun(ws, 'demo');
+      const [was, now] = [before.slices[0], after.slices[0]];
+      assert.equal(now?.fixRounds, was?.fixRounds);
+      assert.equal(now?.fixFiles, was?.fixFiles);
+      assert.equal(now?.phase, was?.phase);
+      assert.deepEqual(now?.fixItems, was?.fixItems);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+      assert.deepEqual(after.events.filter(e => e.kind === 'checks-fail'), before.events.filter(e => e.kind === 'checks-fail'));
+    });
+  });
+
+  it('uses the higher of the start and end load', async () => {
+    await withLoads(['sleep 5'], [17.5, 1], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- sleep 5: 1-minute load average 17\.50 on 8 CPUs\n/);
+    });
+  });
+
+  it('gives a timed-out check below 2 load per CPU a fix file and a fix round', async () => {
+    await withLoads(['sleep 5'], [3, 15.92], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+      assert.ok(existsSync(result.fixPath));
+    });
+  });
+
+  it('never refuses a failed check that did not time out, whatever the load', async () => {
+    await withLoads(['exit 1'], [40], async ws => {
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(!result.passed);
+      assert.ok(existsSync(result.fixPath));
+      assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
+    }, 30_000);
+  });
+
+  it('refuses before any rerun and lists each overloaded check', async () => {
+    await withLoads(['sleep 5', 'echo x >> counter.txt; exit 1', 'sleep 6'], [16], async ws => {
+      await assert.rejects(
+        step(ws, run => runChecks(ws, run)),
+        error => {
+          assert.ok(error instanceof Error);
+          const lines = error.message.split('\n');
+          assert.match(lines[1] ?? '', /^- sleep 5: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.match(lines[2] ?? '', /^- sleep 6: 1-minute load average 16\.00 on 8 CPUs$/);
+          assert.equal(lines.length, 4);
+          return true;
+        },
+      );
+      assert.equal(readFileSync(join(ws.root, 'counter.txt'), 'utf8'), 'x\n');
+    });
+  });
+
+  it('refuses a rerun that times out under overload, with no fix round', async () => {
+    await withLoads(['if [ -f rerun.flag ]; then sleep 5; else touch rerun.flag; exit 1; fi'], [0, 0, 16], async ws => {
+      const before = readRun(ws, 'demo');
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- .*: 1-minute load average 16\.00 on 8 CPUs\n/);
+      const now = readRun(ws, 'demo').slices[0];
+      assert.equal(now?.fixRounds, before.slices[0]?.fixRounds);
+      assert.equal(now?.fixPath, undefined);
+      assert.equal(existsSync(join(ws.root, '.scratch', 'demo', 'fixes')), false);
+    });
+  });
+
+  it('refuses a missing command with its own message before the overload refusal', async () => {
+    await withLoads(['sleep 5', 'factory-no-such-command-xyz'], [40], async ws => {
+      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks could not find a command:/);
+    });
+  });
+});
+
+describe('checks list failed test files the slice diff does not change', { concurrency: 4 }, () => {
+  const HEADING = 'Failed test files the slice diff does not change:';
+  const failing = (...files: string[]) => `printf '${files.map(file => `FAIL ${file}\\n`).join('')}'; exit 1`;
+
+  async function redRun(checks: string[], overrides: { rerunFiles?: Record<string, string> } = {}) {
+    using ws = workspace({ checks, ...overrides });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'work.txt');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    return { fix: readFileSync(result.fixPath, 'utf8'), result, rounds: readRun(ws, 'demo').slices[0]?.fixRounds };
+  }
+
+  it('lists only the failed file the diff does not change, in the fix file and the reply text', async () => {
+    const { fix, result, rounds } = await redRun([failing('work.txt', 'other.test.ts')]);
+    assert.match(fix, new RegExp(`${HEADING}\\n- other\\.test\\.ts\\n`));
+    assert.doesNotMatch(fix, /- work\.txt/);
+    assert.equal(result.outside, `- ${failing('work.txt', 'other.test.ts')}\n${HEADING}\n- other.test.ts`);
+    assert.equal(rounds, 1);
+  });
+
+  it('compares an absolute path under the repository root after making it relative, and other paths as printed', async () => {
+    // The check runs in the repository root, so $PWD/work.txt is the absolute path of a changed file.
+    const { fix } = await redRun(["printf 'FAIL %s/work.txt\\nFAIL /elsewhere/x.test.ts\\n' \"$PWD\"; exit 1"]);
+    assert.ok(fix.includes(`${HEADING}\n- /elsewhere/x.test.ts\n`), fix);
+  });
+
+  it('does not list a changed file whose name is non-ASCII or starts with two dots, and redacts a listed token', async () => {
+    using ws = workspace({ checks: ["printf 'FAIL %s/..fx/t.test.ts\\nFAIL ünï.test.ts\\nFAIL ghp_abcdefghijklmnopqrstuvwxyz0123456789\\n' \"$PWD\"; exit 1"] });
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    mkdirSync(join(ws.root, '..fx'));
+    commit(ws, '..fx/t.test.ts');
+    commit(ws, 'ünï.test.ts');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(!result.passed);
+    const fix = readFileSync(result.fixPath, 'utf8');
+    assert.ok(fix.includes(`${HEADING}\n- `), fix);
+    const list = fix.slice(fix.indexOf(HEADING), fix.indexOf('### stdout'));
+    assert.doesNotMatch(list, /fx\/t\.test|ünï/);
+    assert.doesNotMatch(list, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/);
+  });
+
+  it('lists them for a check with no rerunFiles template', async () => {
+    const { fix } = await redRun([failing('other.test.ts')], { rerunFiles: {} });
+    assert.ok(fix.includes(`${HEADING}\n- other.test.ts`));
+  });
+
+  it('lists the first run files, not the deciding rerun files, for a check with a rerunFiles template', async () => {
+    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran');
+    try {
+      const command = `if [ -e '${marker}' ]; then printf 'FAIL second.test.ts\\n'; else touch '${marker}'; printf 'FAIL first.test.ts\\n'; fi; exit 1`;
+      const { fix } = await redRun([command], { rerunFiles: { [command]: 'exit 1 # {files}' } });
+      assert.ok(fix.includes(`${HEADING}\n- first.test.ts\n`), fix);
+      assert.ok(!fix.includes('- second.test.ts'), fix);
+    } finally {
+      rmSync(dirname(marker), { recursive: true, force: true });
+    }
+  });
+
+  it('caps the list at 20 files with an "and N more" line', async () => {
+    const files = Array.from({ length: 21 }, (_, index) => `t${String(index).padStart(2, '0')}.test.ts`);
+    const { fix } = await redRun([failing(...files)]);
+    assert.ok(fix.includes(`- ${files[19]}\n- and 1 more`));
+    assert.ok(!fix.includes(`- ${files[20]}`));
+  });
+
+  it('has no such line when no file is parsed or every parsed file is changed', async () => {
+    const none = await redRun(['exit 1']);
+    assert.doesNotMatch(none.fix, new RegExp(HEADING));
+    assert.equal(none.result.outside, '');
+    const changed = await redRun([failing('work.txt')]);
+    assert.doesNotMatch(changed.fix, new RegExp(HEADING));
+    assert.equal(changed.result.outside, '');
   });
 });

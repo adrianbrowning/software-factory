@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { type Finding, findingSchema, readRun, REVIEW_DOMAINS, ticketPath, type Workspace } from '../src/run.ts';
 import { domainFile, sha256 } from '../src/review-record.ts';
-import { pathSkips, recordDecisions, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
+import { pathSkips } from '../src/domain-skips.ts';
+import { recordDecisions, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
 import { bindRun } from '../src/active-run.ts';
 import { ctx, load } from './extension.ts';
@@ -106,6 +107,33 @@ describe('review submissions', { concurrency: 4 }, () => {
     await assert.rejects(submit([at('deleted-line', 'README.md', 1)]), /file-level findings only/);
     const valid = [at('first', 'long.txt', 7), at('last', 'long.txt', 13), at('spaced', 'a b.txt', 1), at('binary', 'bin'), at('deleted', 'README.md')];
     assert.equal(await submit(valid), valid.length);
+  });
+
+  it('lists each changed file with the new-side range of each hunk in the data file', async () => {
+    using ws = workspace();
+    commit(ws, 'long.txt', Array.from({ length: 20 }, (_, index) => `line ${index + 1}\n`).join(''));
+    commit(ws, 'many.txt', Array.from({ length: 20 }, (_, index) => `line ${index + 1}\n`).join(''));
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => nextSlice(ws, run));
+    writeFileSync(join(ws.root, 'long.txt'), Array.from({ length: 20 }, (_, index) => `line ${index === 9 ? 'ten' : index + 1}\n`).join(''));
+    writeFileSync(join(ws.root, 'many.txt'), Array.from({ length: 20 }, (_, index) => `line ${index === 0 || index === 19 ? 'x' : index + 1}\n`).join(''));
+    writeFileSync(join(ws.root, 'a b.txt'), 'spaced\n');
+    writeFileSync(join(ws.root, 'bin'), Buffer.from([0, 1, 2, 0]));
+    rmSync(join(ws.root, 'README.md'));
+    commit(ws, 'ok');
+    sh(ws.root, 'add', '-A');
+    sh(ws.root, 'commit', '-qm', 'slice work');
+    await step(ws, run => runChecks(ws, run));
+    const { dataFile } = await step(ws, run => startReview(ws, run));
+    const section = /## CHANGED FILES\n\n([\s\S]*?)\n?$/.exec(readFileSync(dataFile, 'utf8'))?.[1]?.split('\n').sort();
+    assert.deepEqual(section, [
+      '- README.md: (no hunk lines: file-level only)',
+      '- a b.txt: 1-1',
+      '- bin: (no hunk lines: file-level only)',
+      '- long.txt: 7-13',
+      '- many.txt: 1-4, 17-20',
+      '- ok: 1-1',
+    ]);
   });
 
   it('skips a path-ruled domain only when no changed file could hold its subject', async () => {
@@ -541,6 +569,14 @@ describe('autonomous decisions', { concurrency: 4 }, () => {
     return step(ws, run => startReview(ws, run, [], ['react-ts', 'test-validity', 'devops']));
   }
 
+  it('keeps the AUTONOMOUS mark on a replaced autonomous decision, before the REPLACED mark', async () => {
+    using ws = workspace();
+    await decisionReview(ws, 'headless');
+    await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'Export wanted.' }]));
+    const text = readFileSync(ticketPath(ws, 'demo', readRun(ws, 'demo').slices[0]!), 'utf8');
+    assert.match(text, /\n1\. Narrow reading: no export\. \[AUTONOMOUS: [^\]]*not a waiver\] \[REPLACED by decision 2: no longer in force;/);
+  });
+
   it('records the author by run mode, marks autonomous ones in the review data, and loads old string decisions as user', async () => {
     using ws = workspace();
     const { dataFile } = await decisionReview(ws, 'headless');
@@ -573,6 +609,23 @@ describe('autonomous decisions', { concurrency: 4 }, () => {
     await assert.rejects(validate({ downgrade: [{ id: 'react-ts-cited', reason: 'x' }], keep: ['bug-dup'] }), /react-ts-cited.*decisionMatch/);
     await assert.rejects(validate({ downgrade: [{ category: 'correctness', decisionMatch: 'x', id: 'bug-dup', reason: 'x' }], keep: ['react-ts-cited'] }), /decisionMatch.*bug-dup/);
     await validate({ keep: ['bug-dup', 'react-ts-cited'] });
+  });
+
+  it('drops a blocking finding that cites a replaced autonomous decision', async () => {
+    using ws = workspace();
+    await newRun(ws, [slice('Feature')]);
+    await step(ws, run => void (run.mode = 'headless'));
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'ok');
+    await step(ws, run => recordDecisions(ws, run, ['Narrow reading: no export.']));
+    await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'Export wanted.' }]));
+    await step(ws, run => runChecks(ws, run));
+    const { reviewId } = await step(ws, run => startReview(ws, run, [], ['react-ts', 'test-validity', 'devops']));
+    const cited = { ...finding('react-ts', 'high', 'cited'), decision: 1 };
+    for (const domain of REVIEW_DOMAINS) {
+      await step(ws, run => submitDomain(ws, run, { agentId: domain, domain, findings: domain === 'react-ts' ? [cited] : [], reviewId, ...noFixItems(domain) }));
+    }
+    await step(ws, run => submitValidation(ws, run, { agentId: 'v', dropped: [{ id: 'react-ts-cited', reason: 'decision replaced' }], keep: [], reviewId }));
   });
 
   for (const mode of ['interactive', 'headless'] as const) {

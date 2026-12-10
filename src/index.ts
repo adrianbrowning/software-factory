@@ -2,14 +2,15 @@ import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { z } from 'zod';
+import { recordReviewerEnd, recordReviewerStart, runningReviewers } from './reviewer-sessions.ts';
 import { bindRun } from './active-run.ts';
-import { auditChild, IMPLEMENTER, resetAudit, SPAWN_ROLES } from './agents.ts';
+import { auditChild, IMPLEMENTER, pinChild, resetAudit, resetPins, REVIEWER, SPAWN_ROLES } from './agents.ts';
 import { CONFIG_PATH, describeModels, loadConfig, requireAvailableModels, requireOrchestrator, type RoleModels, routeSpawn } from './config.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
 import { followUpOverlap } from './follow-up-overlap.ts';
-import { carriedKeys } from './legacy-observations.ts';
+import { carriedItemKeys } from './legacy-observations.ts';
 import { deferItems } from './deferred.ts';
 import { evidenceLine, redact } from './evidence.ts';
 import { chooseChecks, ensureChecks, GATE_BODY_LIMIT, gate, loadSource } from './gates.ts';
@@ -17,6 +18,7 @@ import {
   activeSlice,
   addEvent,
   builtBy,
+  replacesMark,
   forgetRun,
   readRun,
   reportPath,
@@ -27,12 +29,13 @@ import {
   sliceInputSchema,
   statePath,
   ticketPath,
+  stalledOnRedChecks,
   stallNotice,
   withRun,
   type Workspace,
 } from './run.ts';
 import { missingTypecheckLine, observeTypecheck } from './typecheck.ts';
-import { implementerReportSchema, startImplementerSession, submitImplementerReport } from './report.ts';
+import { implementerReportInputSchema, implementerReportSchema, startImplementerSession, submitImplementerReport } from './report.ts';
 import { boundAt, cachedRoot, NO_ACTIVE_RUN, resetRoots, type RootEntry, toolRegistrar } from './tool-scope.ts';
 import { submitHeadless } from './headless-submit.ts';
 import { submitStack } from './submit.ts';
@@ -40,7 +43,7 @@ import { decisionInputSchema, planDecisions, recordDecisions, runChecks } from '
 import { recordSelfHostWarning, setLoadedPlugin } from './self-host.ts';
 import { registerReviewTools } from './review-tools.ts';
 import { requireFeatureName } from './feature-name.ts';
-import { headlessStartMessage, headlessTarget } from './headless-target.ts';
+import { baseCommitsSection, headlessStartMessage, headlessTarget } from './headless-target.ts';
 import { decideStall, emptySchema, reply, STALL_DESCRIPTION } from './tool-replies.ts';
 import {
   addFollowUp,
@@ -67,8 +70,8 @@ import {
   startRun,
   summarize,
 } from './workflow.ts';
-import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
-import { sourceInputSchema } from './source.ts';
+import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroPlanWarning, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
+import { sourceAdvertisedSchema, sourceInputSchema } from './source.ts';
 
 const DEFAULT_FACTORY_REPO = 'adrianbrowning/software-factory';
 /** Tools `factory_start` activates; they stay out of every other session's tool list. */
@@ -98,13 +101,13 @@ export const MAX_IDLE_STOP_ATTEMPTS = 3;
 const startSchema = z.object({
   feature: z.string().optional().describe('kebab-case run name for a new run'),
   resume: z.string().optional().describe('Feature name of an existing run to resume instead of starting one'),
-  source: sourceInputSchema.optional().describe('The issue, required for a new run: github or file by ref (the tool loads it), jira or text in full'),
+  source: sourceAdvertisedSchema.optional().describe('The issue, required for a new run: github or file by ref (the tool loads it), jira or text in full'),
 });
 const decisionsSchema = z.object({
   decisions: z
     .array(decisionInputSchema)
     .min(1)
-    .describe('Decisions recorded for the run (a headless run records them as autonomous), each one self-contained sentence; give { text, slice } when the plan assigns the work to one pending or active slice'),
+    .describe('Decisions recorded for the run (a headless run records them as autonomous), each one self-contained sentence; give { text, slice } when the plan assigns the work to one pending or active slice; give supersedes (the numbers of the earlier decisions the new one replaces) when the decision replaces an earlier one'),
 });
 const planSchema = z.object({ slices: z.array(sliceInputSchema) });
 const planToolSchema = planSchema.extend({
@@ -142,6 +145,7 @@ export function resetModuleState() {
   setLoadedPlugin();
   resetRoots();
   resetAudit();
+  resetPins();
 }
 
 async function workspace(cwd: string): Promise<Workspace> {
@@ -177,8 +181,8 @@ async function runForCwd(cwd: string) {
 function planSummary(slices: Run['slices']) {
   return slices
     .map(slice => {
-      const keys = slice.carried.flatMap(section => carriedKeys(section) ?? []);
-      const other = slice.carried.filter(section => (carriedKeys(section) ?? []).length === 0).length;
+      const keys = slice.carried.flatMap(item => carriedItemKeys(item) ?? []);
+      const other = slice.carried.filter(item => (carriedItemKeys(item) ?? []).length === 0).length;
       const carried = [...keys, ...(other > 0 ? [`${other} note/other`] : [])];
       return `${slice.id}. ${slice.title}\n   blocked by: ${slice.blockedBy.join('; ') || 'none'}\n   seams: ${slice.seams.join('; ') || `none (${slice.noTestReason})`}\n${slice.ownsDecisions.length > 0 ? `   builds decisions: ${slice.ownsDecisions.join(', ')}\n` : ''}${carried.length > 0 ? `   carried: ${carried.join(', ')}\n` : ''}   ~${slice.estimateTokens} tokens`;
     })
@@ -251,6 +255,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     let warned = '';
     let branchNote = '';
     const mode = params.mode ?? 'interactive';
+    const source = params.source === undefined ? undefined : sourceInputSchema.parse(params.source);
     if (params.resume !== undefined) {
       const feature = requireFeatureName(params.resume);
       if (!existsSync(statePath(ws, feature))) throw new Error(`No run named "${feature}".`);
@@ -258,7 +263,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const current = readRun(ws, feature);
       requireOrchestratorSession(current.models, ctx, 'resume');
       const slice = activeSlice(current);
-      if (slice?.stalled) {
+      if (slice?.stalled && (current.mode !== 'headless' || !stalledOnRedChecks(slice))) {
         if (current.mode === 'headless') {
           throw new Error(`The headless fix budget is fixed at ${slice.roundLimit} rounds so resume does not raise it. "${feature}" stays stalled. ${stallNotice(current, slice)}`);
         }
@@ -280,7 +285,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         return latest;
       });
     } else {
-      if (params.feature === undefined || params.source === undefined) throw new Error('A new run needs feature and source.');
+      if (params.feature === undefined || source === undefined) throw new Error('A new run needs feature and source.');
       const bound = boundAt(entry);
       if (bound !== undefined && isRunning(bound)) {
         throw new Error(`Run "${bound.feature}" is still running in this repository. Finish or /factory pause it first.`);
@@ -288,7 +293,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const pinned = params.base === undefined ? undefined : { branch: params.base, sha: await localBranchSha(ws, params.base) };
       requireAvailableModels(ws.config.models, spec => ctx.models.resolve(spec));
       requireOrchestratorSession(ws.config.models, ctx, 'start');
-      const loaded = await loadSource(ctx, ws, params.source, mode);
+      const loaded = await loadSource(ctx, ws, source, mode);
       notes.push(...loaded.notes, ...(await ensureChecks(ctx, ws, mode)));
       run = await startRun(ws, {
         annotate: created => {
@@ -301,29 +306,33 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         mode,
         sessionId,
         source: loaded.source,
+        spawnThinking: pi.getThinkingLevel() ?? 'unset',
       });
     }
     bindRun(entry.pointer, { feature: run.feature, mainId: ctx.agent.id, ws });
     await pi.setActiveTools([...new Set([...pi.getActiveTools(), ...ORCHESTRATION_TOOLS])]);
     const summary = summarize(ws, run);
     const open = summary.openReview;
+    const openRecord = activeSlice(run)?.review;
+    const running = open === undefined || openRecord === undefined ? [] : runningReviewers(openRecord);
+    const runningText = running.length === 0 ? '' : `; still running in this omp process (do not spawn again): ${running.map(entry => `${entry.domain} (agent ${entry.agentId})`).join(', ')}`;
     const openText =
       open === undefined
         ? ''
-        : `\nOpen review ${open.reviewId}: Data file: ${open.dataFile}; Reference dir: ${open.referenceDir}; Findings dir: ${open.findingsDir}; domains with no submission: ${open.missingDomains.length === 0 ? 'none' : open.missingDomains.join(', ')}; validation submitted: ${open.validated ? 'yes' : 'no'}`;
+        : `\nOpen review ${open.reviewId}: Data file: ${open.dataFile}; Reference dir: ${open.referenceDir}; Findings dir: ${open.findingsDir}; domains with no submission: ${open.missingDomains.length === 0 ? 'none' : open.missingDomains.join(', ')}${runningText}; validation submitted: ${open.validated ? 'yes' : 'no'}`;
     const rounds = sliceRounds(ws, run);
     const active = activeSlice(run);
     const activeRounds = active === undefined || active.roundLimit === rounds ? '' : ` (active slice ${active.id}: ${active.roundLimit})`;
     return reply(
-      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run)}${openText}`,
-      summary,
+      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Spawned agents thinking: ${run.spawnThinking ?? 'not recorded'}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
+      { ...summary, openReview: open === undefined ? undefined : { ...open, runningReviewers: running } },
     );
   }
 
   startTool({
     caller: 'main',
     description:
-      'Start a software-factory run for a loaded issue (feature + source), or resume one (resume). Resuming a stalled run asks the user whether to raise the used-up fix budget by maxRounds. Read skill://software-factory first.',
+      'Start a software-factory run for a loaded issue (feature + source), or resume one (resume). Resuming a stalled interactive run asks the user whether to raise the used-up fix budget by maxRounds; a headless run stalled on red checks resumes without raising it and reruns the checks on the same commit, and any other headless stall refuses resume. Read skill://software-factory first.',
     essential: true,
     label: 'Factory: start',
     name: 'factory_start',
@@ -370,14 +379,16 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const slices = planSlices(ws, current, params.slices, base);
       const target = base.landOn === undefined ? `PRs target ${base.trunk}` : `/factory submit fast-forwards ${base.landOn} to the top slice; no PRs`;
       const where = `Slice 01 branches from ${base.baseRef} (${base.baseSha.slice(0, 12)}); ${target}.`;
-      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${planSummary(slices)}`))) {
+      const warning = retroPlanWarning(current.source, slices);
+      const note = warning === undefined ? '' : `${warning}\n\n`;
+      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${planSummary(slices)}`))) {
         return reply('The user rejected the plan. Ask what to change, then call factory_plan again.');
       }
       const run = await withRun(ws, feature, current => {
         approvePlan(ws, current, planSlices(ws, current, params.slices, base), base);
         return current;
       });
-      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\nNext: ${nextAction(run)}`);
+      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}Next: ${nextAction(run)}`);
     },
   });
 
@@ -423,14 +434,14 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
   tool({
     caller: 'main',
     description:
-      'Record decisions (accepted tradeoffs, out-of-scope work). In an interactive run the user confirms them; in a headless run they are recorded as autonomous and marked so. Every later ticket and review data file lists them. A decision may name the slice that builds it; slices before that one mark it as built later.',
+      'Record decisions (accepted tradeoffs, out-of-scope work). In an interactive run the user confirms them; in a headless run they are recorded as autonomous and marked so. Every later ticket and review data file lists them. A decision may name the slice that builds it; slices before that one mark it as built later. A decision may list in `supersedes` the earlier decisions it replaces; tickets and review data then mark the replaced ones as no longer in force.',
     label: 'Factory: record decisions',
     name: 'factory_decide',
     schema: decisionsSchema,
     async run(params, { feature, ws }, ctx) {
       // An unknown or done slice is refused by planDecisions, without a dialog.
       const planned = planDecisions(readRun(ws, feature), params.decisions);
-      const body = planned.map(({ owner, text }) => `- ${text}${owner === undefined ? '' : ` (${builtBy(owner)})`}`).join('\n');
+      const body = planned.map(({ owner, supersedes, text }) => `- ${text}${owner === undefined ? '' : ` (${builtBy(owner)})`}${replacesMark(supersedes)}`).join('\n');
       if (!(await gate(ctx, ws, feature, 'decide', 'Record these decisions for reviewers?', body))) {
         return reply('The decisions were rejected. Ask how to word them.');
       }
@@ -470,21 +481,29 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     schema: emptySchema,
     async run(_params, { feature, ws }, ctx, signal) {
       const result = await withRun(ws, feature, run => runChecks(ws, run, signal));
-      const summary = result.summary.join('\n');
+      const summary = [...result.summary, ...(result.hint === '' ? [] : [result.hint])].join('\n');
       const run = readRun(ws, feature);
       const work = `Slice commits:\n${result.commits}\n${result.report}`;
-      const unchanged = result.unchanged
+      const unchanged = result.unchanged && !(result.passed && result.givenBack > 0)
         ? '\nNo new commits since the fix file. The implementer report should explain, for each item, why no change was needed.'
         : '';
-      const flagged = await flaggedFilesSection(ws.root);
+      const missing = result.unaccounted.length === 0
+        ? ''
+        : `\nFix file items the implementer report does not account for: ${result.unaccounted.join(', ')}\nMessage the implementer (agent://<id>) to resubmit its report with factory_implementer_report, with a line that starts with each of these ids exactly as listed, before factory_review_start. This is not a fix round; do not call factory_checks again for it.`;
+      const flagged = `${await flaggedFilesSection(ws.root)}${missing}`;
       const newChecks = await newChecksSection(ws.root, result.sha, run.checks);
       if (result.passed) {
         const byPath = result.pathSkipped.length === 0 ? '' : `\nPath rules skip: ${result.pathSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}. Pass a domain in factory_review_start keep when a changed file holds its subject after all.`;
+        const byDiff = result.diffSkipped.length === 0 ? '' : `\nDiff rules skip: ${result.diffSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}. Pass a domain in factory_review_start keep to review it after all.`;
         const passed = result.reused ? `All checks already passed on ${result.sha}; reusing their results, no check ran.` : 'All checks passed.';
-        return reply(`${passed}\n${summary}\n${work}${unchanged}${flagged}${newChecks}\nChanged files:\n${result.changed}${byPath}\nNext: ${nextAction(run)}`);
+        const flaky = result.firstAttemptLogs.length === 0 ? '' : `\nFirst attempt output of flaky checks:\n${result.firstAttemptLogs.map(log => `- ${log}`).join('\n')}`;
+        const givenBack = result.givenBack === 0 ? '' : `\nFix rounds given back: ${result.givenBack} (the checks passed on ${result.sha.slice(0, 12)}, the commit the red checks of those rounds ran on, so those failures were not code defects).`;
+        return reply(`${passed}\n${summary}${flaky}${givenBack}\n${work}${unchanged}${flagged}${newChecks}\nChanged files:\n${result.changed}${byPath}${byDiff}\nNext: ${nextAction(run)}`);
       }
       const stall = result.stalled ? await decideStall(ctx, ws, feature, 'checks') : '';
-      return reply(`Checks failed.\n${summary}\n${work}${unchanged}${flagged}${newChecks}\nFix file: ${result.fixPath}${stall}\nNext: ${nextAction(readRun(ws, feature))}`);
+      const host = result.host === '' ? '' : `\nHost load of each failed check:\n${result.host}`;
+      const outside = result.outside === '' ? '' : `\n${result.outside}`;
+      return reply(`Checks failed.\n${summary}${host}${outside}\n${work}${unchanged}${flagged}${newChecks}\nFix file: ${result.fixPath}${stall}\nNext: ${nextAction(readRun(ws, feature))}`);
     },
   });
 
@@ -494,10 +513,12 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       'Submit your final report for the active slice: commits, checks (one `<command> → exit <code>` line per check command you ran), fix file items (required in fix mode; in build mode only `<carried key> fixed in <sha>` lines, on a slice with carried keys), behaviors, and open items, one line per item. Call it before your final message, and again after every follow-up turn; each call replaces the stored report. The orchestrator reads the stored report file, which the factory_next and factory_checks replies name.',
     label: 'Factory: implementer report',
     name: 'factory_implementer_report',
-    schema: implementerReportSchema,
+    schema: implementerReportInputSchema,
     async run(params, { feature, ws }) {
-      const result = await withRun(ws, feature, run => submitImplementerReport(ws, run, params));
-      const recorded = result.fixed.length === 0 ? '' : `\nRecorded as fixed in the ledger and added to this round's fix items for the next review's verdict: ${result.fixed.join(', ')}.`;
+      const result = await withRun(ws, feature, run => submitImplementerReport(ws, run, implementerReportSchema.parse(params)));
+      const recorded = result.fixed.length === 0 ? '' : result.afterGreen
+        ? `\nRecorded as fixed in the ledger: ${result.fixed.join(', ')}. No fix item was added because the slice's review is green.`
+        : `\nRecorded as fixed in the ledger and added to this round's fix items for the next review's verdict: ${result.fixed.join(', ')}.`;
       const skipped = result.skippedForOpenReview ? '\n`fixed in <sha>` lines were not recorded as fixed because a review is open; report them again once it closes.' : '';
       const observed = result.observed.lines.length === 0 ? '' : `\nFactory-observed typecheck:\n${result.observed.lines.map(line => `- ${line}`).join('\n')}${result.observed.missing.map(command => `\n${missingTypecheckLine(command)}`).join('')}`;
       return reply(`${result.replaced ? 'Replaced the stored report' : 'Stored the report'}: ${result.path}${recorded}${skipped}${observed}`);
@@ -698,7 +719,8 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         const source = target.source;
         await startOrResume({ ...(target.base === undefined ? {} : { base: target.base }), feature, ...(target.maxRounds === undefined ? {} : { maxRounds: target.maxRounds }), mode: 'headless', source }, { entry: await cachedRoot(ctx.cwd), ws }, ctx);
         const started = readRun(ws, feature);
-        sendContinuation(`A headless software-factory run "${feature}" is started for: ${argument}\n${headlessStartMessage(started, await configuredBase(ws))}\nRead skill://software-factory and continue it from its next action (${nextAction(started)}).`);
+        const configured = await configuredBase(ws);
+        sendContinuation(`A headless software-factory run "${feature}" is started for: ${argument}\n${headlessStartMessage(started, configured)}${await baseCommitsSection(ws.root, started, configured)}\nRead skill://software-factory and continue it from its next action (${nextAction(started)}).`);
         return;
       }
       sendContinuation(`Start a software-factory run for: ${args.trim()}\nRead skill://software-factory and follow it.`);
@@ -772,6 +794,24 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       await trackImplementer(ctx, found, false);
     }
   });
+  // Records a factory-reviewer child session on the open review at the start of its agent loop, from its task prompt,
+  // and its end at agent_end (unless it continues) or session_shutdown. Outside a factory run it does nothing and never throws.
+  // It first pins a factory child or scout of the run to the run's recorded thinking level (see pinChild), once per
+  // session, before the session's first provider request.
+  pi.on('before_agent_start', async (event, ctx) => {
+    if (ctx.agent.kind !== 'sub') return;
+    const active = await runForCwd(ctx.cwd);
+    pinChild(ctx, active, level => pi.setThinkingLevel(level as Parameters<ExtensionAPI['setThinkingLevel']>[0]));
+    if (ctx.agent.name === REVIEWER) await recordReviewerStart(ctx, event.prompt, active);
+  });
+  pi.on('agent_end', async (event, ctx) => {
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER || event.willContinue === true) return;
+    await recordReviewerEnd(ctx, await runForCwd(ctx.cwd));
+  });
+  pi.on('session_shutdown', async (_event, ctx) => {
+    if (ctx.agent.kind !== 'sub' || ctx.agent.name !== REVIEWER) return;
+    await recordReviewerEnd(ctx, await runForCwd(ctx.cwd));
+  });
   // Notes each unfiltered typecheck run of a factory-implementer session on the active slice, for the Factory-observed
   // typecheck section of its report. Outside a factory run, with no active slice, or for any other session or tool, it
   // does nothing and never throws.
@@ -798,7 +838,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
   // main-session spawns of any agent named `scout` (the explorer role; the event does not say whether it is omp's
   // bundled one) only while the run is in intake or running; a role without an entry inherits. The spawn event does not
   // carry a review domain, so one reviewer model covers every domain. The hook sets the model only: a `:<effort>` suffix
-  // on the returned pattern does not reach the child's thinking level. Routing never reloads factory.json: it finds the
+  // on the returned pattern does not reach the child's thinking level; each child pins its own level in before_agent_start. Routing never reloads factory.json: it finds the
   // run through the workspace remembered when the run started or resumed, and only reads it; an implementer spawn alone
   // saves the run, to start a report round. A cwd outside any git repo has no run, so it goes unrouted. When the run
   // state cannot be read, a scout spawn goes unrouted and a factory-role spawn is blocked.

@@ -41,7 +41,7 @@ async function sinkRun(root: string, deferred: unknown, stage: 'active' | 'green
   if (stage === 'green') {
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
-    await review(ws, reviewId, [{ ...finding('thermo', 'observation', 'naming'), symbol: 'the factory_carry handler' }, finding('thermo', 'observation', 'style')]);
+    await review(ws, reviewId, [{ ...finding('thermo', 'observation', 'naming'), symbol: 'the factory_carry handler' }, { ...finding('thermo', 'observation', 'style'), category: 'style' }]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
   }
   return { call, ws };
@@ -67,7 +67,8 @@ describe('deferred config', () => {
 });
 
 describe('deferred item from a finding names symbol, location at filing time and commit', () => {
-  const symbolic = (body: string, sha: string) => {
+  const symbolic = (body: string, sha: string, category: string) => {
+    assert.match(body, new RegExp(`\\nReview: [^\\n]+\\nCategory: ${category}\\nReviewed commit: `));
     assert.match(body, /- Symbol: the factory_carry handler\n- Location at filing time: ok:1\n/);
     assert.ok(body.includes(`Reviewed commit: ${sha}\n${NOTE}\n\n`));
     assert.doesNotMatch(body, /- Location: /);
@@ -81,22 +82,24 @@ describe('deferred item from a finding names symbol, location at filing time and
     const run = readRun(ws, 'demo');
     const sha = run.slices[0]?.review?.sha ?? assert.fail('no review');
     const [note, naming, style] = run.deferred;
-    symbolic(naming?.body ?? '', sha);
+    symbolic(naming?.body ?? '', sha, 'naming');
     assert.ok(gh.args().includes('Location at filing time: ok:1'));
+    assert.match(style?.body ?? '', /\nReview: [^\n]+\nCategory: style\nReviewed commit: /);
     assert.match(style?.body ?? '', /- Location at filing time: ok:1\n/);
     assert.doesNotMatch(style?.body ?? '', /Symbol:/);
-    assert.doesNotMatch(note?.body ?? '', /Reviewed commit|Location|Symbol|as of the reviewed commit/);
+    assert.doesNotMatch(note?.body ?? '', /Category:|Reviewed commit|Location|Symbol|as of the reviewed commit/);
   });
 
   it('file: factory_defer queues an item with the same symbol, location and commit lines', async () => {
     using repo = tempRepo('factory-defer-', CHECKS_OK);
     const { call, ws } = await sinkRun(repo.root, { kind: 'file' });
-    await call('factory_defer', { observations: ['thermo-naming'] });
+    await call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] });
     const run = readRun(ws, 'demo');
     const sha = run.slices[0]?.review?.sha ?? assert.fail('no review');
     const body = run.deferred[0]?.body ?? '';
-    symbolic(body, sha);
-    assert.ok(body.startsWith(`Run: demo\nSlice: 01 "Feature"\nReview: ${run.deferred[0]?.review}\nReviewed commit: ${sha}\n${NOTE}\n\n`));
+    symbolic(body, sha, 'naming');
+    assert.ok(body.startsWith(`Run: demo\nSlice: 01 "Feature"\nReview: ${run.deferred[0]?.review}\nCategory: naming\nReviewed commit: ${sha}\n${NOTE}\n\n`));
+    assert.match(run.deferred[1]?.body ?? '', /\nReview: [^\n]+\nCategory: style\nReviewed commit: /);
   });
 
   it('factory_place defer files the same lines, with the commit of the review that kept the observation', async () => {
@@ -104,7 +107,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     const { call, ws } = await sinkRun(repo.root, { kind: 'file' }, 'green', { answer: true, asked: [] });
     await call('factory_place', { placements: [{ id: 'thermo-naming', placement: 'defer' }] });
     const run = readRun(ws, 'demo');
-    symbolic(run.deferred[0]?.body ?? '', run.slices[0]?.review?.sha ?? assert.fail('no review'));
+    symbolic(run.deferred[0]?.body ?? '', run.slices[0]?.review?.sha ?? assert.fail('no review'), 'naming');
   });
 
   it('factory_place defer of an observation kept by an earlier review files that review\'s commit, not the later review\'s', async () => {
@@ -125,7 +128,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     assert.notEqual(early, latest);
     await call('factory_place', { placements: [{ id: 'thermo-naming', placement: 'defer' }] });
     const body = readRun(ws, 'demo').deferred.find(item => item.id === 'thermo-naming')?.body ?? assert.fail('not deferred');
-    symbolic(body, early);
+    symbolic(body, early, 'naming');
     assert.ok(!body.includes(latest));
   });
 
@@ -135,7 +138,9 @@ describe('deferred item from a finding names symbol, location at filing time and
     await call('factory_complete_slice', {});
     const run = readRun(ws, 'demo');
     const naming = run.deferred.find(item => item.id === 'thermo-naming');
-    symbolic(naming?.body ?? '', run.slices[0]?.checked?.sha ?? assert.fail('no sha'));
+    symbolic(naming?.body ?? '', run.slices[0]?.checked?.sha ?? assert.fail('no sha'), 'naming');
+    assert.deepEqual(run.deferred.map(item => item.id).sort(), ['thermo-naming', 'thermo-style']);
+    for (const item of run.deferred) assert.match(item.body, new RegExp(`\\nReview: [^\\n]+\\nCategory: ${item.id === 'thermo-naming' ? 'naming' : 'style'}\\nReviewed commit: `));
   });
 
   it('headless complete_slice files an observation of an earlier review with the commit of that review, not the latest', async () => {
@@ -156,7 +161,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     assert.notEqual(early, latest);
     await call('factory_complete_slice', {});
     const body = readRun(ws, 'demo').deferred.find(item => item.id === 'thermo-naming')?.body ?? assert.fail('not deferred');
-    symbolic(body, early);
+    symbolic(body, early, 'naming');
     assert.ok(!body.includes(latest));
   });
 

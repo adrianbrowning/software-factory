@@ -8,9 +8,9 @@ import { z } from 'zod';
 import { draftOf, deferItems, isRecordSlice, itemKey, requireSink } from './deferred.ts';
 import { evidenceLine } from './evidence.ts';
 import { findingPlace, findingTitle, findUnplaced, placeObservations } from './ledger.ts';
-import { carriedSections, renderFinding } from './finding-text.ts';
-import { addEvent, sliceIdSchema, DEFAULT_PLACEMENT, fixesOnceInSlice, greenCommit, Invalidated, requireActive, type Finding, type Run, type Slice, type Unplaced, type Workspace } from './run.ts';
-import { needsFullReview, writeTicket } from './workflow.ts';
+import { carriedRecords, renderFinding } from './finding-text.ts';
+import { addEvent, needsFullReview, sliceIdSchema, DEFAULT_PLACEMENT, fixesOnceInSlice, greenCommit, Invalidated, requireActive, type Finding, type Run, type Slice, type Unplaced, type Workspace } from './run.ts';
+import { writeTicket } from './workflow.ts';
 
 export const PLACE_CHOICES = ['fix', 'carry', 'end', 'defer', 'leave'] as const;
 export type PlaceChoice = (typeof PLACE_CHOICES)[number];
@@ -93,7 +93,7 @@ export function describePlan(items: Planned[]) {
 const byReview = (items: Planned[]) => [...new Set(items.map(item => item.entry.review))].map(review => ({ findings: items.filter(item => item.entry.review === review).map(item => item.entry.finding), review: { id: review } }));
 
 /**
- * Applies a `planPlace` result to the run: carried and end-queued observations go into ticket sections or the waiting queue,
+ * Applies a `planPlace` result to the run: carried and end-queued observations go into the carried records of a ticket or the waiting queue,
  * left ones into the ledger, and deferred ones to the sink; each is then in the ledger and off the slice's unplaced list.
  * Returns the sink failure, if any, and `fixes`, the qualified ids chosen to fix (empty after a failure): the caller
  * sends them to factory_fix's observation round, which this module cannot, as review.ts imports it.
@@ -104,11 +104,11 @@ export async function placeObservationBatch(ws: Workspace, run: Run, { items, sl
   const targets = new Set<Slice>();
   for (const target of new Set(carried.map(item => item.target))) {
     for (const group of byReview(carried.filter(item => item.target === target))) {
-      const sections = carriedSections(run, group.review, slice, group.findings, undefined, group.review.id === lastReview);
+      const green = group.review.id === lastReview;
       placeObservations(run, group.review, slice, group.findings, 'carried', target?.id ?? 'end');
-      if (target === undefined) run.waiting.push(...sections);
+      if (target === undefined) run.waiting.push(...carriedRecords(group.review, slice, group.findings, undefined, green));
       else {
-        target.carried.push(...sections);
+        target.carried.push(...carriedRecords(group.review, slice, group.findings, undefined, green));
         targets.add(target);
       }
     }
@@ -117,7 +117,7 @@ export async function placeObservationBatch(ws: Workspace, run: Run, { items, sl
   for (const group of byReview(items.filter(item => item.choice === 'leave'))) placeObservations(run, group.review, slice, group.findings, 'left');
 
   const deferred = items.filter(item => item.choice === 'defer');
-  const drafts = deferred.map(({ entry }) => draftOf(run, slice, entry.review, { commit: entry.sha, detail: renderFinding(entry.finding, run.decisions, '###', true), id: entry.finding.id, key: itemKey(entry.review, entry.finding.id), kind: 'observation', title: entry.finding.title }));
+  const drafts = deferred.map(({ entry }) => draftOf(run, slice, entry.review, { category: entry.category, commit: entry.sha, detail: renderFinding(entry.finding, run.decisions, '###', true), id: entry.finding.id, key: itemKey(entry.review, entry.finding.id), kind: 'observation', title: entry.finding.title }));
   const before = run.deferred.length;
   const failure = await deferItems(ws, run, drafts);
   const filed = run.deferred.slice(before);

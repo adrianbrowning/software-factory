@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ctx, load } from './extension.ts';
 
-import { readRun, type Workspace, withRun } from '../src/run.ts';
+import { needsFullReview, readRun, type Workspace, withRun } from '../src/run.ts';
 import { submitImplementerReport } from '../src/report.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextSlice } from '../src/workflow.ts';
@@ -30,6 +30,19 @@ async function redWithObservation(ws: Workspace) {
 
 const report = (ws: Workspace, sha: string, fixItems: string[]) =>
   step(ws, run => submitImplementerReport(ws, run, { behaviors: [], checks: [], commits: [`${sha.slice(0, 7)} fix`], fixItems, open: [] }));
+
+/** Reviews the committed fix (targeted after the red), then, when `full`, runs the full review of the same commit; both green. */
+async function greenReview(ws: Workspace, full: boolean) {
+  await step(ws, run => runChecks(ws, run));
+  const rounds = full ? 2 : 1;
+  for (let round = 0; round < rounds; round++) {
+    const opened = await step(ws, run => startReview(ws, run));
+    const listed = [...fixItems(opened.dataFile).matchAll(/^- `([^`]+)`/gm)].map(match => match[1]!);
+    await review(ws, opened.reviewId, [], [], listed.map(id => ({ id, reason: 'the diff fixes it', status: 'fixed' as const })));
+    assert.equal((await step(ws, run => recordReview(ws, run))).kind, 'green');
+    assert.equal(needsFullReview(readRun(ws, 'demo').slices[0]!), round === 0);
+  }
+}
 
 const state = (ws: Workspace) => {
   const run = readRun(ws, 'demo');
@@ -101,19 +114,107 @@ describe('implementer report records fixed observations', { concurrency: 4 }, ()
     assert.equal((await report(ws, sha, [`${OBSERVATION}: already fixed in an earlier commit`])).skippedForOpenReview, false);
   });
 
-  it('records a `fixed in <sha>` observation reported after the review returned green, as no review is open then', async () => {
+  it('does not flag a `scope-gap: fixed in <own sha>` line sent during an open review, as it is no unplaced observation', async () => {
     using ws = workspace({ maxRounds: 3 });
     const sha = await redWithObservation(ws);
     await step(ws, run => runChecks(ws, run));
-    const opened = await step(ws, run => startReview(ws, run));
-    const listed = [...fixItems(opened.dataFile).matchAll(/^- `([^`]+)`/gm)].map(match => match[1]!);
-    await review(ws, opened.reviewId, [], [], listed.map(id => ({ id, reason: 'the diff fixes it', status: 'fixed' as const })));
-    assert.equal((await step(ws, run => recordReview(ws, run))).kind, 'green');
-    assert.notEqual(readRun(ws, 'demo').slices[0]?.phase, 'review');
+    await step(ws, run => startReview(ws, run));
+    assert.equal((await report(ws, sha, [`scope-gap: fixed in ${sha.slice(0, 7)}`])).skippedForOpenReview, false);
+  });
+
+  it('does not flag a `fixed in <sha>` line sent during an open review when the sha is no commit of the slice', async () => {
+    using ws = workspace({ maxRounds: 3 });
+    const sha = await redWithObservation(ws);
+    await step(ws, run => runChecks(ws, run));
+    await step(ws, run => startReview(ws, run));
+    assert.equal((await report(ws, sha, [`${OBSERVATION}: fixed in ${'a'.repeat(40)}`])).skippedForOpenReview, false);
+  });
+
+  it('records a `fixed in <sha>` observation reported after a full green review, as no review is open or follows', async () => {
+    using ws = workspace({ maxRounds: 3 });
+    const sha = await redWithObservation(ws);
+    await greenReview(ws, true);
+    assert.equal(readRun(ws, 'demo').slices[0]?.phase, 'ready');
     const result = await report(ws, sha, [`${OBSERVATION}: fixed in ${sha.slice(0, 7)}`]);
     assert.deepEqual(result.fixed, ['01-r1:thermo-naming']);
     assert.equal(result.skippedForOpenReview, false);
+    const { ledger, slice: after } = state(ws);
+    assert.deepEqual(ledger.map(entry => [entry.key, entry.placement]), [['01-r1:thermo-naming', 'fixed']]);
+    assert.deepEqual(after.unplaced, []);
+    assert.deepEqual(after.fixItems, []);
   });
+
+  it('adds the fix item for a report after a targeted green that still needs a full review, and that review lists it', async () => {
+    using ws = workspace({ maxRounds: 3 });
+    const sha = await redWithObservation(ws);
+    await greenReview(ws, false);
+    const result = await report(ws, sha, [`${OBSERVATION}: fixed in ${sha.slice(0, 7)}`]);
+    assert.deepEqual(result.fixed, ['01-r1:thermo-naming']);
+    assert.equal(result.afterGreen, false);
+    assert.deepEqual(state(ws).slice.fixItems.map(item => item.id), [OBSERVATION]);
+    const opened = await step(ws, run => startReview(ws, run));
+    assert.match(fixItems(opened.dataFile), /thermo-naming/);
+    assert.doesNotMatch(readFileSync(opened.dataFile, 'utf8'), /LIMITED FULL REVIEW/);
+    for (const domain of ['security', 'performance', 'testing', 'holistic', 'thermo', 'bug', 'scope', 'comments']) assert.ok(opened.domains.includes(domain as never), domain);
+    await review(ws, opened.reviewId, [], [], [{ id: OBSERVATION, reason: 'the diff fixes it', status: 'fixed' as const }]);
+    assert.equal((await step(ws, run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(state(ws).slice.fixItems, []);
+  });
+
+  it('adds the fix item when the branch moved past the green commit, and the next review lists it', async () => {
+    using ws = workspace({ maxRounds: 3 });
+    await redWithObservation(ws);
+    await greenReview(ws, true);
+    commit(ws, 'later.txt');
+    const sha = sh(ws.root, 'rev-parse', 'HEAD');
+    const result = await report(ws, sha, [`${OBSERVATION}: fixed in ${sha.slice(0, 7)}`]);
+    assert.deepEqual(result.fixed, ['01-r1:thermo-naming']);
+    assert.equal(result.afterGreen, false);
+    const { ledger, slice: after } = state(ws);
+    assert.deepEqual(ledger.map(entry => [entry.key, entry.placement]), [['01-r1:thermo-naming', 'fixed']]);
+    assert.deepEqual(after.fixItems.map(item => item.id), [OBSERVATION]);
+    await step(ws, run => runChecks(ws, run));
+    const opened = await step(ws, run => startReview(ws, run));
+    assert.match(fixItems(opened.dataFile), /thermo-naming/);
+  });
+
+  for (const green of [false, true, 'moved'] as const) {
+    it(`tool reply ${green === true ? 'after green says no fix item was added' : green === 'moved' ? 'after green with a moved branch says the item was added' : 'in phase fix says the item was added'}`, async () => {
+      using dir = tempRepo('factory-fixed-obs-tool-', HEADLESS_FILES);
+      const { ws } = await headlessSubmitRun(dir.root, ['Feature'], {}, {}, async () => '');
+      await withRun(ws, 'demo', run => runChecks(ws, run));
+      const first = await withRun(ws, 'demo', run => startReview(ws, run));
+      await review(ws, first.reviewId, [finding('scope', 'high', 'gap'), finding('thermo', 'observation', 'naming')]);
+      assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'fix');
+      commit(ws, 'fixed.txt');
+      let sha = sh(ws.root, 'rev-parse', 'HEAD');
+      if (green !== false) {
+        await withRun(ws, 'demo', run => runChecks(ws, run));
+        for (let round = 0; round < 2; round++) {
+          const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+          const listed = [...fixItems(opened.dataFile).matchAll(/^- `([^`]+)`/gm)].map(match => match[1]!);
+          await review(ws, opened.reviewId, [], [], listed.map(id => ({ id, reason: 'the diff fixes it', status: 'fixed' as const })));
+          assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+        }
+      }
+      if (green === 'moved') {
+        commit(ws, 'later.txt');
+        sha = sh(ws.root, 'rev-parse', 'HEAD');
+      }
+      const implementer = { ...ctx('sub', 'factory-implementer'), cwd: dir.root };
+      const reported = await load().get('factory_implementer_report')?.execute('id', { behaviors: [], checks: [], commits: [`${sha.slice(0, 7)} fix`], fixItems: [`${OBSERVATION}: fixed in ${sha.slice(0, 7)}`], open: [] }, undefined, undefined, implementer);
+      const text = reported !== null && typeof reported === 'object' && 'content' in reported && Array.isArray(reported.content) ? JSON.stringify(reported.content) : '';
+      assert.match(text, /thermo-naming/);
+      if (green === true) {
+        assert.match(text, /Recorded as fixed in the ledger/);
+        assert.match(text, /No fix item was added because the slice's review is green/);
+        assert.doesNotMatch(text, /added to this round's fix items/);
+      } else {
+        assert.match(text, /added to this round's fix items for the next review's verdict/);
+        assert.doesNotMatch(text, /No fix item was added/);
+      }
+    });
+  }
 
   it('flags a `fixed in <sha>` line sent during an open review as not recorded, and the tool reply says so', async () => {
     using dir = tempRepo('factory-fixed-obs-open-', HEADLESS_FILES);

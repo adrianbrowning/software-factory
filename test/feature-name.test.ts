@@ -11,6 +11,7 @@ describe('requireFeatureName', () => {
     const max = 'a'.repeat(48);
     assert.equal(requireFeatureName(max), max);
   });
+
   it('rejects invalid names', () => {
     for (const bad of ['Upper', '-lead', 'a'.repeat(49)]) assert.throws(() => requireFeatureName(bad), MESSAGE);
   });

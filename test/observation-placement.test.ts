@@ -7,19 +7,23 @@ import { ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { resetModuleState } from '../src/index.ts';
 import { carriedKeysLine, carriesKey } from '../src/legacy-observations.ts';
-import { Invalidated, type Finding, readRun, REVIEW_DOMAINS, runDir, ticketPath, withRun, type Workspace } from '../src/run.ts';
+import { activeSlice, Invalidated, type Finding, readRun, REVIEW_DOMAINS, runDir, ticketPath, withRun, type Workspace } from '../src/run.ts';
 import { defaultChoice } from '../src/place.ts';
 import { keptFindings, validationSchema } from '../src/review-record.ts';
 import { fixAfterGreen } from '../src/observations.ts';
 import { completeSlice, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
-import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices } from '../src/workflow.ts';
-import { CHECKS_OK, commit, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
+import { addFollowUp, applyReslice, approvePlan, nextAction, nextSlice, planReslice, planSlices, restartSlice } from '../src/workflow.ts';
+import { CHECKS_OK, commit, renderedCarried, fakeGh, finding, headlessSubmitRun, noFixItems, retroDoneRun, review, reviewActive, slice, submitGreenWithObservation, tempRepo } from './helpers.ts';
 
 beforeEach(() => resetModuleState());
 
 type Reply = { content: { text: string }[] };
 
 const repo = (extra: Record<string, unknown> = {}) => tempRepo('factory-place-', { 'demo.md': '# Demo\n\nDo it.\n', '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['test -f ok'], ...extra }) });
+const holdFixed = (ws: Workspace) => withRun(ws, 'demo', run => {
+  const id = activeSlice(run)?.id ?? '';
+  run.observations.push({ id: 'held', key: 'held-key', location: 'a', placement: 'fixed', problem: 'p', review: '01-r0', slice: id, title: 't' });
+});
 
 /** An observation of `domain` (thermo by default) with an explicit category. */
 const observation = (name: string, category: NonNullable<Finding['category']>, domain = 'thermo'): Finding => ({ ...finding(domain as Finding['domain'], 'observation', name), category, problem: `${name} misleads the reader` });
@@ -110,6 +114,8 @@ describe('batched observation placement', () => {
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.observations.map(entry => [entry.id, entry.placement, entry.to]), [['thermo-naming', 'carried', '02'], ['thermo-gap', 'carried', 'end']]);
     assert.equal(run.slices[0]?.unplaced.length, 0);
+    const [gap] = run.waiting;
+    assert.ok(typeof gap === 'object' && gap.kind === 'observation' && gap.finding.id === 'thermo-gap' && gap.review === '01-r1', 'factory_place stored the end observation as a record');
     assert.equal(run.waiting.length, 1);
     await call('factory_complete_slice', {});
     assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
@@ -209,6 +215,19 @@ describe('batched observation placement', () => {
     assert.doesNotMatch(fixFile, /green review 01-r1/);
   });
 
+  it('factory_fix keeps one fix item per observation even when two reviews kept the same id', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    await full([observation('naming', 'correctness')]);
+    await withRun(ws, 'demo', run => {
+      const kept = run.slices[0]!.unplaced[0]!;
+      run.slices[0]!.unplaced.push({ ...kept, review: 'r0', finding: { ...kept.finding, problem: 'an earlier problem', path: 'elsewhere.txt' } });
+    });
+    const fixed = (await call('factory_fix', { observations: ['r0:thermo-naming', '01-r1:thermo-naming'], reason: 'now' })).content[0]?.text ?? '';
+    assert.match(fixed, /back in fix/);
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.fixItems.map(item => item.id), ['thermo-naming', 'thermo-naming']);
+  });
+
   it('factory_place with a fix placement writes the validator warning of the observation in its fix-file section', async () => {
     using dir = repo();
     const { call, ws } = await interactive(dir.root);
@@ -233,7 +252,8 @@ describe('batched observation placement', () => {
     await full([]);
     await full([]);
     await call('factory_place', { placements: [{ id: 'thermo-naming', placement: 'carry', to: '02' }] });
-    assert.match(readRun(ws, 'demo').slices[1]?.carried.join('\n') ?? '', /From review 01-r1 of slice 01/);
+    const [target] = readRun(ws, 'demo').slices.filter(item => item.id === '02');
+    assert.match(renderedCarried(readRun(ws, 'demo'), target ?? assert.fail('no slice 02')).join('\n'), /From review 01-r1 of slice 01/);
     await call('factory_reslice', { slices: [slice('Part one'), slice('Part two', ['Part one'])] });
     for (const file of ['one.txt', 'two.txt']) {
       commit(ws, file);
@@ -247,7 +267,7 @@ describe('batched observation placement', () => {
     await call('factory_reslice', { slices: [slice('Late one'), { ...slice('Late two', ['Late one']), carried: ['01-r1:thermo-naming'] }] });
     const run = readRun(ws, 'demo');
     assert.deepEqual(run.slices.find(item => item.title === 'Late one')?.carried, []);
-    assert.match(run.slices.find(item => item.title === 'Late two')?.carried.join('\n') ?? '', /\[observation\] thermo-naming/);
+    assert.match(renderedCarried(run, run.slices.find(item => item.title === 'Late two') ?? assert.fail('no slice')).join('\n'), /\[observation\] thermo-naming/);
   });
 
   it('factory_place with a failing deferred sink keeps the placements made before the failure, leaves the rest unplaced and starts no fix round', async () => {
@@ -338,6 +358,249 @@ describe('batched observation placement', () => {
     assert.equal(done.status, 'done');
   });
 
+  it('a missing-test observation defaults to fix once, then to the end queue, and factory_place starts the observation-only round', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    const text = (await full([observation('test', 'missing-test'), observation('doc', 'misleading-doc')])).content[0]?.text ?? '';
+    assert.match(text, /thermo-test(?:(?!thermo-doc)[\s\S])*Default placement: fix in this slice/);
+    const run = readRun(ws, 'demo');
+    const active = run.slices[0];
+    const test = active?.unplaced.find(entry => entry.finding.id === 'thermo-test');
+    if (active === undefined || test === undefined) throw new Error('missing');
+    const held = { id: 'x', key: '01-r0:x', location: 'a', placement: 'fixed' as const, problem: 'p', review: '01-r0', slice: active.id, title: 't' };
+    const after = { ...run, observations: [...run.observations, held] };
+    const sink = { ...ws, config: { ...ws.config, deferred: { kind: 'github' as const } } };
+    assert.equal(defaultChoice(ws, after, active, test), 'end');
+    assert.equal(defaultChoice(ws, after, { ...active, fromEndQueue: true }, test), 'leave');
+    assert.equal(defaultChoice(sink, after, { ...active, fromEndQueue: true }, test), 'defer');
+    await call('factory_place', { placements: [] });
+    const sliceNow = readRun(ws, 'demo').slices[0];
+    assert.equal(sliceNow?.phase, 'fix');
+    assert.equal(sliceNow?.fixRounds, 0);
+    const fix = readFileSync(sliceNow?.fixPath ?? 'missing', 'utf8');
+    assert.match(fix, /thermo-test/);
+    assert.deepEqual(readRun(ws, 'demo').observations.map(entry => [entry.id, entry.placement]).sort(), [['thermo-doc', 'fixed'], ['thermo-test', 'fixed']]);
+    assert.match(fix, /thermo-doc/);
+  });
+
+  it('a missing-test observation of a slice that already placed one as fixed shows end queue in the reply and factory_place puts it in the end queue', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    await full([observation('doc', 'misleading-doc')]);
+    await call('factory_place', { placements: [] });
+    assert.equal(readRun(ws, 'demo').slices[0]?.phase, 'fix');
+    commit(ws, 'more.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await full([]);
+    const text = (await full([observation('test', 'missing-test', 'security')])).content[0]?.text ?? '';
+    assert.match(text, /security-test[\s\S]*Default placement: end queue/);
+    await call('factory_place', { placements: [] });
+    const run = readRun(ws, 'demo');
+    assert.equal(run.slices[0]?.phase, 'ready');
+    assert.equal(run.waiting.length, 1);
+    assert.equal(run.observations.find(entry => entry.id === 'security-test')?.placement, 'carried');
+  });
+
+  it('a headless completion with a missing-test observation starts the observation-only fix round and completes after it', async () => {
+    using dir = repo();
+    const { call, ws } = await headlessSubmitRun(dir.root, ['Feature']);
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const first = await withRun(ws, 'demo', run => startReview(ws, run));
+    await review(ws, first.reviewId, [observation('test', 'missing-test')]);
+    await withRun(ws, 'demo', run => recordReview(ws, run));
+    const text = (await call('factory_complete_slice', {})).content[0]?.text ?? '';
+    const fixPath = /Fix file: (\S+)/.exec(text)?.[1] ?? 'missing';
+    assert.match(readFileSync(fixPath, 'utf8'), /thermo-test/);
+    const run = readRun(ws, 'demo');
+    assert.equal(run.slices[0]?.status, 'active');
+    assert.equal(run.slices[0]?.phase, 'fix');
+    assert.equal(run.slices[0]?.fixRounds, 0);
+    assert.deepEqual(run.observations.map(entry => [entry.id, entry.placement]), [['thermo-test', 'fixed']]);
+    commit(ws, 'test.txt');
+    await withRun(ws, 'demo', current => runChecks(ws, current));
+    await review(ws, (await withRun(ws, 'demo', current => startReview(ws, current))).reviewId, []);
+    await withRun(ws, 'demo', current => recordReview(ws, current));
+    assert.equal((await withRun(ws, 'demo', current => completeSlice(ws, current))).status, 'done');
+  });
+
+  /** A headless run whose slice has used its fix budget, then a full review that is accepted unresolved: blocking findings of three categories, an open fix item and `observations`. */
+  async function acceptedUnresolvedWith(root: string, observations: Finding[], extra: Finding[] = [], fixWarnings: { id: string; warning: string }[] = []) {
+    const { call, ws } = await headlessSubmitRun(root, ['Feature'], {}, { deferred: { kind: 'file' } });
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await withRun(ws, 'demo', run => {
+      const active = run.slices[0]!;
+      active.fixRounds = active.roundLimit;
+      active.fixItems.push({ id: 'bug-f1', path: 'fixes/01-f1.md', round: 1, summary: 'an earlier bug' });
+    });
+    const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
+    const doc = { ...observation('stale', 'misleading-doc', 'comments'), severity: 'high' as const };
+    const wrong = { ...observation('wrong', 'correctness'), severity: 'high' as const };
+    const bare = { ...observation('bare', 'naming'), category: undefined, severity: 'high' as const };
+    await review(ws, reviewId, [doc, wrong, bare, ...extra, ...observations], undefined, [{ id: 'bug-f1', reason: 'still wrong', status: 'open' }], { fixWarnings });
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'accepted-unresolved');
+    return { call, ws };
+  }
+
+  it('a headless completion of an accepted-unresolved slice joins its misleading-doc findings to the observation fix round', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    const before = readRun(ws, 'demo');
+    assert.deepEqual(before.deferred.map(item => [item.id, item.kind]).filter(([id]) => id === 'comments-stale'), [['comments-stale', 'unresolved']]);
+    const text = (await call('factory_complete_slice', {})).content[0]?.text ?? '';
+    assert.match(text, /Slice 01 is back in fix: its default placement fixes observations in this slice\. Fix file: \S+/);
+    const run = readRun(ws, 'demo');
+    const active = run.slices[0];
+    assert.equal(active?.phase, 'fix');
+    assert.equal(active?.fixRounds, before.slices[0]?.fixRounds);
+    assert.equal(active?.stalled, false);
+    const file = readFileSync(active?.fixPath ?? 'missing', 'utf8');
+    const listed = file.slice(file.indexOf('## Fix items'), file.indexOf('\n## ', file.indexOf('## Fix items') + 1));
+    assert.match(listed, /- `thermo-note`/);
+    assert.match(listed, /- `comments-stale`/);
+    assert.doesNotMatch(listed, /thermo-wrong|thermo-bare|bug-f1/);
+    assert.match(file, /## Accepted-unresolved findings of review \S+[\s\S]*### \[high\] comments-stale/);
+    assert.match(file, /### \[observation\] thermo-note/);
+    assert.doesNotMatch(file, /thermo-wrong|thermo-bare|### .*bug-f1/);
+    assert.deepEqual(active?.fixItems.map(item => item.id), ['thermo-note', 'comments-stale']);
+    assert.deepEqual([...(active?.targeting?.domains ?? [])].sort(), ['comments', 'thermo']);
+    assert.deepEqual(run.observations.map(entry => entry.id), ['thermo-note']);
+    assert.deepEqual(run.deferred, before.deferred);
+  });
+
+  it('a headless slice accepted unresolved completes after the targeted green of its observation-only round, with no second full review', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    assert.equal(readRun(ws, 'demo').slices[0]?.targeting?.observationOnly, true);
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+    assert.match(readFileSync(opened.dataFile, 'utf8'), /follows the observation-only fix round/);
+    await review(ws, opened.reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    const started = () => readRun(ws, 'demo').events.filter(event => event.kind === 'review-start').length;
+    const before = started();
+    const text = (await call('factory_complete_slice', {})).content[0]?.text ?? '';
+    assert.match(text, /Slice 01 is done/);
+    assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
+    assert.equal(started(), before);
+  });
+
+  it('restarting a slice during its observation-only round clears the unresolved items and the targeting', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await call('factory_complete_slice', {});
+    const during = readRun(ws, 'demo').slices[0];
+    assert.equal(during?.targeting?.observationOnly, true);
+    assert.ok((during?.unresolved ?? []).length > 0);
+    await withRun(ws, 'demo', run => restartSlice(ws, run, run.slices[0]!));
+    const after = readRun(ws, 'demo').slices[0];
+    assert.equal(after?.unresolved, undefined);
+    assert.equal(after?.targeting, undefined);
+  });
+
+  it('keeps the unresolved items its observation-only round did not fix on record after the targeted green', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.equal(before.length, 4);
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
+  it('keeps an accepted blocker on record when an older observation of another review fixed in the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')]);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('wrong', 'misleading-doc'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.deepEqual(before.map(entry => entry.split(':')[0]), ['blocking finding thermo-wrong', 'blocking finding thermo-bare', 'blocking finding comments-stale', 'open fix item bug-f1']);
+    await call('factory_complete_slice', {});
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.fixItems.map(item => item.id), ['thermo-note', 'thermo-wrong', 'comments-stale'], 'the older observation is a fix item of the round');
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(
+      readRun(ws, 'demo').slices[0]?.unresolved,
+      before.filter(entry => !entry.startsWith('blocking finding comments-stale:')),
+    );
+  });
+
+  it('keeps an accepted blocker on record when it has no fix item of its own because an older observation of the round shares its id', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, []);
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: observation('stale', 'misleading-doc', 'comments'), review: 'r0', sha: 'a'.repeat(40) });
+    });
+    const before = readRun(ws, 'demo').slices[0]?.unresolved ?? [];
+    assert.equal(before.filter(entry => entry.startsWith('blocking finding comments-stale:')).length, 1);
+    await call('factory_complete_slice', {});
+    commit(ws, 'fixed.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await review(ws, (await withRun(ws, 'demo', run => startReview(ws, run))).reviewId, []);
+    assert.equal((await withRun(ws, 'demo', run => recordReview(ws, run))).kind, 'green');
+    assert.deepEqual(readRun(ws, 'demo').slices[0]?.unresolved, before);
+  });
+
+  it('an accepted-unresolved high missing-test finding does not join the observation-only fix round', async () => {
+    using dir = repo();
+    const high = { ...observation('hole', 'missing-test', 'comments'), severity: 'high' as const };
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'missing-test')], [high]);
+    await call('factory_complete_slice', {});
+    const active = readRun(ws, 'demo').slices[0];
+    const file = readFileSync(active?.fixPath ?? 'missing', 'utf8');
+    const listed = file.slice(file.indexOf('## Fix items'), file.indexOf('\n## ', file.indexOf('## Fix items') + 1));
+    assert.match(listed, /- `thermo-note`/);
+    assert.doesNotMatch(listed, /comments-hole/);
+    assert.deepEqual((active?.fixItems ?? []).filter(item => item.id === 'comments-hole'), []);
+  });
+
+  it('a joined accepted-unresolved finding holds the validator warning of its own validation, and one without a warning has no warning line', async () => {
+    using dir = repo();
+    const other = { ...observation('other', 'misleading-doc', 'comments'), severity: 'high' as const };
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'misleading-doc')], [other], [{ id: 'comments-stale', warning: 'too narrow a fix' }]);
+    await call('factory_complete_slice', {});
+    const file = readFileSync(readRun(ws, 'demo').slices[0]?.fixPath ?? 'missing', 'utf8');
+    const section = (id: string) => file.split('\n### ').find(part => part.includes(`] ${id}`)) ?? 'missing';
+    assert.match(section('comments-stale'), /Validator warning on the suggested fix[^\n]*too narrow a fix/);
+    assert.doesNotMatch(section('comments-other'), /Validator warning on the suggested fix/);
+  });
+
+  it('a joined accepted-unresolved finding with the id of an unplaced observation of an earlier review is one fix item with both sections', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, []);
+    await withRun(ws, 'demo', run => {
+      const earlier = { ...observation('stale', 'misleading-doc', 'comments'), problem: 'an earlier problem elsewhere', path: 'elsewhere.txt' };
+      run.slices[0]!.unplaced.push({ category: 'misleading-doc', finding: earlier, review: 'r0', sha: 'a'.repeat(40) });
+    });
+    await call('factory_complete_slice', {});
+    const active = readRun(ws, 'demo').slices[0];
+    const file = readFileSync(active?.fixPath ?? 'missing', 'utf8');
+    const listed = file.slice(file.indexOf('## Fix items'), file.indexOf('\n## ', file.indexOf('## Fix items') + 1));
+    assert.equal(listed.split('`comments-stale`').length - 1, 1);
+    assert.deepEqual(active?.fixItems.map(item => item.id), ['comments-stale']);
+    assert.match(file, /### \[observation\] comments-stale/);
+    assert.match(file, /### \[high\] comments-stale/);
+  });
+
+  it('a headless completion of an accepted-unresolved slice whose observations default to no fix completes as before', async () => {
+    using dir = repo();
+    const { call, ws } = await acceptedUnresolvedWith(dir.root, [observation('note', 'naming')]);
+    await call('factory_complete_slice', {});
+    const run = readRun(ws, 'demo');
+    assert.equal(run.slices[0]?.status, 'done');
+    assert.equal(run.slices[0]?.fixPath, undefined);
+  });
+
   it('a headless completion that finishes the slice calls submitHeadless once and puts its text in the reply', async () => {
     using dir = repo();
     const submitted: string[] = [];
@@ -354,7 +617,7 @@ describe('batched observation placement', () => {
   it('a correctness observation of a follow-up slice built from end-queue items defaults to fix until the slice has one placed as fixed', async () => {
     using dir = repo();
     const { full, ws } = await interactive(dir.root);
-    await full([observation('gap', 'correctness'), observation('test', 'missing-test')]);
+    await full([observation('gap', 'correctness'), observation('test', 'naming')]);
     const run = readRun(ws, 'demo');
     const base = run.slices[0];
     const gap = base?.unplaced.find(entry => entry.finding.id === 'thermo-gap');
@@ -439,6 +702,26 @@ describe('batched observation placement', () => {
     assert.deepEqual(run, before);
   });
 
+  it('stores a red review\'s carried observation with green false and the last green review\'s with green true, and renders each header', async () => {
+    using dir = repo();
+    const { call, full, ws } = await interactive(dir.root);
+    await full([finding('security', 'high', 'leak'), observation('gap', 'correctness')]);
+    commit(ws, 'more.txt');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    await full([]);
+    await full([observation('late', 'correctness')]);
+    await call('factory_place', { placements: [{ id: 'thermo-gap', placement: 'carry', to: '02' }, { id: 'thermo-late', placement: 'carry', to: '02' }] });
+    const run = readRun(ws, 'demo');
+    const carried = run.slices[1]?.carried ?? [];
+    assert.deepEqual(carried.map(item => (typeof item === 'string' ? item : [item.kind, item.review, item.green, item.kind === 'observation' ? item.finding.id : ''])), [
+      ['observation', '01-r1', false, 'thermo-gap'],
+      ['observation', '01-r3', true, 'thermo-late'],
+    ]);
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[1] ?? assert.fail('no slice 02')), 'utf8');
+    assert.match(ticket, /### From review 01-r1 of slice 01 "Feature"\n[^]*Carried keys: `01-r1:thermo-gap`/);
+    assert.match(ticket, /### From green review 01-r3 of slice 01 "Feature"\n[^]*Carried keys: `01-r3:thermo-late`/);
+  });
+
   it('a carried red-review observation is marked as carried to the receiving slice', async () => {
     using dir = repo();
     const { call, full, ws } = await interactive(dir.root);
@@ -448,7 +731,8 @@ describe('batched observation placement', () => {
     await full([]);
     await full([]);
     await call('factory_place', { placements: [{ id: 'thermo-gap', placement: 'carry', to: '02' }] });
-    const section = readRun(ws, 'demo').slices[1]?.carried[0] ?? '';
+    const placed = readRun(ws, 'demo');
+    const section = renderedCarried(placed, placed.slices[1] ?? assert.fail('no slice 02'))[0] ?? '';
     assert.match(section, /^### From review 01-r1 of slice 01/, 'a red review header is not the green one');
     assert.match(section, /Carried keys: `01-r1:thermo-gap`$/);
     await call('factory_complete_slice', {});
@@ -504,6 +788,7 @@ describe('batched observation placement', () => {
       await withRun(ws, 'demo', run => nextSlice(ws, run));
       commit(ws, 'follow.txt');
       await withRun(ws, 'demo', run => runChecks(ws, run));
+      await holdFixed(ws);
       const text = (await full([{ ...observation('again', 'missing-test'), path: 'follow.txt' }])).content[0]?.text ?? '';
       assert.match(text, new RegExp(`thermo-again[\\s\\S]*Default placement: ${sink ? 'defer to the sink' : 'leave'}`));
       await call('factory_place', { placements: [] });
@@ -526,6 +811,7 @@ describe('batched observation placement', () => {
     await withRun(ws, 'demo', run => nextSlice(ws, run));
     commit(ws, 'follow.txt');
     await withRun(ws, 'demo', run => runChecks(ws, run));
+    await holdFixed(ws);
     const second = await withRun(ws, 'demo', run => startReview(ws, run));
     await review(ws, second.reviewId, [{ ...observation('again', 'missing-test'), path: 'follow.txt' }]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
@@ -549,6 +835,7 @@ describe('batched observation placement', () => {
     await withRun(ws, 'demo', run => nextSlice(ws, run));
     commit(ws, 'follow.txt');
     await withRun(ws, 'demo', run => runChecks(ws, run));
+    await holdFixed(ws);
     const second = await withRun(ws, 'demo', run => startReview(ws, run));
     await review(ws, second.reviewId, [{ ...observation('again', 'missing-test'), path: 'follow.txt' }]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
@@ -592,6 +879,7 @@ describe('batched observation placement', () => {
       assert.deepEqual(plan.children.map(child => child.fromEndQueue), [true, true]);
     });
     await withRun(ws, 'demo', run => runChecks(ws, run));
+    await holdFixed(ws);
     const second = await withRun(ws, 'demo', run => startReview(ws, run));
     await review(ws, second.reviewId, [{ ...observation('again', 'missing-test'), path: 'follow.txt' }]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
@@ -698,7 +986,7 @@ describe('batched observation placement', () => {
     const { ws } = await headlessSubmitRun(dir.root, ['Feature'], {}, { deferred: { kind: 'file' } });
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
-    await review(ws, reviewId, [observation('naming', 'naming'), observation('gap', 'missing-test')]);
+    await review(ws, reviewId, [observation('naming', 'naming'), observation('gap', 'correctness')]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
     await withRun(ws, 'demo', run => completeSlice(ws, run));
     const run = readRun(ws, 'demo');

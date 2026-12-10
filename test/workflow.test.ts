@@ -21,6 +21,7 @@ import {
   reopenSlice,
   resolveBase,
   resumeRun,
+  startRun,
   summarize,
 } from '../src/workflow.ts';
 import { parseRetro, recordRetro } from '../src/retro.ts';
@@ -177,6 +178,95 @@ describe('planSlices', () => {
     const ticket = (index: number) => readFileSync(ticketPath(ws, 'demo', run.slices[index] ?? assert.fail('no slice')), 'utf8');
     assert.ok(ticket(0).includes('\n2. Export is built by API. Built by slice 02 (API): this slice need not build it; report only code that contradicts it.\n'));
     assert.ok(ticket(1).includes('\n2. Export is built by API.\n'));
+  });
+
+  describe('owned-decision acceptance lines', () => {
+    const LEAD = 'give each case it names its own test through the seams, including each case it says a rule does not apply to (for example "does not refuse X"). The test reaches that case and asserts its outcome; a test of an exempt case goes red against the rule before the exemption is built. A case about prose is checked by review, not by a test. The decision: ';
+    const line = (number: number, text: string) => `- [ ] Decision ${number}, built by this slice: ${LEAD}${text}`;
+    const criteria = (run: Run, index: number) => {
+      const ticket = renderTicket(run, run.slices[index] ?? assert.fail('no slice'), 1000);
+      const start = ticket.indexOf('## Acceptance criteria\n\n') + '## Acceptance criteria\n\n'.length;
+      return ticket.slice(start, ticket.indexOf('\n## ', start)).trimEnd();
+    };
+    const planned = async (ws: Workspace, slices: ReturnType<typeof slice>[], decisions: string[] = ['Rule A.', 'It does not refuse a slice with a noTestReason.']) => {
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, decisions));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, slices)));
+      return readRun(ws, 'demo');
+    };
+
+    it('lists each owned decision in ascending order after the own criteria, with the stored text unchanged at the end of the line', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [2, 1] })]);
+      assert.equal(criteria(run, 0), `- [ ] API works\n${line(1, 'Rule A.')}\n${line(2, 'It does not refuse a slice with a noTestReason.')}`);
+    });
+
+    it('copies a decision text that ends in a closing parenthesis or a backticked name as the end of the line', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [1, 2] })], ['It does not refuse X (see Y)', 'Rename to `foo`']);
+      assert.equal(criteria(run, 0), `- [ ] API works\n${line(1, 'It does not refuse X (see Y)')}\n${line(2, 'Rename to `foo`')}`);
+    });
+
+    it('adds no line for a slice with no seams that owns a decision', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Docs', [], { noTestReason: 'docs only', ownsDecisions: [1], seams: [] })]);
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Docs works');
+    });
+
+    it('adds no line for a slice with seams and a noTestReason that owns a decision', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Refactor', [], { noTestReason: 'behavior stays the same', ownsDecisions: [1] })]);
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Refactor works');
+    });
+
+    it('adds no line for an owned decision that a later decision replaces', async () => {
+      using ws = workspace();
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, ['Old.']));
+      await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'New.' }]));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Owner', [], { ownsDecisions: [1] })])));
+      const run = readRun(ws, 'demo');
+      assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[1]]);
+      assert.equal(criteria(run, 0), '- [ ] Owner works');
+    });
+
+    it('adds no line to a slice for a decision another slice owns', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('First'), slice('Owner', ['First'], { ownsDecisions: [1] })]);
+      assert.equal(criteria(run, 0), '- [ ] First works');
+      assert.equal(criteria(run, 1), `- [ ] Owner works\n${line(1, 'Rule A.')}`);
+    });
+
+    it('adds no line for a decision owned by no slice', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Only')]);
+      assert.equal(criteria(run, 0), '- [ ] Only works');
+    });
+
+    it('keeps the owned decision unmarked in the Decisions section of the owner ticket', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('API', [], { ownsDecisions: [1] })]);
+      assert.ok(renderTicket(run, run.slices[0] ?? assert.fail('no slice'), 1000).includes('\n## Decisions the user already made\n\n1. Rule A.\n2. It does not'));
+    });
+  });
+
+  it('shows no REPLACED or replaces mark for decisions recorded without supersedes, and stores supersedes on the replacing one', async () => {
+    using ws = workspace();
+    await start(ws);
+    await step(ws, run => recordDecisions(ws, run, ['Old.', 'Other.']));
+    await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'New.' }]));
+    await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Schema')])));
+    const run = readRun(ws, 'demo');
+    assert.deepEqual(run.decisions.map(item => item.supersedes), [undefined, undefined, [1]]);
+    const text = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(text.includes('\n2. Other.\n'), text);
+    assert.ok(text.includes('\n1. Old. [REPLACED by decision 3: no longer in force; do not check the code against it or ask for what it said]\n'), text);
+    assert.ok(text.includes('\n3. New. (replaces decision 1)\n'), text);
+    await step(ws, run => recordDecisions(ws, run, [{ supersedes: [3], text: 'Newest.' }]));
+    const chain = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(chain.includes('\n3. New. (replaces decision 1) [REPLACED by decision 4: no longer in force; do not check the code against it or ask for what it said]\n'), chain);
   });
 
   it('ends each ticket file with a note for the advisor, once, and leaves the shared ticket rendering without it', async () => {
@@ -365,6 +455,8 @@ describe('re-slice', () => {
     await newRun(ws, [slice('Big'), slice('After', ['Big'])]);
     const big = await step(ws, run => nextSlice(ws, run));
     commit(ws, 'partial.txt');
+    const cut = readRun(ws, 'demo').slices[0]?.cutSha;
+    assert.match(cut ?? '', /^[0-9a-f]{40}$/);
 
     const first = await step(ws, run => applyReslice(ws, run, planReslice(ws, run, [slice('Big part two', ['Big part one']), slice('Big part one')])));
     const run = readRun(ws, 'demo');
@@ -379,6 +471,7 @@ describe('re-slice', () => {
     assert.equal(sh(ws.root, 'branch', '--show-current'), first.branch);
     assert.match(sh(ws.root, 'log', '--oneline', '-1'), /add partial.txt/);
     assert.equal(sh(ws.root, 'branch', '--list', big?.branch ?? ''), '');
+    assert.equal(run.slices[0]?.cutSha, cut);
   });
 
   it("moves the split slice's decisions to its last child, and other slices keep theirs under their new ids", async () => {
@@ -734,6 +827,53 @@ describe('pause and resume', () => {
       assert.equal(sh(ws.root, 'branch', '--show-current'), 'other');
       assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
       assert.match(note ?? '', new RegExp(`${branch}.*but other is checked out`));
+    });
+
+    /** Tracks secret.env on `branch` (cut from HEAD), then leaves `other` checked out with secret.env ignored and a local copy on disk. */
+    function ignoredLocalFile(ws: Workspace, branch: string) {
+      const base = sh(ws.root, 'branch', '--show-current');
+      sh(ws.root, 'switch', '-c', branch);
+      writeFileSync(join(ws.root, 'secret.env'), 'tracked\n');
+      sh(ws.root, 'add', 'secret.env');
+      sh(ws.root, 'commit', '-qm', 'track secret');
+      sh(ws.root, 'switch', base);
+      sh(ws.root, 'switch', '-c', 'other');
+      writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+      sh(ws.root, 'add', '.gitignore');
+      sh(ws.root, 'commit', '-qm', 'ignore secret');
+      writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+    }
+
+    it('nextSlice refuses to overwrite an ignored local file when switching to an existing slice branch', async () => {
+      using ws = workspace();
+      await newRun(ws, [slice('Feature')]);
+      const branch = readRun(ws, 'demo').slices[0]!.branch;
+      ignoredLocalFile(ws, branch);
+      await assert.rejects(step(ws, run => nextSlice(ws, run)), /overwritten/);
+      assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+      assert.equal(sh(ws.root, 'branch', '--show-current'), 'other');
+      assert.equal(readRun(ws, 'demo').slices[0]?.status, 'pending');
+    });
+
+    it('nextSlice refuses to overwrite an ignored local file when creating the slice branch from its parent', async () => {
+      using ws = workspace();
+      await newRun(ws, [slice('Feature')]);
+      const run = readRun(ws, 'demo');
+      const { branch, parentBranch } = run.slices[0]!;
+      sh(ws.root, 'switch', parentBranch);
+      writeFileSync(join(ws.root, 'secret.env'), 'tracked\n');
+      sh(ws.root, 'add', 'secret.env');
+      sh(ws.root, 'commit', '-qm', 'track secret');
+      sh(ws.root, 'switch', '-c', 'other', 'HEAD~1');
+      writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+      sh(ws.root, 'add', '.gitignore');
+      sh(ws.root, 'commit', '-qm', 'ignore secret');
+      writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+      await assert.rejects(step(ws, current => nextSlice(ws, current)), /overwritten/);
+      assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+      assert.equal(sh(ws.root, 'branch', '--show-current'), 'other');
+      assert.equal(sh(ws.root, 'branch', '--list', branch), '');
+      assert.equal(readRun(ws, 'demo').slices[0]?.status, 'pending');
     });
 
     it('names the short sha when resuming from a clean detached HEAD', async () => {
@@ -1205,6 +1345,27 @@ describe('reopen', () => {
     return readRun(ws, 'demo').slices.map(item => item.branch) as [string, string, string];
   }
 
+  it('refuses to overwrite an ignored local file when switching to the reopened branch', async () => {
+    using ws = workspace();
+    await newRun(ws, [slice('First'), slice('Second', ['First'])]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'ok');
+    commit(ws, 'secret.env', 'tracked\n');
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+    await step(ws, run => nextSlice(ws, run));
+    sh(ws.root, 'rm', '-q', 'secret.env');
+    writeFileSync(join(ws.root, '.gitignore'), 'secret.env\n');
+    sh(ws.root, 'add', '.gitignore');
+    sh(ws.root, 'commit', '-qm', 'drop and ignore secret');
+    writeFileSync(join(ws.root, 'secret.env'), 'local\n');
+    const checkedOut = sh(ws.root, 'branch', '--show-current');
+    await assert.rejects(step(ws, run => reopenSlice(ws, run, '01', 'bug')), /overwritten/);
+    assert.equal(readFileSync(join(ws.root, 'secret.env'), 'utf8'), 'local\n');
+    assert.equal(sh(ws.root, 'branch', '--show-current'), checkedOut);
+    assert.equal(readRun(ws, 'demo').slices[0]?.status, 'done');
+  });
+
   it('fixes a done slice and restacks every later slice on the fix', async () => {
     using ws = workspace({ maxRounds: 2 });
     const [first, second, third] = await stackOfThree(ws);
@@ -1426,7 +1587,8 @@ describe('reopen', () => {
     await step(ws, run => reopenSlice(ws, run, '01', 'first.txt must say fixed'));
     commit(ws, 'first.txt', 'fixed\n');
     await green(ws);
-    await assert.rejects(step(ws, run => completeSlice(ws, run)), new RegExp(`${third}[\\s\\S]*user must resolve`));
+    const doneSha = readRun(ws, 'demo').slices[0]?.doneSha ?? assert.fail('no doneSha');
+    await assert.rejects(step(ws, run => completeSlice(ws, run)), new RegExp(`${third}[\\s\\S]*user must resolve[\\s\\S]*is ${doneSha.slice(0, 12)}`));
 
     assert.deepEqual([tip(ws, second), tip(ws, third)], old);
     assert.equal(sh(ws.root, 'for-each-ref', 'refs/factory'), '');
@@ -1435,6 +1597,158 @@ describe('reopen', () => {
     const run = readRun(ws, 'demo');
     assert.equal(run.status, 'paused');
     assert.equal(run.slices[0]?.status, 'active');
+  });
+
+  /** 01 done after a reopen restack, 02 active with its own commit and 03 stacked on it; `change` runs on 02 before its review. Returns the branches and the old tips. */
+  async function secondOfThreeWithChange(ws: Workspace, change?: () => void) {
+    const [first, second, third] = await stackOfThree(ws);
+    await reopenFixAndComplete(ws, 'other.txt');
+    assert.equal(sh(ws.root, 'branch', '--show-current'), second);
+    change?.();
+    return { first, second, third, oldThird: tip(ws, third), own: subjects(ws, `${second}..${third}`) };
+  }
+
+  it('restacks later branches onto a slice that was never reopened when a fix round moved its head', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const { second, third, own } = await secondOfThreeWithChange(ws, () => commit(ws, 'extra.txt'));
+    const before = readRun(ws, 'demo').events.filter(event => event.kind === 'restack').length;
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+
+    execFileSync('git', ['merge-base', '--is-ancestor', tip(ws, second), third], { cwd: ws.root });
+    assert.deepEqual(subjects(ws, `${second}..${third}`), own);
+    assert.equal(sh(ws.root, 'for-each-ref', 'refs/factory'), '');
+    const run = readRun(ws, 'demo');
+    assert.deepEqual([run.slices[2]?.status, run.slices[2]?.phase], ['pending', 'checks']);
+    const added = run.events.filter(event => event.kind === 'restack').slice(before);
+    assert.equal(added.length, 1);
+    assert.match(added[0]?.detail ?? '', new RegExp(`^${third} onto ${second}$`));
+  });
+
+  it('leaves a later branch that already holds the completed head and adds no restack event', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const { second, third, oldThird } = await secondOfThreeWithChange(ws);
+    const before = readRun(ws, 'demo').events.filter(event => event.kind === 'restack').length;
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+
+    execFileSync('git', ['merge-base', '--is-ancestor', tip(ws, second), third], { cwd: ws.root });
+    assert.equal(tip(ws, third), oldThird);
+    assert.equal(readRun(ws, 'demo').events.filter(event => event.kind === 'restack').length, before);
+  });
+
+  it('does not bring back a parent change that a fix round amended away when it restacks a later branch', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const { second, third, own } = await secondOfThreeWithChange(ws);
+    sh(ws.root, 'rm', '-q', 'second.txt');
+    writeFileSync(join(ws.root, 'bar.txt'), 'bar\n');
+    sh(ws.root, 'add', 'bar.txt');
+    sh(ws.root, 'commit', '-q', '--amend', '--no-edit');
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+
+    execFileSync('git', ['merge-base', '--is-ancestor', tip(ws, second), third], { cwd: ws.root });
+    assert.deepEqual(subjects(ws, `${second}..${third}`), own);
+    const files = sh(ws.root, 'ls-tree', '-r', '--name-only', third).split('\n');
+    assert.ok(files.includes('bar.txt'));
+    assert.ok(!files.includes('second.txt'));
+    assert.equal(readRun(ws, 'demo').slices[2]?.cutSha, tip(ws, second));
+  });
+
+  it('rebases a deeper child onto a later branch that already holds the completed head of a never-reopened slice', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First'), slice('Second', ['First']), slice('Third', ['Second']), slice('Fourth', ['Third'])]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'ok');
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'second.txt');
+    const [, second, third, fourth] = readRun(ws, 'demo').slices.map(item => item.branch) as [string, string, string, string];
+    const oldSecond = tip(ws, second);
+    sh(ws.root, 'switch', '-q', '-c', third);
+    commit(ws, 'third.txt');
+    sh(ws.root, 'switch', '-q', '-c', fourth);
+    commit(ws, 'fourth.txt');
+    const own = subjects(ws, `${third}..${fourth}`);
+    sh(ws.root, 'switch', '-q', second);
+    commit(ws, 'extra.txt');
+    sh(ws.root, 'rebase', '-q', '--onto', second, oldSecond, third);
+    sh(ws.root, 'switch', '-q', second);
+    const oldThird = tip(ws, third);
+    const before = readRun(ws, 'demo').events.filter(event => event.kind === 'restack').length;
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+
+    assert.equal(tip(ws, third), oldThird);
+    execFileSync('git', ['merge-base', '--is-ancestor', oldThird, fourth], { cwd: ws.root });
+    assert.deepEqual(subjects(ws, `${third}..${fourth}`), own);
+    const added = readRun(ws, 'demo').events.filter(event => event.kind === 'restack').slice(before);
+    assert.equal(added.length, 1);
+    assert.match(added[0]?.detail ?? '', new RegExp(`^${fourth} onto ${second}$`));
+  });
+
+  it('names the old parent tip of the conflicting deeper child when the first later branch was already current', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First'), slice('Second', ['First']), slice('Third', ['Second']), slice('Fourth', ['Third'])]);
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'ok');
+    await green(ws);
+    await step(ws, run => completeSlice(ws, run));
+    await step(ws, run => nextSlice(ws, run));
+    commit(ws, 'second.txt');
+    const [, second, third, fourth] = readRun(ws, 'demo').slices.map(item => item.branch) as [string, string, string, string];
+    const oldSecond = tip(ws, second);
+    sh(ws.root, 'switch', '-q', '-c', third);
+    commit(ws, 'third.txt');
+    sh(ws.root, 'switch', '-q', '-c', fourth);
+    commit(ws, 'fourth.txt', 'one\n');
+    sh(ws.root, 'switch', '-q', third);
+    commit(ws, 'fourth.txt', 'two\n');
+    sh(ws.root, 'switch', '-q', second);
+    commit(ws, 'extra.txt');
+    sh(ws.root, 'rebase', '-q', '--onto', second, oldSecond, third);
+    sh(ws.root, 'switch', '-q', second);
+    const thirdTip = tip(ws, third);
+    await green(ws);
+    await assert.rejects(
+      step(ws, run => completeSlice(ws, run)),
+      new RegExp(`The old parent tip of ${fourth} is ${thirdTip.slice(0, 12)}`),
+    );
+  });
+
+  it('restores every later branch and pauses the run when the restack after a never-reopened slice conflicts', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const { second, third, oldThird } = await secondOfThreeWithChange(ws, () => commit(ws, 'third.txt', 'conflict\n'));
+    const oldSecond = tip(ws, second);
+    const base = sh(ws.root, 'merge-base', third, 'HEAD');
+    await green(ws);
+    await assert.rejects(step(ws, run => completeSlice(ws, run)), new RegExp(`${third}[\\s\\S]*user must resolve[\\s\\S]*is ${base.slice(0, 12)}`));
+
+    assert.equal(tip(ws, third), oldThird);
+    assert.equal(tip(ws, second), oldSecond);
+    assert.equal(sh(ws.root, 'for-each-ref', 'refs/factory'), '');
+    const run = readRun(ws, 'demo');
+    assert.equal(run.status, 'paused');
+    assert.equal(run.slices[1]?.status, 'active');
+  });
+
+  it('restarts a later slice the user rebased by hand after a never-reopened restack conflict, and removes its stale report', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const { second, third, oldThird } = await secondOfThreeWithChange(ws, () => commit(ws, 'third.txt', 'conflict\n'));
+    const thirdSlice = readRun(ws, 'demo').slices[2] ?? assert.fail('no slice');
+    writeAtomic(reportPath(ws, 'demo', thirdSlice), `Implementer report:\nCommits:\n- ${oldThird.slice(0, 12)} 03: third\nOpen:\n- none\n`);
+    await green(ws);
+    await assert.rejects(step(ws, run => completeSlice(ws, run)), /user must resolve/);
+
+    sh(ws.root, 'rebase', '-q', '-X', 'theirs', '--onto', second, sh(ws.root, 'merge-base', second, third), third);
+    sh(ws.root, 'switch', '-q', second);
+    assert.notEqual(tip(ws, third), oldThird);
+    await step(ws, run => completeSlice(ws, run));
+
+    const run = readRun(ws, 'demo');
+    assert.deepEqual([run.slices[1]?.status, run.slices[2]?.status, run.slices[2]?.phase], ['done', 'pending', 'checks']);
+    assert.match(storedReport(ws, run, run.slices[2] ?? assert.fail('no slice')), /^No implementer report was submitted for slice 03/);
   });
 
   it('runs a done run again and asks for a new retro', async () => {
@@ -1675,5 +1989,32 @@ describe('review references', () => {
   it('ships one reference per review domain', () => {
     const missing = REVIEW_DOMAINS.filter(domain => !existsSync(join(REVIEW_REFERENCE_DIR, `${domain}.md`)));
     assert.deepEqual(missing, []);
+  });
+});
+
+describe('nextAction at intake', () => {
+  const pointer = 'The issue text is in issue.md in the run directory: read it there, do not fetch the issue again with gh.';
+  const intakeRun = async (ws: Workspace, mode: Run['mode']) => {
+    await startRun(ws, { feature: 'demo', sessionId: 'session-1', source: { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' } });
+    await step(ws, run => { run.mode = mode; });
+    const run = readRun(ws, 'demo');
+    assert.equal(run.status, 'intake');
+    return run;
+  };
+
+  it('tells a headless run to ask no questions and take the conservative reading', async () => {
+    using ws = workspace();
+    const next = nextAction(await intakeRun(ws, 'headless'));
+    assert.ok(next.includes(pointer));
+    assert.match(next, /ask the user no questions/i);
+    assert.match(next, /conservative reading/);
+    assert.match(next, /factory_decide/);
+    assert.match(next, /factory_plan/);
+    assert.doesNotMatch(next, /Clarify|with the user/);
+  });
+
+  it('keeps the interactive text unchanged', async () => {
+    using ws = workspace();
+    assert.equal(nextAction(await intakeRun(ws, 'interactive')), `${pointer} Clarify the issue with the user, then propose slices with factory_plan.`);
   });
 });

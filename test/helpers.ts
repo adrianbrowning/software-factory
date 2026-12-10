@@ -2,14 +2,16 @@ import './git-env-guard.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
+import { mock } from 'node:test';
 import { dirname, join } from 'node:path';
 import { type FactoryConfig, parseConfig, loadConfig } from '../src/config.ts';
-import { activeSlice, type Finding, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
+import { activeSlice, type CarriedItem, type Finding, type Run, type Slice, type FixVerdict, readRun, REVIEW_DOMAINS, reportPath, type SliceInput, statePath, type Workspace, withRun } from '../src/run.ts';
 import { recordReview, runChecks, startReview, submitDomain, submitValidation, completeSlice } from '../src/review.ts';
 import { placeObservationBatch, planPlace } from '../src/place.ts';
 import { approvePlan, nextSlice, planSlices, startRun } from '../src/workflow.ts';
 import { type Command, ctx, load } from './extension.ts';
+import { renderCarriedItem } from '../src/finding-text.ts';
 import { parseRetro, recordRetro } from '../src/retro.ts';
 import type { submitHeadless } from '../src/headless-submit.ts';
 
@@ -76,14 +78,19 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       // Passes only when the slice has committed a file named `ok`.
       checks: ['test -f ok'],
       checkPath: [],
-      checkTimeoutMs: 10_000,
+      // The production default: a test that does not time out a check on purpose gets no
+      // load-sensitive timeout; a test that does sets its own checkTimeoutMs.
+      checkTimeoutMs: parseConfig({}).checkTimeoutMs,
       factoryRepo: 'acme/factory',
       headless: parseConfig({}).headless,
       headlessMaxRounds: 3,
       maxRounds: 1,
       models: {},
+      rerunFiles: {},
+      rerunFilesTries: 3,
       scratchDir: '.scratch',
       sliceTokenBudget: 1_000,
+      testOnlyFiles: {},
       trunk: 'main',
       ...overrides,
     },
@@ -486,4 +493,37 @@ export async function submitGreenWithObservation(ws: Workspace) {
   const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
   await review(ws, reviewId, [finding('thermo', 'observation', 'naming')]);
   await withRun(ws, 'demo', run => recordReview(ws, run));
+}
+/** The carried items of `slice` as the section text the product renders (`renderCarriedItem`): for assertions on what a ticket shows, not for legacy input (see `legacySection`). */
+export function renderedCarried(run: Run, slice: Slice) {
+  return slice.carried.map(item => renderCarriedItem(item, run.decisions));
+}
+
+/**
+ * A carried item as a section string from a state file saved before carried items were records, written literally here and not by the
+ * production renderer, so a later change of the render format cannot change the legacy input a test feeds the legacy readers. A string item is returned as it is.
+ */
+export function legacySection(item: CarriedItem) {
+  if (typeof item === 'string') return item;
+  const header = `### From ${item.green ? 'green ' : ''}review ${item.review} of slice ${item.sliceId} "${item.sliceTitle}"`;
+  if (item.kind === 'note') return `${header}\n\n${item.note}\n\nCarried keys: (none)`;
+  const { finding: found } = item;
+  const place = `${found.path}${found.line === undefined ? '' : `:${found.line}`}`;
+  const location = found.symbol === undefined ? place : `${found.symbol} (${place})`;
+  return `${header}\n\n#### [${found.severity}] ${found.id}\n\n- Location: ${location}\n- Title: ${found.title}\n- Problem: ${found.problem}\n- Fix: ${found.fix}\n- Fix prompt: ${found.fix_prompt}\n\nCarried keys: \`${item.review}:${found.id}\``;
+}
+
+/** The carried items of `slice` as legacy section strings (`legacySection`). */
+export function legacyCarried(slice: Slice) {
+  return slice.carried.map(legacySection);
+}
+
+/**
+ * Makes the host look idle (load average 0) until disposed, so a check that a test times out on purpose is never
+ * taken for an overload timeout, whatever the real host load. os.loadavg is mocked process-wide: use it only in a
+ * test that runs alone (not in a concurrent suite).
+ */
+export function quietHost(): Disposable {
+  const load = mock.method(os, 'loadavg', () => [0, 0, 0]);
+  return { [Symbol.dispose]: () => load.mock.restore() };
 }

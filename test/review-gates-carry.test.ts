@@ -80,8 +80,9 @@ describe('slice loop gates: carried observations', { concurrency: 4 }, () => {
     await step(ws, run => carryObservations(ws, run, { observations: ['thermo-naming'], to: 'end' }));
     const run = readRun(ws, 'demo');
     assert.equal(run.waiting.length, 1);
-    assert.match(run.waiting[0] ?? '', /^### From green review 01-r1 of slice 01 "Feature"\n\n#### \[observation\] thermo-naming/);
-    assert.match(run.waiting[0] ?? '', /\n\nCarried keys: `01-r1:thermo-naming`$/);
+    const [record] = run.waiting;
+    assert.ok(typeof record === 'object' && record.kind === 'observation');
+    assert.deepEqual({ green: record.green, id: record.finding.id, review: record.review, sliceId: record.sliceId, sliceTitle: record.sliceTitle }, { green: true, id: 'thermo-naming', review: '01-r1', sliceId: '01', sliceTitle: 'Feature' });
     assert.match(run.events.at(-1)?.detail ?? '', /01-r1 to the end of the run: thermo-naming/);
     assert.equal(run.events.at(-1)?.slice, '01');
     assert.equal((await step(ws, run => completeSlice(ws, run))).status, 'done');

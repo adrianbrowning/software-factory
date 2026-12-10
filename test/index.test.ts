@@ -4,6 +4,7 @@ import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { beforeEach, describe, it, mock } from 'node:test';
+import { z } from 'zod';
 import { type Command, ctx, type Handler, load, loadWithActiveTools, type TestContext } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { redact } from '../src/evidence.ts';
@@ -56,9 +57,26 @@ describe('tool registration', () => {
     assert.deepEqual(items?.required?.toSorted(), ['behavior', 'seenRed', 'test']);
   });
 
+  it('advertises the implementer report with no line or checks-form rule, so the tool argument check lets them through to the factory messages', () => {
+    const advertised = z.fromJSONSchema(load().get('factory_implementer_report')?.parameters as never);
+    const ok = { behaviors: [], checks: [], commits: [], open: [] };
+    for (const open of ['a\nb', 'a\u2028b', 'a\u2029b', 'a\u0085b']) assert.ok(advertised.safeParse({ ...ok, open: [open] }).success, JSON.stringify(open));
+    assert.ok(advertised.safeParse({ ...ok, behaviors: [{ behavior: 'b\nc', red: 'r\nr', seenRed: true, test: 't\nt' }], commits: ['a\nb'], fixItems: ['a\nb'] }).success);
+    for (const check of ['pnpm run typecheck', 'pnpm run typecheck → exit 0 (flaky)', '→ exit 0']) assert.ok(advertised.safeParse({ ...ok, checks: [check] }).success, check);
+    assert.ok(!advertised.safeParse({ behaviors: [], commits: [], open: [] }).success);
+    assert.ok(!advertised.safeParse({ ...ok, open: [''] }).success);
+    assert.ok(!advertised.safeParse({ ...ok, open: 'x' }).success);
+  });
+
   it('lets only the named agent call each tool', async () => {
     const tools = load();
-    const call = (name: string, caller: TestContext) => tools.get(name)?.execute('id', {}, undefined, undefined, caller);
+    const valid: Record<string, unknown> = {
+      factory_checks: {},
+      factory_implementer_report: { behaviors: [], checks: [], commits: [], open: [] },
+      factory_review_submit: { domain: 'bug', findings: [], reviewId: 'r1' },
+      factory_review_validate: { dropped: [], downgrade: [], escalate: [], fixWarnings: [], keep: [], reviewId: 'r1' },
+    };
+    const call = (name: string, caller: TestContext) => tools.get(name)?.execute('id', valid[name], undefined, undefined, caller);
     await assert.rejects(call('factory_review_submit', ctx('sub', 'factory-implementer')) ?? Promise.resolve(), /Only the factory-reviewer agent/);
     await assert.rejects(call('factory_review_validate', ctx('sub', 'factory-reviewer')) ?? Promise.resolve(), /Only the factory-review-validator agent/);
     await assert.rejects(call('factory_checks', ctx('sub', 'factory-implementer')) ?? Promise.resolve(), /Only the main agent/);
@@ -261,10 +279,188 @@ describe('implementer sessions', () => {
       assert.match(await call('factory_implementer_report', { behaviors: [{ ...behavior, seenRed: false, red: undefined }, behavior], checks: [], commits: [], open: [] }, implementer), /Replaced the stored report/);
     });
 
-    it('stores an all-unseen-red report for a slice that has seams and a noTestReason', async () => {
+    describe('a test-only slice with a noTestReason', () => {
+      const unseen = { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] as string[] };
+      const refusal = (parent: string) =>
+        `Nothing stored. Slice 01 has test seams (cli) but its commits past ${parent} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`;
+      const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
+        try {
+          await call('factory_implementer_report', args, who as never);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return 'stored';
+      };
+
+      it('refuses an all-unseen-red report with the exact full text, and writes no report file', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        const parent = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(await message(call, unseen, implementer), refusal(parent));
+        assert.equal(existsSync(file(repo.root)), false);
+      });
+
+      it('refuses when the commits change two test files, and keeps the earlier stored report byte for byte', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        const parent = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await call('factory_implementer_report', { ...unseen, open: ['NEEDS SEAM: x'] }, implementer);
+        const before = readFileSync(file(repo.root), 'utf8');
+        commitFile(repo.root, 'test/a.test.ts');
+        commitFile(repo.root, 'test/b.test.ts');
+        assert.equal(await message(call, unseen, implementer), refusal(parent));
+        assert.equal(readFileSync(file(repo.root), 'utf8'), before);
+      });
+
+      it('stores the report when one behavior is seen red and another is not', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [...unseen.behaviors, behavior] }, implementer), /Stored the report/);
+      });
+
+      it('still refuses a report with no behavior with the existing empty-behaviors text, not the test-only one', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(
+          await message(call, { ...unseen, behaviors: [] }, implementer),
+          'Nothing stored. Slice 01 has test seams (cli) but the report lists no behavior. List the test that pins the code (an existing one is fine) in behaviors with seenRed false, or report NEEDS SEAM in Open.',
+        );
+      });
+
+      for (const stop of ['NEEDS SEAM: x', 'SLICE TOO BIG: y', 'MISSING DEPENDENCY: z']) {
+        it(`stores an all-unseen-red report when Open names ${stop.split(':')[0]}`, async () => {
+          using repo = emptyRepo();
+          const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+          commitFile(repo.root, 'test/a.test.ts');
+          assert.match(await call('factory_implementer_report', { ...unseen, open: [stop] }, implementer), /Stored the report/);
+        });
+      }
+
+      it('stores an all-unseen-red report in fix mode', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'strengthens an assertion' });
+        commitFile(repo.root, 'test/a.test.ts');
+        const sha = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await withRun({ config: loadConfig(repo.root), root: repo.root }, 'demo', run => { run.slices[0]!.fixFromSha = sha; });
+        assert.match(await call('factory_implementer_report', { ...unseen, fixItems: ['bug-f1: not a defect: x'] }, implementer), /Stored the report/);
+      });
+
+      it('stores an all-unseen-red report for a slice without seams', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'tests only', seams: [] });
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+    });
+
+    describe('a seamed slice with a noTestReason whose acceptance criteria name test files', () => {
+      const pinned = { behavior: 'b', seenRed: false, test: 'test/b.test.ts' };
+      const report = (behaviors: unknown[], open: string[] = []) => ({ behaviors, checks: [], commits: [], open });
+      const refusal = (missing: string[]) =>
+        `Nothing stored. Slice 01 has test seams (cli) but its acceptance criteria name test files that no behavior names in its test field:\n${missing.join('\n')}\nRun each one and list it in behaviors with its path in test (seenRed false for an existing test that pins the code), or report NEEDS SEAM in Open.`;
+      const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
+        try {
+          await call('factory_implementer_report', args, who as never);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return 'stored';
+      };
+      const three = { acceptance: ['test/c.test.ts pins x', 'also test/b.test.ts and test/a.test.ts, and test/c.test.ts again.'], noTestReason: 'behavior stays the same' };
+
+      it('refuses a report that leaves out two acceptance-named test files, lists them in acceptance order, and keeps the earlier stored report', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        await call('factory_implementer_report', report([], ['NEEDS SEAM: x']), implementer);
+        const before = readFileSync(file(repo.root), 'utf8');
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
+        assert.equal(readFileSync(file(repo.root), 'utf8'), before);
+        assert.match(await call('factory_implementer_report', report([pinned], ['NEEDS SEAM: x']), implementer), /Replaced the stored report/);
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
+        const listed = { ...pinned, test: 'test/a.test.ts, test/b.test.ts, test/c.test.ts' };
+        assert.match(await call('factory_implementer_report', report([listed]), implementer), /Replaced the stored report/);
+      });
+
+      it('stores a report whose one behavior names two files after a criterion that ends in a period', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/a.test.ts and test/b.test.ts.'], noTestReason: 'behavior stays the same' });
+        assert.match(await call('factory_implementer_report', report([{ ...pinned, test: 'test/a.test.ts, test/b.test.ts' }]), implementer), /Stored the report/);
+      });
+
+      it('stores a report whose two behaviors each name one of the acceptance-named files, and refuses it when one file is named by neither', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/b.test.ts and test/a.test.ts, then test/c.test.ts'], noTestReason: 'behavior stays the same' });
+        const [a, b, c] = ['a', 'b', 'c'].map(name => ({ ...pinned, test: `test/${name}.test.ts` }));
+        assert.equal(await message(call, report([a, b]), implementer), refusal(['test/c.test.ts']));
+        assert.match(await call('factory_implementer_report', report([a, b, c]), implementer), /Stored the report/);
+      });
+
+      for (const named of ['test/a*.test.ts', 'a.test.ts']) {
+        it(`refuses a report that names test/a.test.ts only as '${named}'`, async () => {
+          using repo = emptyRepo();
+          const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['pins test/a.test.ts and test/b.test.ts.'], noTestReason: 'behavior stays the same' });
+          assert.equal(await message(call, report([{ ...pinned, test: `${named}, test/b.test.ts` }]), implementer), refusal(['test/a.test.ts']));
+          assert.equal(existsSync(file(repo.root)), false);
+        });
+      }
+
+      it('refuses a report that has a behavior seen red', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        assert.equal(await message(call, report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
+      });
+
+      it('gives the new refusal, not the test-only seen-red one, on a test-only slice, and keeps the existing no-behavior refusal', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(await message(call, report([pinned]), implementer), refusal(['test/c.test.ts', 'test/a.test.ts']));
+        assert.match(await message(call, report([]), implementer), /^Nothing stored\. Slice 01 has test seams \(cli\) but the report lists no behavior\. /);
+      });
+
+      it('stores the report when Open names NEEDS SEAM', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        assert.match(await call('factory_implementer_report', report([pinned], ['NEEDS SEAM: x']), implementer), /Stored the report/);
+      });
+
+      it('stores the report in fix mode', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', three);
+        commitFile(repo.root, 'src/a.ts');
+        const sha = String(git(repo.root, 'rev-parse', 'HEAD')).trim();
+        await withRun({ config: loadConfig(repo.root), root: repo.root }, 'demo', run => { run.slices[0]!.fixFromSha = sha; });
+        assert.match(await call('factory_implementer_report', { ...report([pinned]), fixItems: ['bug-f1: not a defect: x'] }, implementer), /Stored the report/);
+      });
+
+      it('stores the report for a slice with seams and no noTestReason', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: three.acceptance });
+        commitFile(repo.root, 'test/work.test.ts');
+        assert.match(await call('factory_implementer_report', report([{ ...behavior, test: 'test/b.test.ts' }]), implementer), /Stored the report/);
+      });
+
+      it('stores any behavior when the acceptance criteria name a helper and no test file', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root, 'true', { acceptance: ['test/helpers.ts keeps fakeGh'], noTestReason: 'behavior stays the same' });
+        assert.match(await call('factory_implementer_report', report([pinned]), implementer), /Stored the report/);
+      });
+    });
+
+    it('stores an all-unseen-red report for a slice with a noTestReason whose commits change a test file and a non-test file', async () => {
       using repo = emptyRepo();
       const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
       commitFile(repo.root, 'test/a.test.ts');
+      commitFile(repo.root, 'src/a.ts');
+      assert.match(await call('factory_implementer_report', { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] }, implementer), /Stored the report/);
+    });
+
+    it('stores an all-unseen-red report for a slice with a noTestReason that has no commits past its parent', async () => {
+      using repo = emptyRepo();
+      const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
       assert.match(await call('factory_implementer_report', { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] }, implementer), /Stored the report/);
     });
 
@@ -500,18 +696,18 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'behavior stays the same' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\.\n\n## Checks/);
+    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
     using plain = emptyRepo();
     const normal = await startedRun(plain.root);
     const normalTicket = readFileSync(/Ticket: ([^\\]+)/.exec(normal.next)?.[1] ?? '', 'utf8');
-    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red/);
+    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red|change only test files/);
   });
 
   it('renders one period after a noTestReason that already ends with a period', async () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'Behavior stays the same.' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\.\n\n## Checks/);
+    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
   });
 
   it('says in the factory_next reply that factory_checks runs the full checks and the implementer runs only what it touched', async () => {
@@ -532,6 +728,64 @@ describe('implementer sessions', () => {
     const reply = await call('factory_review_start', { skip: [] }, main);
     assert.match(reply, /in one eval step/);
     assert.match(reply, /wait for every reviewer, then spawn one factory-review-validator/);
+  });
+
+  describe('first attempt output of flaky checks in the factory_checks reply', () => {
+    const flakyCheck = (dir: string) => `if [ -f '${dir}/seen' ]; then exit 0; fi; touch '${dir}/seen'; echo first-out; exit 1`;
+
+    it('names the first attempt log of a flaky check on a passing reply', async () => {
+      using repo = emptyRepo();
+      using counter = tempDir('factory-flaky-reply-');
+      const { call, main } = await startedRun(repo.root, flakyCheck(counter.root));
+      commitFile(repo.root, 'work.txt');
+      const reply = await call('factory_checks', {}, main);
+      assert.match(reply, /All checks passed/);
+      const log = join(runDir({ config: loadConfig(repo.root), root: repo.root }, 'demo'), 'checks', '01-f0-check1-attempt1.log');
+      assert.ok(existsSync(log));
+      assert.ok(reply.includes(`First attempt output of flaky checks:\\n- ${log}`), reply);
+    });
+
+    it('has no such line when no check was flaky', async () => {
+      using repo = emptyRepo();
+      const { call, main } = await startedRun(repo.root);
+      commitFile(repo.root, 'work.txt');
+      const reply = await call('factory_checks', {}, main);
+      assert.match(reply, /All checks passed/);
+      assert.doesNotMatch(reply, /First attempt output of flaky checks/);
+    });
+  });
+
+  describe('failed test files outside the diff in the factory_checks reply', () => {
+    it('lists them under the failed command in the Checks failed reply', async () => {
+      using repo = emptyRepo();
+      const { call, main } = await startedRun(repo.root, "printf 'FAIL work.txt\\nFAIL other.test.ts\\n'; exit 1");
+      writeFileSync(join(repo.root, 'work.txt'), 'x\n');
+      git(repo.root, 'add', '.');
+      git(repo.root, 'commit', '-qm', 'work');
+      const failed = await call('factory_checks', {}, main);
+      assert.match(failed, /Failed test files the slice diff does not change:\\n- other\.test\.ts\\n/);
+      assert.doesNotMatch(failed, /- work\.txt/);
+    });
+  });
+
+  describe('host load in the factory_checks reply', () => {
+    it('lists the Host lines of a failed check under its command, after the summary, and none on a passing reply', async () => {
+      using repo = emptyRepo();
+      const { call, main } = await startedRun(repo.root, 'false');
+      writeFileSync(join(repo.root, 'work.txt'), 'x\n');
+      git(repo.root, 'add', '.');
+      git(repo.root, 'commit', '-qm', 'work');
+      const failed = await call('factory_checks', {}, main);
+      const host = (label: string) => `Host \\(${label} run\\): 1-minute load average \\d+\\.\\d\\d at start, \\d+\\.\\d\\d at end, \\d+ CPUs; host CPU busy \\d+% over \\d+ms wall time`;
+      assert.match(failed, new RegExp(`Checks failed\\.\\\\nfalse: failed \\(exit 1\\) in \\d+ms on rerun[^\\\\]*\\\\nHost load of each failed check:\\\\n- false\\\\n${host('first')}\\\\n${host('deciding')}\\\\n`));
+
+      using ok = emptyRepo();
+      const passing = await startedRun(ok.root);
+      writeFileSync(join(ok.root, 'work.txt'), 'x\n');
+      git(ok.root, 'add', '.');
+      git(ok.root, 'commit', '-qm', 'work');
+      assert.doesNotMatch(await passing.call('factory_checks', {}, passing.main), /Host/);
+    });
   });
 
   describe('flagged files in the factory_checks reply', () => {
@@ -867,6 +1121,23 @@ describe('factory_decide', () => {
     assert.ok(readFileSync(dataFile, 'utf8').includes(`2. Second builds the export. ${BUILT_BY_SECOND}\n`));
   });
 
+  it('lists a decision recorded for a slice as an acceptance line in its ticket and in the review data ticket copy', async () => {
+    using repo = tempRepo('factory-decide-accept-', CHECKS_OK);
+    const { call, ws } = await sliceAtCommit(repo.root, ['First', 'Second']);
+    await call('factory_decide', { decisions: [{ slice: '01', text: 'It does not refuse X.' }] });
+    const accept = '- [ ] Decision 1, built by this slice: give each case it names its own test through the seams, including each case it says a rule does not apply to (for example "does not refuse X"). The test reaches that case and asserts its outcome; a test of an exempt case goes red against the rule before the exemption is built. A case about prose is checked by review, not by a test. The decision: It does not refuse X.';
+    const run = readRun(ws, 'demo');
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(ticket.includes(`\n${accept}\n`), ticket);
+    assert.equal(ticket.split('## For the advisor').length, 2);
+
+    await withRun(ws, 'demo', run => runChecks(ws, run));
+    const { dataFile } = await withRun(ws, 'demo', run => startReview(ws, run));
+    const data = readFileSync(dataFile, 'utf8');
+    assert.ok(data.indexOf(accept) > data.indexOf('## Acceptance criteria'), data);
+    assert.ok(data.indexOf(accept) < data.indexOf('## Decisions the user already made'), data);
+  });
+
   it('lists the decisions each slice builds in the plan approval and split dialogs', async () => {
     using repo = tempRepo('factory-plan-owners-', CHECKS_OK);
     const { root } = repo;
@@ -905,6 +1176,71 @@ describe('factory_decide', () => {
     await assert.rejects(call('factory_decide', { decisions: [{ slice: '07', text: 'Built by nobody.' }] }), /No slice 07/);
     assert.deepEqual(confirms, []);
     assert.deepEqual(readRun(ws, 'demo'), before);
+  });
+
+  it('marks a superseded decision as replaced and the superseding one as replacing, in tickets, review data, the dialog and the event', async () => {
+    using repo = tempRepo('factory-decide-supersedes-', CHECKS_OK);
+    const { call, confirms, ws } = await sliceAtCommit(repo.root);
+    const replaced = (by: number) => `[REPLACED by decision ${by}: no longer in force; do not check the code against it or ask for what it said]`;
+
+    await call('factory_decide', { decisions: ['Old one.', 'Old two.', 'Old three.'] });
+    const reply = (await call('factory_decide', { decisions: [{ supersedes: [1], text: 'New one.' }, { supersedes: [2, 3], text: 'New two.' }] })) as { content: { text: string }[] };
+    assert.match(reply.content[0]?.text ?? '', /^Decisions recorded \(5 in total\)\. Reviews from now on include them\.\nNext: /);
+    assert.match(confirms.at(-1) ?? '', /^- New one\. \(replaces decision 1\)\n- New two\. \(replaces decisions 2, 3\)$/);
+    const run = readRun(ws, 'demo');
+    assert.deepEqual(run.decisions.map(item => item.supersedes), [undefined, undefined, undefined, [1], [2, 3]]);
+    assert.equal(run.events.at(-1)?.detail, 'New one. (replaces decision 1); New two. (replaces decisions 2, 3)');
+    const lines = (text: string) => [
+      `1. Old one. ${replaced(4)}`,
+      `2. Old two. ${replaced(5)}`,
+      `3. Old three. ${replaced(5)}`,
+      '4. New one. (replaces decision 1)',
+      '5. New two. (replaces decisions 2, 3)',
+    ].map(line => text.includes(`\n${line}\n`) ? '' : line);
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.deepEqual(lines(ticket).filter(Boolean), []);
+
+    await withRun(ws, 'demo', current => runChecks(ws, current));
+    const { dataFile } = await withRun(ws, 'demo', current => startReview(ws, current));
+    assert.deepEqual(lines(readFileSync(dataFile, 'utf8')).filter(Boolean), []);
+  });
+
+  it('refuses a supersedes number that is out of range, already superseded or named twice, before the dialog and without recording', async () => {
+    using repo = tempRepo('factory-decide-supersedes-refuse-', CHECKS_OK);
+    const { call, confirms, ws } = await sliceAtCommit(repo.root);
+    await call('factory_decide', { decisions: ['Old.'] });
+    await call('factory_decide', { decisions: [{ supersedes: [1], text: 'New.' }] });
+    const before = readRun(ws, 'demo');
+    const dialogs = confirms.length;
+
+    await assert.rejects(call('factory_decide', { decisions: [{ supersedes: [0], text: 'Zero.' }] }), /decision 0/);
+    await assert.rejects(call('factory_decide', { decisions: [{ supersedes: [3], text: 'Not yet recorded.' }] }), /decision 3/);
+    await assert.rejects(call('factory_decide', { decisions: [{ supersedes: [1], text: 'Again.' }] }), /decision 1 .*already/);
+    await assert.rejects(call('factory_decide', { decisions: [{ supersedes: [2, 2], text: 'Twice.' }] }), /decision 2 .*twice/);
+    await assert.rejects(call('factory_decide', { decisions: [{ supersedes: [2], text: 'A.' }, { supersedes: [2], text: 'B.' }] }), /decision 2 .*twice/);
+    assert.equal(confirms.length, dialogs);
+    assert.deepEqual(readRun(ws, 'demo'), before);
+  });
+
+  it('accepts { text, slice, supersedes } and shows the built-by mark with replaces on the replacing decision in an earlier ticket', async () => {
+    using repo = tempRepo('factory-decide-supersedes-owner-', CHECKS_OK);
+    const { call, ws } = await sliceAtCommit(repo.root, ['First', 'Second']);
+    await call('factory_decide', { decisions: ['Old.'] });
+    await call('factory_decide', { decisions: [{ slice: '02', supersedes: [1], text: 'New.' }] });
+    const run = readRun(ws, 'demo');
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(ticket.includes('\n1. Old. [REPLACED by decision 2: no longer in force; do not check the code against it or ask for what it said]\n'), ticket);
+    assert.ok(ticket.includes(`\n2. New. ${BUILT_BY_SECOND} (replaces decision 1)\n`), ticket);
+  });
+
+  it('shows both the built-by and the replaced mark on a replaced decision owned by a later slice', async () => {
+    using repo = tempRepo('factory-decide-supersedes-replaced-owned-', CHECKS_OK);
+    const { call, ws } = await sliceAtCommit(repo.root, ['First', 'Second']);
+    await call('factory_decide', { decisions: [{ slice: '02', text: 'Old.' }] });
+    await call('factory_decide', { decisions: [{ supersedes: [1], text: 'New.' }] });
+    const run = readRun(ws, 'demo');
+    const ticket = readFileSync(ticketPath(ws, 'demo', run.slices[0] ?? assert.fail('no slice')), 'utf8');
+    assert.ok(ticket.includes(`\n1. Old. ${BUILT_BY_SECOND} [REPLACED by decision 2: no longer in force; do not check the code against it or ask for what it said]\n`), ticket);
   });
 });
 
@@ -1130,6 +1466,134 @@ describe('used-up fix budget', () => {
       });
     });
 
+    describe('fix file ids the report does not account for', () => {
+      const LINE = /Fix file items the implementer report does not account for: ([^\n]*)\nMessage the implementer \(agent:\/\/<id>\) to resubmit its report with factory_implementer_report, with a line that starts with each of these ids exactly as listed, before factory_review_start\. This is not a fix round; do not call factory_checks again for it\./;
+      const seedItems = (ws: Workspace, ids: string[], olderId?: string) =>
+        withRun(ws, 'demo', current => {
+          const target = current.slices[0]!;
+          target.fixPath = join(ws.root, 'fixes', '01-f2.md');
+          const item = (id: string, path: string) => ({ id, kind: 'check' as const, path, round: 2, summary: id });
+          if (olderId !== undefined) target.fixItems.push(item(olderId, join(ws.root, 'fixes', '01-f1.md')));
+          for (const id of ids) target.fixItems.push(item(id, target.fixPath));
+        });
+      const reportWith = (ws: Workspace, lines: string[]) => {
+        const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!);
+        const text = readFileSync(path, 'utf8').replace(/Behaviors:/, `Fix file items:\n${lines.map(line => `- ${line}`).join('\n')}\nBehaviors:`);
+        writeFileSync(path, text);
+      };
+      const text = async (call: (name: string, params: unknown) => Promise<unknown>) => ((await call('factory_checks', {})) as Reply).content[0]?.text ?? '';
+
+      it('lists the ids the report lacks, not the ones it accounts for or an earlier fix file holds, and changes nothing else', async () => {
+        await resumeFix({
+          checks: ['test -f g.txt'],
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1', 'check-f2-2', '01-r1:foo'], 'check-f1-1');
+            reportWith(ws, ['`check-f2-1`: fixed in abc1234', '01-r1:foo fixed in abc1234']);
+            const before = readRun(ws, 'demo').slices[0]!;
+            const reply = await text(call);
+            assert.equal(LINE.exec(reply)?.[1], 'check-f2-2');
+            const after = readRun(ws, 'demo').slices[0]!;
+            assert.deepEqual([after.fixRounds, after.fixItems], [before.fixRounds, before.fixItems]);
+          },
+        });
+      });
+
+      it('matches only a leading id, and ignores ids in other sections', async () => {
+        await resumeFix({
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1', 'check-f2-2', 'check-f2-3', 'check-f2-4', 'check-f2-5', 'check-f2-6']);
+            reportWith(ws, ['check-f2-1 fixed in abc1234', '`check-f2-2` already fixed', 'check-f2-3: not a defect: flaky host', 'check-f2-10 fixed in abc1234', 'fixed check-f2-4 in abc1234', 'see check-f2-5']);
+            const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!);
+            writeFileSync(path, readFileSync(path, 'utf8').replace('Fix file items:', '- check-f2-4 fixed in abc1234\nFix file items:').replace(/Open:\n- none/, 'Open:\n- check-f2-6 fixed in abc1234'));
+            const reply = await text(call);
+            assert.equal(LINE.exec(reply)?.[1], 'check-f2-4, check-f2-5, check-f2-6');
+          },
+        });
+      });
+
+      it('does not treat check-f2-10 as accounting for check-f2-1', async () => {
+        await resumeFix({
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1']);
+            reportWith(ws, ['check-f2-10 fixed in abc1234']);
+            assert.equal(LINE.exec(await text(call))?.[1], 'check-f2-1');
+          },
+        });
+      });
+
+      it('lists an id stored as <review>:<id> until the report line starts with it exactly', async () => {
+        await resumeFix({
+          checks: ['test -f g.txt'],
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['01-r1:foo']);
+            reportWith(ws, ['foo fixed in abc1234']);
+            assert.equal(LINE.exec(await text(call))?.[1], '01-r1:foo');
+            const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!);
+            writeFileSync(path, readFileSync(path, 'utf8').replace('- foo fixed in abc1234', '- 01-r1:foo fixed in abc1234'));
+            assert.doesNotMatch(await text(call), /does not account for/);
+          },
+        });
+      });
+
+      it('lists none in build mode or when all are accounted for', async () => {
+        await resumeFix({
+          checks: ['test -f g.txt'],
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1']);
+            const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!);
+            reportWith(ws, ['check-f2-1 already fixed']);
+            assert.doesNotMatch(await text(call), /does not account for/);
+            await withRun(ws, 'demo', current => { current.slices[0]!.fixFromSha = undefined; });
+            rmSync(path);
+            assert.doesNotMatch(await text(call), /does not account for/);
+          },
+        });
+      });
+
+      it('lists every id when no report is stored', async () => {
+        await resumeFix({
+          checks: ['test -f g.txt'],
+          report: 'none',
+          roundCommits: false,
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1', 'check-f2-2']);
+            assert.equal(LINE.exec(await text(call))?.[1], 'check-f2-1, check-f2-2');
+          },
+        });
+      });
+
+      it('lists the checked fix file ids when a check fails and when standing results are reused', async () => {
+        await resumeFix({
+          checks: ['test -f g.txt'],
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1']);
+            const passed = await text(call);
+            assert.match(passed, /All checks passed/);
+            assert.equal(LINE.exec(passed)?.[1], 'check-f2-1');
+            const reused = await text(call);
+            assert.match(reused, /reusing their results/);
+            assert.equal(LINE.exec(reused)?.[1], 'check-f2-1');
+          },
+        });
+        await resumeFix({
+          checks: ['test -f missing.txt'],
+          report: 'round',
+          then: async (call, ws) => {
+            await seedItems(ws, ['check-f2-1']);
+            const failed = await text(call);
+            assert.match(failed, /Checks failed/);
+            assert.equal(LINE.exec(failed)?.[1], 'check-f2-1');
+          },
+        });
+      });
+    });
+
     it('keeps fix without round commits, with a round commit unlisted, without a report, or with a stop report', async () => {
       for (const options of [{ report: 'round', roundCommits: false }, { report: 'old' }, { report: 'none' }, { report: 'stop' }] as const) {
         assert.equal((await resumeFix(options)).phase, 'fix');
@@ -1185,6 +1649,21 @@ describe('used-up fix budget', () => {
     assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: repo.root, encoding: 'utf8' }).trim(), 'other');
     assert.equal(execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=no'], { cwd: repo.root, encoding: 'utf8' }), ' M .omp/factory.json\n');
     assert.equal(readFileSync(tracked, 'utf8'), dirty);
+  });
+
+  it('names the mismatch in the factory_start resume reply when git switch fails on a clean tree', async () => {
+    using repo = budgetRepo();
+    const { call, ws } = await budgetRun(repo.root, ['Feature']);
+    const branch = readRun(ws, 'demo').slices[0]!.branch;
+    await withRun(ws, 'demo', current => pauseRun(current, 'test'));
+    execFileSync('git', ['switch', '-c', 'other'], { cwd: repo.root });
+    writeFileSync(join(repo.root, '.git', 'index.lock'), '');
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: repo.root, encoding: 'utf8' }), '');
+    const reply = await call('factory_start', { resume: 'demo' }, { confirm: async () => true });
+    const note = `Slice 01 works on ${branch}, but other is checked out and resume did not switch it. Any changes must be committed or removed and ${branch} checked out before the next factory tool.`;
+    assert.ok((reply.content[0]?.text ?? '').includes(note));
+    assert.ok(!(reply.content[0]?.text ?? '').includes('Switched the checkout'));
+    assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: repo.root, encoding: 'utf8' }).trim(), 'other');
   });
 
   it('reports the switch when a failing post-checkout hook makes git switch exit nonzero', async () => {
@@ -1355,7 +1834,7 @@ describe('used-up fix budget', () => {
     const shown = noteText(redact(note));
     assert.ok((asked[0] ?? '').includes(`- Note: ${shown}\n`));
     assert.doesNotMatch(asked[0] ?? '', /\.\.\.\[truncated\]|ghp_/);
-    assert.ok((readRun(ws, 'demo').waiting[0] ?? '').includes(shown));
+    assert.deepEqual(readRun(ws, 'demo').waiting.map(item => (typeof item === 'object' && item.kind === 'note' ? item.note : undefined)), [redact(note)]);
   });
 
   it('ends the factory_carry dialog with the file holding the whole note, and its line and character counts', async () => {

@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { redact } from './evidence.ts';
 import { gh, git } from './exec.ts';
-import { head, requireClean } from './repo.ts';
+import { head, requireClean, switchCheckout } from './repo.ts';
 import { addEvent, greenCommit, type Run, type Slice, type Workspace } from './run.ts';
 import { RELATED_MAX } from './source.ts';
 
@@ -148,7 +148,7 @@ export async function submitStack(ws: Workspace, run: Run, progress: (step: stri
   );
   let output: string;
   const added: string[] = [];
-  let path = '';
+  let path: string;
   try {
     const stacked = await readStack(ws.root, bottom);
     let base: SubmitBase | undefined;
@@ -196,7 +196,7 @@ export async function submitStack(ws: Workspace, run: Run, progress: (step: stri
           { cause: caught },
         );
     const switchFailure = await switchBack(ws.root, start);
-    if (switchFailure !== undefined) throw new Error(`${error instanceof Error ? error.message : String(error)}\n${switchFailure.message}`, { cause: error });
+    if (switchFailure !== undefined) throw new Error(`${error instanceof Error ? error.message : String(error)}\n${switchFailure.message}`, { cause: caught });
     throw error;
   }
   addEvent(run, 'submit', `${path}; draft PRs opened or updated`);
@@ -226,7 +226,7 @@ export async function submitStack(ws: Workspace, run: Run, progress: (step: stri
 /** Switches the checkout back to `start` (the `git switch` arguments). Returns the error to report when that fails, or undefined. */
 async function switchBack(root: string, start: string[]) {
   try {
-    await git(root, 'switch', '-q', ...start);
+    await switchCheckout(root, '-q', ...start);
     return undefined;
   } catch (switchError) {
     return new Error(`Switching back to ${start.at(-1)} also failed: ${switchError instanceof Error ? switchError.message : String(switchError)}`, { cause: switchError });

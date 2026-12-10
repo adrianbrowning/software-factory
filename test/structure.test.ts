@@ -168,6 +168,35 @@ export function reExportsOf(file: string, source: string) {
   });
 }
 
+const OBJECT_LITERAL_ASSERTION_FIX = 'give the type with an annotation or satisfies instead';
+
+/** One message per `{...} as T` or `<T>{...}` assertion (parentheses around the literal allowed), at the line the assertion starts. `as const`, `as unknown` and `as any` are allowed. */
+export function objectLiteralAssertions(file: string, source: string) {
+  const sf = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
+  const messages: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+      let operand = node.expression;
+      while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
+      const type = node.type;
+      const allowed = type.kind === ts.SyntaxKind.UnknownKeyword || type.kind === ts.SyntaxKind.AnyKeyword
+        || (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'const');
+      if (ts.isObjectLiteralExpression(operand) && !allowed) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        messages.push(`${file}:${line}: object literal asserted as ${type.getText(sf).replace(/\s+/g, ' ')}; ${OBJECT_LITERAL_ASSERTION_FIX}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return messages;
+}
+
+/** The objectLiteralAssertions messages for each {name, source} file, prefixed `src/<name>`. */
+export function objectLiteralAssertionsOf(files: { name: string; source: string }[]) {
+  return files.flatMap(file => objectLiteralAssertions(`src/${file.name}`, file.source));
+}
+
 /** The first import cycle reachable from each file of `graph`, as `a.ts -> b.ts -> a.ts`. */
 export function cyclesOf(graph: Map<string, string[]>) {
   const cycles = new Map<string, string>();
@@ -562,6 +591,84 @@ describe('structure of test/', () => {
   });
 });
 
+describe('objectLiteralAssertions', () => {
+  const fix = 'give the type with an annotation or satisfies instead';
+  it('flags each asserted object-literal form, in source order, at the line the assertion starts', () => {
+    const source = [
+      "const a = { kind: 'end' } as CarryDestination;",
+      'const b = ({ a: 1 }) as T;',
+      'const c = (({ a: 1 })) as T;',
+      'const d = <T>{ a: 1 };',
+      'const e = {} as never;',
+      'f({ a: 1 } as T);',
+      'function g() {',
+      '  return { a: 1 } as T;',
+      '}',
+    ].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [
+      `src/x.ts:1: object literal asserted as CarryDestination; ${fix}`,
+      `src/x.ts:2: object literal asserted as T; ${fix}`,
+      `src/x.ts:3: object literal asserted as T; ${fix}`,
+      `src/x.ts:4: object literal asserted as T; ${fix}`,
+      `src/x.ts:5: object literal asserted as never; ${fix}`,
+      `src/x.ts:6: object literal asserted as T; ${fix}`,
+      `src/x.ts:8: object literal asserted as T; ${fix}`,
+    ]);
+  });
+
+  it('reports the line of the opening brace or parenthesis of a multi-line literal', () => {
+    const source = ['const a = {', '  a: 1,', '} as T;', 'const b = ({', '  a: 1,', '}) as U;'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [
+      `src/x.ts:1: object literal asserted as T; ${fix}`,
+      `src/x.ts:4: object literal asserted as U; ${fix}`,
+    ]);
+  });
+
+  it('reports the line of the opening parenthesis when the brace is on a later line', () => {
+    const source = ['const c = (', '  {', '    a: 1,', '  }', ') as V;'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:1: object literal asserted as V; ${fix}`]);
+  });
+
+  it('reports the line of the < of an angle-bracket assertion', () => {
+    const source = ['const a =', '  <T>{', '    a: 1,', '  };'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:2: object literal asserted as T; ${fix}`]);
+  });
+
+  it('collapses each whitespace run of a multi-line asserted type to one space', () => {
+    const source = ['const a = { a: 1 } as {', '  a: number;', '  b?: string;', '};'].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), [`src/x.ts:1: object literal asserted as { a: number; b?: string; }; ${fix}`]);
+  });
+
+  it('lets const, unknown and any assertions, satisfies, annotations, non-object operands and comment or string text through', () => {
+    const source = [
+      'const a = { a: 1 } as const;',
+      'const b = <const>{ a: 1 };',
+      'const c = { a: 1 } as unknown;',
+      'const d = {} as any;',
+      'const e = { a: 1 } as unknown as T;',
+      'const f = { a: 1 } satisfies T;',
+      'const g: T = { a: 1 };',
+      'const h = [1] as T;',
+      'const i = value as T;',
+      '// { a: 1 } as T',
+      '/* { a: 1 } as T */',
+      "const j = '{ a: 1 } as T';",
+      'const k = `{ a: 1 } as T`;',
+    ].join('\n');
+    assert.deepEqual(objectLiteralAssertions('src/x.ts', source), []);
+  });
+
+  it('objectLiteralAssertionsOf prefixes src/<name> for every given file', () => {
+    assert.deepEqual(
+      objectLiteralAssertionsOf([
+        { name: 'bad.ts', source: 'const a = 1;\nconst b = { a: 1 } as T;' },
+        { name: 'ok.ts', source: 'const a = { a: 1 } as const;' },
+      ]),
+      [`src/bad.ts:2: object literal asserted as T; ${fix}`],
+    );
+  });
+});
+
 describe('structure of src/', () => {
   it('has no comment that cites a ticket decision number', () => {
     assert.deepEqual(files.flatMap(file => decisionCitations(`src/${file.name}`, file.source)), []);
@@ -580,6 +687,10 @@ describe('structure of src/', () => {
   it('has no re-export shim between its modules', () => {
     assert.deepEqual(files.flatMap(file => reExportsOf(`src/${file.name}`, file.source)), []);
   });
+
+  it('has no object literal asserted with as T or <T>', () => {
+    assert.deepEqual(objectLiteralAssertionsOf(files), []);
+  });
 });
 
 describe('structure of the implementer test-scope wording', () => {
@@ -596,15 +707,18 @@ describe('submitWordingProblems', () => {
     const problems = submitWordingProblems(agents, new Map([['a.ts', 'x alpha beta y'], ['b.ts', 'nothing']]));
     assert.deepEqual(problems, ['b.ts: listed in AGENTS.md but does not hold "gamma"']);
   });
+
   it('names the path of a bullet with no double-quoted key phrase', () => {
     const problems = submitWordingProblems('The /factory submit wording list:\n- `a.ts`: the dialog.\n', new Map([['a.ts', 'x']]));
     assert.deepEqual(problems, ['a.ts: AGENTS.md bullet gives no double-quoted key phrase']);
   });
+
   it('reports the list as not found without the heading line or without bullets', () => {
     const notFound = ['AGENTS.md: /factory submit wording list not found'];
     assert.deepEqual(submitWordingProblems('nothing here', new Map()), notFound);
     assert.deepEqual(submitWordingProblems('The /factory submit wording sits here.\n\nText.', new Map()), notFound);
   });
+
   it('holds for the git-tracked files', () => {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const tracked = contentsOfFiles(root, execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0'));
@@ -691,5 +805,136 @@ describe('structure of the review references', () => {
     writeFileSync(join(temp.root, 'known-observations.md'), 'x');
     writeFileSync(join(temp.root, 'review/a.md'), 'Apply `<reference dir>/../known-observations.md` and `<reference dir>/../prose-rulez.md` and `<reference dir>/../prose+rules.md`.');
     assert.deepEqual(sharedReferenceProblems(join(temp.root, 'review'), temp.root), ['a.md: <reference dir>/../prose-rulez.md is missing from the references directory', 'a.md: <reference dir>/../prose+rules.md is missing from the references directory']);
+  });
+});
+
+const LINE_LIMIT = 120;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/** One message per README-style `.md` prose line or `.sh` comment line over 120 code points; fenced code blocks and table rows are exempt. */
+export function longLines(sources: { name: string; source: string }[]): string[] {
+  const found: string[] = [];
+  for (const { name, source } of sources) {
+    const markdown = name.endsWith('.md');
+    if (!markdown && !name.endsWith('.sh')) continue;
+    let fence: string | null = null;
+    source.split('\n').forEach((line, index) => {
+      if (markdown) {
+        if (fence !== null) {
+          const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+          if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+          return;
+        }
+        const open = FENCE.exec(line)?.[1];
+        if (open) { fence = open; return; }
+        if (/^\s*\|/.test(line)) return;
+      } else if (!/^\s*#/.test(line)) return;
+      const length = [...line].length;
+      if (length > LINE_LIMIT) found.push(`${name}:${index + 1}: ${length} characters, over the limit of ${LINE_LIMIT}`);
+    });
+  }
+  return found;
+}
+
+describe('longLines', () => {
+  const md = (source: string) => longLines([{ name: 'README.md', source }]);
+  const sh = (source: string) => longLines([{ name: 'a.sh', source }]);
+  const over = (n: number, line: number, name = 'README.md') => `${name}:${line}: ${n} characters, over the limit of 120`;
+
+  it('allows 120 code points and reports 121 with a 1-based line', () => {
+    assert.deepEqual(md(`short\n${'a'.repeat(120)}`), []);
+    assert.deepEqual(md(`short\n${'a'.repeat(121)}`), [over(121, 2)]);
+  });
+
+  it('reports list items, headings and indented continuations', () => {
+    const text = 'a'.repeat(117);
+    assert.deepEqual(md(`- ${'a'.repeat(119)}\n## ${text}x\n    ${'a'.repeat(117)}`), [over(121, 1), over(121, 2), over(121, 3)]);
+  });
+
+  it('exempts fenced blocks by the closing rule and reports after a closed fence', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(md(`\`\`\`\n${long}\n\`\`\`\n~~~\n${long}\n~~~\n  \`\`\`json\n${long}\n  \`\`\``), []);
+    assert.deepEqual(md(`\`\`\`\n~~~\n${long}\n\`\`\``), []);
+    assert.deepEqual(md(`\`\`\`\n\`\`\`\n\`\`\`\`\n${long}\n\`\`\`\n${long}`), []);
+    assert.deepEqual(md(`\`\`\`\nx\n\`\`\`\n${'a'.repeat(121)}`), [over(121, 4)]);
+    assert.deepEqual(md(`~~~\n\`\`\`\n${long}`), []);
+  });
+
+  it('exempts table rows', () => {
+    const row = `| ${'a'.repeat(128)} |`;
+    assert.deepEqual(md(`${row}\n  ${row}`), []);
+  });
+
+  it('checks only comment lines of .sh files', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(sh(`# ${'a'.repeat(119)}\n  # ${'a'.repeat(117)}\necho ${long}\necho x # ${long}`), [over(121, 1, 'a.sh'), over(121, 2, 'a.sh')]);
+  });
+
+  it('counts code points', () => {
+    assert.deepEqual(md('…'.repeat(120)), []);
+    assert.deepEqual(md('…'.repeat(121)), [over(121, 1)]);
+    assert.deepEqual(md('😀'.repeat(120)), []);
+    assert.deepEqual(md('😀'.repeat(121)), [over(121, 1)]);
+  });
+
+  it('ignores other names and keeps input then line order', () => {
+    const long = 'a'.repeat(200);
+    assert.deepEqual(longLines([{ name: 'notes.txt', source: long }]), []);
+    assert.deepEqual(longLines([{ name: 'b.md', source: `${long}\n${long}` }, { name: 'a.sh', source: `# ${long}` }]), [over(200, 1, 'b.md'), over(200, 2, 'b.md'), over(202, 1, 'a.sh')]);
+  });
+
+  it('finds no overlong line in README.md or the tracked scripts/*.sh', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const scripts = execFileSync('git', ['ls-files', '-z', '--', 'scripts/*.sh'], { cwd: root, encoding: 'utf8' }).split('\0').filter(name => name && !name.slice('scripts/'.length).includes('/'));
+    const read = (name: string) => ({ name, source: readFileSync(join(root, name), 'utf8') });
+    assert.deepEqual(longLines(['README.md', ...scripts].map(read)), []);
+  });
+});
+
+/** One message per backtick-quoted span, on any line of any file (fenced blocks included), that equals exactly a member of `paths`. */
+export function pluginOnlyPaths(files: { name: string; source: string }[], paths: Set<string>): string[] {
+  return files.flatMap(({ name, source }) =>
+    source.split('\n').flatMap((text, index) =>
+      [...text.matchAll(/`([^`\n]+)`/g)]
+        .filter(match => paths.has(match[1]!))
+        .map(match => `${name}:${index + 1}: \`${match[1]}\` is a plugin-only path; describe it generically or reach it through a path the agent is given`),
+    ),
+  );
+}
+
+describe('pluginOnlyPaths', () => {
+  const paths = new Set(['src/index.ts', 'test/helpers.ts', 'scripts/test.sh', 'docs/smoke-testing.md']);
+  const message = (name: string, line: number, span: string) => `${name}:${line}: \`${span}\` is a plugin-only path; describe it generically or reach it through a path the agent is given`;
+
+  it('reports each exactly matching span with its 1-based line in input then line order', () => {
+    const files = [
+      { name: 'a.md', source: 'x\nsee `src/index.ts` and `test/helpers.ts`' },
+      { name: 'b.md', source: 'y\nz\n`scripts/test.sh`\n`docs/smoke-testing.md`' },
+    ];
+    assert.deepEqual(pluginOnlyPaths(files, paths), [
+      message('a.md', 2, 'src/index.ts'),
+      message('a.md', 2, 'test/helpers.ts'),
+      message('b.md', 3, 'scripts/test.sh'),
+      message('b.md', 4, 'docs/smoke-testing.md'),
+    ]);
+  });
+
+  it('reports nothing for directories, near misses and unbackticked text', () => {
+    const spans = ['test/', 'src/', 'test/helpers', 'src/index.ts:12', './src/index.ts', 'SRC/index.ts', '<reference dir>/../known-observations.md'];
+    const source = `${spans.map(span => `\`${span}\``).join('\n')}\nplain src/index.ts text`;
+    assert.deepEqual(pluginOnlyPaths([{ name: 'a.md', source }], paths), []);
+  });
+
+  it('reports a span inside a fenced block', () => {
+    assert.deepEqual(pluginOnlyPaths([{ name: 'a.md', source: '```\n`src/index.ts`\n```' }], paths), [message('a.md', 2, 'src/index.ts')]);
+  });
+});
+
+describe('structure of plugin text', () => {
+  it('no tracked file under skills/ or agents/ quotes a plugin-only path in backticks', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const list = (...dirs: string[]) => execFileSync('git', ['ls-files', '-z', '--', ...dirs], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+    const files = list('skills', 'agents').map(name => ({ name, source: readFileSync(join(root, name), 'utf8') }));
+    assert.deepEqual(pluginOnlyPaths(files, new Set(list('src', 'test', 'scripts', 'docs'))), []);
   });
 });

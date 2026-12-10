@@ -21,9 +21,9 @@ export const MODEL_ROLES = ['orchestrator', ...SPAWN_MODEL_ROLES] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 export const REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
-const SUBAGENT_EFFORT_ERROR = "omp cannot set a subagent's reasoning effort from the factory; only models.orchestrator takes reasoningEffort";
+const SUBAGENT_EFFORT_ERROR = "only models.orchestrator takes reasoningEffort; spawned agents run at the orchestrator's thinking level the run records when it starts";
 
-/** A subagent role's model. The spawn hook can choose the model but not the child's reasoning effort. */
+/** A subagent role's model. The spawn hook chooses the model; the child pins its own thinking level to the one the run records. */
 const subagentModelSchema = z
   .object({
     /** Exact `provider/id`, or an `@role` alias, resolved with omp's model selection. */
@@ -196,6 +196,26 @@ const configSchema = z
     /** Directories put before the omp process PATH when checks run. Each is absolute or starts with `~/`. */
     checkPath: z.array(text).default([]),
     checkTimeoutMs: positiveInt.default(10 * 60 * 1_000),
+    /** Per check command, a command template with `{files}` that reruns only the failed test files of that check. */
+    rerunFiles: z
+      .record(z.string(), z.string())
+      .superRefine((templates, ctx) => {
+        for (const [key, template] of Object.entries(templates)) {
+          if (!template.includes('{files}')) ctx.addIssue({ code: 'custom', message: `rerunFiles "${key}" must contain {files}`, path: [key] });
+        }
+      })
+      .default({}),
+    /** Per check command, a command template with `{files}` that runs only the changed test files of a test-only slice instead of the whole check command. */
+    testOnlyFiles: z
+      .record(z.string(), z.string())
+      .superRefine((templates, ctx) => {
+        for (const [key, template] of Object.entries(templates)) {
+          if (!template.includes('{files}')) ctx.addIssue({ code: 'custom', message: `testOnlyFiles "${key}" must contain {files}`, path: [key] });
+        }
+      })
+      .default({}),
+    /** Most targeted runs per failed check. */
+    rerunFilesTries: positiveInt.default(3),
     /** Sink for review observations and accepted-unresolved findings the run defers. Unset: nothing can be deferred. */
     deferred: deferredSchema.optional(),
     /** Repository that receives retro findings about the factory itself. */
@@ -240,7 +260,7 @@ function readJson(path: string): unknown {
   try {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
-    throw new Error(`${path}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+    throw new Error(`${path}: invalid JSON (${error instanceof Error ? error.message : String(error)})`, { cause: error });
   }
 }
 

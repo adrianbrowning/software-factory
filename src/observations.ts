@@ -3,14 +3,15 @@
  * them to the sink, fix them in the active slice, or leave them. Each resolves the observations from the review that
  * lists them, refuses one the run's ledger already holds, and adds a ledger entry for each it places.
  */
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { evidence, evidenceLine, redact } from './evidence.ts';
 import { draftOf, isRecordSlice, itemKey, requireSink } from './deferred.ts';
 import { findingTitle, findUnplaced, placeObservations, requireUnplaced } from './ledger.ts';
-import { carriedSections, renderFinding } from './finding-text.ts';
+import { carriedRecords, renderFinding } from './finding-text.ts';
 import { findingRecord, keptFindings, readRecorded, recordedFindings, type Review, targetingAfter, validationFile, validationSchema } from './review-record.ts';
-import { addEvent, greenCommit, requireActive, type Finding, type Run, type Slice, type Workspace } from './run.ts';
-import { type FixRecord, needsFullReview, startFix, writeFixFile, writeTicket } from './workflow.ts';
+import { addEvent, needsFullReview, greenCommit, requireActive, requireNotStalled, writeAtomic, type Finding, type Run, type Slice, type Workspace } from './run.ts';
+import { type FixRecord, startFix, UNTRUSTED_NOTE, writeFixFile, writeTicket } from './workflow.ts';
 
 function noGreenReview(sliceId: string, purpose: string): Error {
   return new Error(`Slice ${sliceId} has no green review to ${purpose} from.`);
@@ -107,15 +108,14 @@ export function carryTargetId(destination: CarryDestination): string {
 export function carryObservations(ws: Workspace, run: Run, request: CarryRequest) {
   const planned = planCarry(ws, run, request);
   const { labels, note, observations, review, slice, destination } = planned;
-  const sections = carriedSections(run, review, slice, observations, note);
   const target = carryTargetId(destination);
   placeObservations(run, review, slice, observations, 'carried', target);
   let where: string;
   if (destination.kind === 'end') {
-    run.waiting.push(...sections);
+    run.waiting.push(...carriedRecords(review, slice, observations, note));
     where = 'the end of the run';
   } else {
-    destination.slice.carried.push(...sections);
+    destination.slice.carried.push(...carriedRecords(review, slice, observations, note));
     writeTicket(ws, run, destination.slice);
     where = `slice ${destination.slice.id}`;
   }
@@ -143,7 +143,7 @@ export function planDefer(ws: Workspace, run: Run, request: DeferRequest) {
     note,
     drafts: [
       ...(note === undefined ? [] : [draftOf(run, slice, review.id, { detail: redact(note), key: itemKey(review.id, `note:${noted + 1}`), kind: 'note', title: note })]),
-      ...observations.map(finding => draftOf(run, slice, review.id, { commit: review.sha, detail: renderFinding(finding, run.decisions, '###', true), id: finding.id, key: itemKey(review.id, finding.id), kind: 'observation', title: finding.title })),
+      ...observations.map(finding => draftOf(run, slice, review.id, { category: finding.category, commit: review.sha, detail: renderFinding(finding, run.decisions, '###', true), id: finding.id, key: itemKey(review.id, finding.id), kind: 'observation', title: finding.title })),
     ],
     observations,
     review,
@@ -192,12 +192,13 @@ function unplacedObservations(run: Run, chosen: Set<string>) {
 /**
  * Sends the active slice from its green review back to the fix loop for the bug the user found and the observations
  * the user chose to fix in this slice. A round with a bug counts against the round limit; an observation-only round
- * does not, and never stalls. The slice earns checks and a new review before it completes.
+ * does not, and never stalls. `accepted` are the accepted-unresolved findings of an earlier review that join the round: each is listed
+ * under `## Fix items` with its own section and becomes a slice fix item, but is not placed in the ledger. The slice earns checks and a new review before it completes.
  */
-export function fixAfterGreen(ws: Workspace, run: Run, request: FixRequest, reason: string) {
+export function fixAfterGreen(ws: Workspace, run: Run, request: FixRequest, reason: string, accepted?: { findings: Finding[]; review: string; warnings: ReadonlyMap<string, string> }) {
   const { bug, groups, items, observations, review, shownBug, slice } = planFix(ws, run, request);
   const why = evidence(reason, 4_000);
-  const records: FixRecord[] = [
+  const own: FixRecord[] = [
     ...(shownBug === undefined
       ? []
       : [
@@ -210,13 +211,83 @@ export function fixAfterGreen(ws: Workspace, run: Run, request: FixRequest, reas
       group.observations.map(finding => findingRecord(finding, `## Observations from ${group.review.id === review.id ? 'green review' : 'review'} ${group.review.id} the user chose to fix\n\n${why}`, run.decisions, group.warnings.get(finding.id))),
     ),
   ];
+  // Finding ids are unique per review only: a joined accepted finding repeating an earlier id is listed once, both sections stay, and only listed ones are recorded in `targeting.accepted`.
+  const joined = (accepted?.findings ?? []).map((finding): FixRecord => {
+    const record = findingRecord(finding, `## Accepted-unresolved findings of review ${accepted?.review}`, run.decisions, accepted?.warnings.get(finding.id));
+    return own.some(earlier => 'id' in earlier.item && earlier.item.id === finding.id) ? { ...record, unlisted: true } : record;
+  });
+  const records = [...own, ...joined];
   // The fix file is written before the run changes, so a failed write leaves the run as it was.
   const written = writeFixFile(ws, run, slice, records);
-  addEvent(run, 'fix-after-green', `${groups.map(group => group.review.id).join(', ')}: ${items.map(item => item.label).join(', ')}`, slice);
+  addEvent(run, 'fix-after-green', `${groups.map(group => group.review.id).join(', ')}: ${[...items.map(item => item.label), ...(accepted?.findings ?? []).map(finding => finding.id)].join(', ')}`, slice);
   for (const group of groups) placeObservations(run, group.review, slice, group.observations, 'fixed');
   // A bug round needs a full review; an observation-only round is reviewed only where it changed things (a targeted review).
-  slice.targeting = bug === undefined ? targetingAfter(review, observations.map(finding => finding.domain)) : undefined;
+  slice.targeting =
+    bug === undefined
+      ? { ...targetingAfter(review, [...observations, ...(accepted?.findings ?? [])].map(finding => finding.domain), true), ...(accepted === undefined ? {} : { accepted: joined.flatMap(record => (record.unlisted === true || !('id' in record.item) ? [] : [record.item.id])) }) }
+      : undefined;
   return startFix(run, slice, review.sha, written, bug !== undefined);
+}
+
+/**
+ * The bug a factory_fix call adds to the fix file a red review wrote, when the active slice is in `fix` after such a review.
+ * Undefined when it is not, so the call is the after-green case. Throws, changing nothing, for observation ids, for a call
+ * with no bug, for a stalled slice (the stall notice), and when `headSha` is not the commit the fix file describes (the implementer has committed).
+ */
+export function planRedFix(run: Run, request: FixRequest, headSha: string) {
+  const slice = run.slices.find(candidate => candidate.status === 'active');
+  if (slice === undefined || slice.phase !== 'fix' || slice.redReview === undefined || slice.fixPath === undefined || slice.fixFromSha === undefined) return undefined;
+  requireNotStalled(run);
+  const { text: bug, chosen } = normalizeRequest(request.bug, request.observations, 'factory_fix needs a bug.');
+  if (chosen.size > 0) {
+    throw new Error(`Slice ${slice.id} is in fix after a red review, so factory_fix there takes only a bug, not observation ids. Place the observations after the slice's next green review.`);
+  }
+  if (headSha !== slice.fixFromSha) {
+    throw new Error(`Slice ${slice.id}'s fix file describes ${slice.fixFromSha}, but HEAD is ${headSha}: the implementer has committed, so the bug cannot join it. Call factory_fix with the bug after the review of this round is recorded.`);
+  }
+  const shownBug = redact(bug ?? '');
+  return { fixPath: slice.fixPath, review: slice.redReview, shownBug, slice };
+}
+
+/**
+ * Adds a bug to the fix file of the active slice's red review as one more item under `## Fix items` (`bug-f<round>-<n>`)
+ * with its own section, and to the slice's fix items, so the next review's scope reviewer gives it a verdict. Writes no
+ * new fix file, counts no round and never stalls; the next review is a full review. The id is the first `bug-f<round>-<n>`
+ * absent from both slice.fixItems and the fix file's own list. Throws, writing nothing, when the file lacks its untrusted note followed by `## Fix items`.
+ */
+export function addBugToRedFix(run: Run, request: FixRequest, reason: string, headSha: string) {
+  const planned = planRedFix(run, request, headSha);
+  if (planned === undefined) throw new Error('The active slice is not in fix after a red review.');
+  const { fixPath, review, shownBug, slice } = planned;
+  const round = slice.fixFiles;
+  const prefix = `bug-f${round}-`;
+  const text = readFileSync(fixPath, 'utf8');
+  // writeFixFile puts the untrusted note right before the real heading; a slice title cannot reach past it.
+  const anchor = `${UNTRUSTED_NOTE}\n\n## Fix items\n\n`;
+  const header = `# Fix slice ${slice.id}: ${slice.title}\n\n`;
+  const found = text.startsWith(header) ? text.indexOf(anchor, header.length) : -1;
+  if (found < 0) throw new Error(`The fix file ${fixPath} has no \`## Fix items\` list after its untrusted note, so the bug cannot join it.`);
+  let end = found + anchor.length;
+  const listedIds = new Set<string>();
+  for (const line of text.slice(end).split('\n')) {
+    if (!line.startsWith('- `')) break;
+    end += line.length + 1;
+    const listedId = /^- `([^`]+)`/.exec(line)?.[1];
+    if (listedId !== undefined) listedIds.add(listedId);
+  }
+  // A failed run save after the file write leaves the file ahead of slice.fixItems, so the file's own list counts too.
+  const taken = new Set([...slice.fixItems.map(item => item.id), ...listedIds]);
+  let n = 1;
+  while (taken.has(`${prefix}${n}`)) n++;
+  const id = `${prefix}${n}`;
+  const summary = evidenceLine(`Bug added after red review ${review}: ${request.bug}`);
+  const listed = `${text.slice(0, end)}- \`${id}\`: ${summary}\n${text.slice(end)}`;
+  // The fix file is written before the run changes, so a failed write leaves the run as it was.
+  writeAtomic(fixPath, `${listed.trimEnd()}\n\n## Bug added after red review ${review}: ${id}\n\n${evidence(reason, 4_000)}\n\n${shownBug}\n`);
+  slice.fixItems.push({ id, path: fixPath, round, summary });
+  slice.targeting = undefined;
+  addEvent(run, 'fix-bug-added', `${review}: ${id}`, slice);
+  return { fixPath, id };
 }
 
 /** What factory_leave takes: observation ids from a green review (as for factory_carry). */

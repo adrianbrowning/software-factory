@@ -4,7 +4,7 @@ import type { DeferredSink } from './config.ts';
 import { retroDraft, retroKey } from './deferred.ts';
 import { evidence, evidenceLine } from './evidence.ts';
 import { gh } from './exec.ts';
-import { addEvent, runDir, type Run, type Slice, type Workspace, writeAtomic } from './run.ts';
+import { addEvent, runDir, type Run, type Slice, type Source, type Workspace, writeAtomic } from './run.ts';
 import { nextAction, planAppend, pushSlice, settle, waitingNotice } from './workflow.ts';
 
 export const RETRO_CATEGORIES = [
@@ -142,4 +142,23 @@ export function recordRetro(ws: Workspace, run: Run, retro: Retro, filed: FiledI
   addEvent(run, 'retro', `${retro.findings.length} findings: repo=${repoCount} factory=${retro.findings.length - repoCount}`);
   const slice = retro.slice === undefined ? undefined : pushSlice(ws, run, retro.slice);
   return slice ?? settle(ws, run);
+}
+
+const RETRO_TITLE = /^[^\s/]+\/retro: /;
+
+/** True when the run's source is a factory retro issue: a retro title (primary or related), a `Retro finding (` body line, or the factory's `Filed by` body text. */
+export function isRetroSource(source: Pick<Source, 'body' | 'title'> & { related?: { title: string }[] | undefined }) {
+  return [source.title, ...(source.related ?? []).map(item => item.title)].some(title => RETRO_TITLE.test(title)) || /^Retro finding \(/m.test(source.body) || source.body.includes('Filed by a software-factory retro.');
+}
+
+const RETRO_PLAN_WARNING =
+  'Warning: this run covers a factory retro issue and no slice of this plan names a test seam, so the plan may change only prose files. ' +
+  'When the issue reports that an agent broke a rule its prompt already states, the plan needs a check that does not depend on the same agent obeying it ' +
+  '(for example a gate in a factory_* tool or a check by a second agent such as the review validator), not only another prompt line; ' +
+  'see the paragraph that starts "When the issue (for example a retro finding) reports" in skills/software-factory/SKILL.md section 2. ' +
+  'The warning refuses nothing.';
+
+/** The factory_plan warning for a factory retro issue whose proposed slices all have empty seams; undefined otherwise. It refuses nothing. */
+export function retroPlanWarning(source: Parameters<typeof isRetroSource>[0], slices: { seams: readonly string[] }[]) {
+  return isRetroSource(source) && slices.every(item => item.seams.length === 0) ? RETRO_PLAN_WARNING : undefined;
 }

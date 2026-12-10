@@ -56,7 +56,7 @@ In a zod schema in `src/`, a custom `error` function on a `z.union` returns its 
 
 When a change touches a zod schema that a tool registers as `parameters` (through `toolRegistrar` in `src/tool-scope.ts`), review the JSON schema that the schema exposes (`z.toJSONSchema`). The omp host refuses arguments that fail the exposed JSON schema with its own generic message, before execute runs. A rule whose error message matters (for example a message that names the finding id) is enforced in execute, by the zod parse, and not in the exposed JSON schema. Advertise a permissive item, and let the zod parse in execute refuse the bad input. Copy `escalateInputSchema` in `src/review-record.ts`, which `validateSchema` in `src/review-tools.ts` advertises. The test 'advertises an escalate item with decision and criterion both optional, so the tool argument check cannot refuse a neither-or-both entry before the factory names the finding' in test/index.test.ts asserts that the advertised escalate item has no anyOf, oneOf or `not`.
 
-Past history: in issue-858 slice 01 the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item. This is a reviewer judgement rule; no test enforces it.
+Past history: in issue-858 slice 01 the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. Choosing which rules to advertise stays a reviewer judgement.
 
 ## Script env in tests
 
@@ -162,7 +162,9 @@ Write one of these instead:
 - Describe the thing generically, for example "the repository's test helpers".
 - Reach a plugin file through a path the agent is given, for example `<reference dir>/../known-observations.md`.
 
-Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened. This is a reviewer judgement rule; no test enforces it.
+Example (issue-260, past history): a slice put `test/helpers.ts` in a skill, and the slice was reopened.
+
+`test/structure.test.ts` fails with a file:line message for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`, and other citations (unbackticked paths, directory names) stay a reviewer judgement rule.
 
 ## Test fakes return state
 
@@ -181,5 +183,21 @@ A test assertion on error or refusal text (`includes`, `match`, a regex) matches
 Copy the test 'rejects a withRun mutation that leaves an invalid value and keeps the previous state' in `test/save-run.test.ts`: it asserts on `finding.id` and `must match pattern`.
 
 Example (issue-735 slice 01, past history): `includes('id')` also matched 'invalid' in the `saveRun` message prefix 'Refusing to save invalid factory state', so the assertion passed whatever the cause.
+
+This is a reviewer judgement rule; no test enforces it.
+
+## Object-literal type assertions
+
+Top-level TypeScript files directly in `src/` never assert an object literal with `as T` or `<T>`. `as const`, `as unknown` and `as any` are allowed. Give the type with an annotation or `satisfies` instead, for example `{ kind: 'end' } satisfies CarryDestination`. Test files are not scanned. `test/structure.test.ts` enforces the rule with a file:line message.
+
+## Test file layout
+
+Two layout rules hold in every top-level `test/*.ts` file. A closing `}`, `)` or `]` that starts its line has exactly the same leading whitespace, character for character, as the line of its opening bracket; the message shows only the counts, so equal counts mean the same width made of different characters (for example a tab against a space). Two sibling `it`, `test` or `describe` calls (member forms such as `it.skip` included) have a blank line between them. `test/layout.test.ts` enforces both, and both `pnpm run lint` and `pnpm run test` run it; it fails with a `test/<name>:<line>` message. `src/` is not scanned.
+
+## Safe git switch in src/
+
+Every `git switch` in `src/` goes through `switchCheckout` in `src/repo.ts`, which passes `--no-guess` and `--no-overwrite-ignore`. So no automated checkout creates a local branch from a same-named remote-tracking branch or overwrites an ignored local file.
+
+Two automated checkouts are outside the rule: `gh stack checkout` in `readStack` (`src/submit.ts`) and `git rebase --onto` in `restack` (`src/review.ts`). Neither is a git switch that takes these options: gh stack runs its own checkout, and rebase checks out the branch itself.
 
 This is a reviewer judgement rule; no test enforces it.

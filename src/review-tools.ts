@@ -6,11 +6,12 @@ import { evidenceLine } from './evidence.ts';
 import { confirmInteractive, gate } from './gates.ts';
 import { findingTitle, placeObservations } from './ledger.ts';
 import { defaultChoice, describeChoice, describePlan, placeObservationBatch, placementSchema, planPlace } from './place.ts';
-import { carryObservations, fixAfterGreen, leaveObservations, planCarry, planDefer, planFix, planLeave } from './observations.ts';
+import { addBugToRedFix, carryObservations, fixAfterGreen, leaveObservations, planCarry, planDefer, planFix, planLeave, planRedFix } from './observations.ts';
+import { head } from './repo.ts';
 import { renderFinding, storedNote } from './finding-text.ts';
 import { completeSlice, recordReview, startReview, submitDomain, submitValidation } from './review.ts';
 import { escalateDescription, escalateInputSchema, validationSchema } from './review-record.ts';
-import { activeSlice, sliceIdSchema, addEvent, findingSchema, fixVerdictSchema, readRun, REQUIRED_REVIEW_DOMAINS, REVIEW_DOMAINS, runDir, skippedDomainsSchema, ticketPath, withRun, type Workspace, writeAtomic } from './run.ts';
+import { activeSlice, sliceIdSchema, addEvent, findingSchema, fixVerdictSchema, readRun, REQUIRED_REVIEW_DOMAINS, REVIEW_DOMAINS, runDir, skippedDomainsSchema, ticketPath, withRun, type Run, type Slice, type Workspace, writeAtomic } from './run.ts';
 import { submitHeadless } from './headless-submit.ts';
 import type { RunTool } from './tool-scope.ts';
 import { nextAction } from './workflow.ts';
@@ -52,7 +53,7 @@ const fixSchema = z.object({
   bug: z
     .string()
     .optional()
-    .describe('A bug the user found in the active slice after its green review, in full, for the fix file. Give it, observations, or both'),
+    .describe('A bug the user found in the active slice after its green review, or a bug no reviewer submitted (for example one an advisor found) to add to a red review\'s fix file before the fix implementer commits, in full, for the fix file. Give it, observations, or both (a red review\'s fix file takes only a bug)'),
   observations: z
     .array(z.string().min(1))
     .optional()
@@ -91,21 +92,42 @@ const leaveSchema = z.object({
     .describe('Ids of observations from the active slice\'s green review, that the user chose to leave as they are, for example "thermo-naming". Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one'),
 });
 
+/**
+ * The reply for a review that is the slice's final one while observations are unplaced: `opening`, then every
+ * unplaced observation with its category, review and default placement, the wording for the run's mode, and
+ * the run's next action. Used by `factory_review_record` (final green) and `factory_review_start` (a standing targeted green).
+ */
+function unplacedReply(ws: Workspace, run: Run, slice: Slice, opening: string): string {
+  const bug = '\nWhen the user finds a bug in this slice before it is done, call factory_fix with the bug (and any observation ids).';
+  const listed = slice.unplaced.map(entry => `${renderFinding(entry.finding, run.decisions)}\n- Category: ${entry.category}\n- Review: ${entry.review}\n- Default placement: ${describeChoice(defaultChoice(ws, run, slice, entry))}`).join('\n\n');
+  if (run.mode === 'headless') {
+    return `${opening}\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each); factory_complete_slice places them by default, so there is nothing to ask the user:\n${listed}${bug}\nNext: ${nextAction(run)}`;
+  }
+  return `${opening}\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each):\n${listed}\nShow the user one ask with these defaults preselected, then call factory_place once with only the exceptions (placements [] takes every default): fix in this slice, carry to a pending slice (to), end (the queue for one follow-up slice), defer to the sink, or leave. factory_complete_slice refuses while any is unplaced.${bug}\nNext: ${nextAction(run)}`;
+}
+
 /** Registers the review, completion and observation-placement tools. `submit` is a headless run's own submission; tests replace it. */
 export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless = submitHeadless) {
   tool({
     caller: 'main',
-    description: `Freeze the reviewed state and write the review data file. Then spawn one factory-reviewer per domain. The factory skips react-ts, test-validity, and devops by changed paths unless kept; skip any other domain the diff gives nothing to review, with a reason. ${REQUIRED_REVIEW_DOMAINS.join(' and ')} always review, and testing does too for a slice with test seams. After a red review the review is targeted: the factory picks the domains, call it with no skips; skip and keep apply to a full review only.`,
+    description: `Freeze the reviewed state and write the review data file. Then spawn one factory-reviewer per domain. The factory skips react-ts, test-validity, and devops by changed paths unless kept; skip any other domain the diff gives nothing to review, with a reason. The factory also skips domains by diff rules (a whitespace-only diff of a slice with no seams skips testing; a comment-only diff, where every changed file is a modified .ts, .mts or .cts file whose code is the same on both sides and no directive comment changes, reviews only comments and scope; a tiny test-only diff, where every changed path is a modified test file and the diff adds at most 2 and removes at most 2 lines, skips every domain but bug and test-validity), when several rules match only the first applies, in the order comment-only, tiny test-only, whitespace-only; named on the factory_checks "Diff rules skip" line; keep reviews a diff-skipped domain after all. Diff rules apply only to a full review of a slice that is not a Record deferred items slice and has no pending fix item and no unresolved item. ${REQUIRED_REVIEW_DOMAINS.join(' and ')} always review unless a diff rule drops them (the comment-only rule reviews only comments and scope, the tiny test-only rule only bug and test-validity), and testing does too for a slice with test seams, except in the full review after a targeted green review of the same commit: it leaves out every domain that review ran (required ones included), and when none is left it opens no review and the targeted green stands as the full review (it holds only after a targeted review recorded green with no unresolved items and no pending fix items; after one accepted unresolved, or while a fix item is pending, it runs every domain). After a red review the review is targeted: the factory picks the domains, call it with no skips; skip and keep apply to a full review only.`,
     label: 'Factory: start review',
     name: 'factory_review_start',
     schema: reviewStartSchema,
     async run(params, { feature, ws }) {
       return withRun(ws, feature, async run => {
         const review = await startReview(ws, run, params.skip, params.keep);
+        if ('standing' in review) {
+          const opening = `No review opened: targeted green review ${review.reviewId} left no domain for a full review of this commit to run, so it stands as the slice's full review.`;
+          const slice = activeSlice(run);
+          if (slice !== undefined && slice.unplaced.length > 0) return reply(unplacedReply(ws, run, slice, opening), review);
+          return reply(`${opening} Next: factory_complete_slice.`, review);
+        }
         const warned = recordSelfHostWarning(run, ws.root);
         const byPath = review.pathSkipped.length === 0 ? '' : `\nSkipped by path: ${review.pathSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}.`;
+        const byDiff = review.diffSkipped.length === 0 ? '' : `\nSkipped by diff rule: ${review.diffSkipped.map(entry => `${entry.domain} (${entry.reason})`).join('; ')}.`;
         return reply(
-          `Review ${review.reviewId} is open.${byPath}${warned}\nData file: ${review.dataFile}\nReference dir: ${review.referenceDir}\nFindings dir: ${review.findingsDir}\nRun the reviewers and the validator in one eval step (timeout 0; the software-factory skill has the snippet in section 4, step 6). Spawn one ${REVIEWER} per domain with agent(): ${review.domains.join(', ')}. Give each its domain, the review id, the data file, and the reference file <reference dir>/<domain>.md. With the kernel wait(), wait for every reviewer, then spawn one ${VALIDATOR} with the review id, the data file, the findings dir, and the reference dir, and wait for it (it may correct its validation once). Then call factory_review_record.`,
+          `Review ${review.reviewId} is open.${byPath}${byDiff}${warned}\nData file: ${review.dataFile}\nReference dir: ${review.referenceDir}\nFindings dir: ${review.findingsDir}\nRun the reviewers and the validator in one eval step (timeout 0; the software-factory skill has the snippet in section 4, step 6). Spawn one ${REVIEWER} per domain with agent(): ${review.domains.join(', ')}. Give each its domain, the review id, the data file, and the reference file <reference dir>/<domain>.md. With the kernel wait(), wait for every reviewer, then spawn one ${VALIDATOR} with the review id, the data file, the findings dir, and the reference dir, and wait for it (it may correct its validation once). Then call factory_review_record.`,
           review,
         );
       });
@@ -155,15 +177,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         const run = readRun(ws, feature);
         const slice = activeSlice(run);
         if (result.final && slice !== undefined && slice.unplaced.length > 0) {
-          const listed = slice.unplaced.map(entry => `${renderFinding(entry.finding, run.decisions)}\n- Category: ${entry.category}\n- Review: ${entry.review}\n- Default placement: ${describeChoice(defaultChoice(ws, run, slice, entry))}`).join('\n\n');
-          if (run.mode === 'headless') {
-            return reply(
-              `Review is green, and it is the slice's final review.\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each); factory_complete_slice places them by default, so there is nothing to ask the user:\n${listed}${bug}\nNext: ${nextAction(run)}`,
-            );
-          }
-          return reply(
-            `Review is green, and it is the slice's final review.\nUnplaced observations of slice ${slice.id} (every review's, with the default placement of each):\n${listed}\nShow the user one ask with these defaults preselected, then call factory_place once with only the exceptions (placements [] takes every default): fix in this slice, carry to a pending slice (to), end (the queue for one follow-up slice), defer to the sink, or leave. factory_complete_slice refuses while any is unplaced.${bug}\nNext: ${nextAction(run)}`,
-          );
+          return reply(unplacedReply(ws, run, slice, "Review is green, and it is the slice's final review."));
         }
         const notes = result.observations.length > 0 ? `\nObservations (non-blocking), placed after the slice's final full review:\n${result.observations.join('\n\n')}` : '';
         return reply(`Review is green.${notes}${bug}\nNext: ${nextAction(run)}`);
@@ -174,14 +188,15 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         );
       }
       const stall = result.stalled ? await decideStall(ctx, ws, feature, 'other') : '';
-      return reply(`${result.blocking} blocking findings, ${result.open} open fix items. Fix file: ${result.fixPath}${stall}\nNext: ${nextAction(readRun(ws, feature))}`);
+      const addBug = result.stalled ? '' : '\nTo add a bug no reviewer submitted (for example one an advisor found), call factory_fix with `bug` and `reason` before you spawn the fix-mode implementer.';
+      return reply(`${result.blocking} blocking findings, ${result.open} open fix items. Fix file: ${result.fixPath}${stall}${addBug}\nNext: ${nextAction(readRun(ws, feature))}`);
     },
   });
 
   tool({
     caller: 'main',
     description:
-      'After the slice\'s final full green review, place every unplaced observation of the slice in one batch, after the user agreed to the defaults and exceptions: fix (back to the fix loop, no fix budget used), carry to a pending slice (to), end (the queue for the next factory_follow_up slice), defer (the deferred sink) or leave. List only the exceptions; each other unplaced observation gets its default by category (correctness, missing-test to end, except correctness on a follow-up slice built from end-queue items, which is fixed in this slice like misleading-doc; misleading-doc to fix in this slice, unless the slice already had an observation placed as fixed, then to end; naming, structure, style to leave). One confirm asks in an interactive run. Refuses an id already placed or not unplaced on the slice.',
+      'After the slice\'s final full green review, place every unplaced observation of the slice in one batch, after the user agreed to the defaults and exceptions: fix (back to the fix loop, no fix budget used), carry to a pending slice (to), end (the queue for the next factory_follow_up slice), defer (the deferred sink) or leave. List only the exceptions; each other unplaced observation gets its default by category (correctness to end, except correctness on a follow-up slice built from end-queue items, which is fixed in this slice like misleading-doc; misleading-doc, missing-test to fix in this slice, unless the slice already had an observation placed as fixed, then to end; naming, structure, style to leave). One confirm asks in an interactive run. Refuses an id already placed or not unplaced on the slice.',
     label: 'Factory: place observations',
     name: 'factory_place',
     schema: placeSchema,
@@ -213,19 +228,22 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
 
   tool({
     caller: 'main',
-    description: 'Mark the green slice done. Refuses while the slice has unplaced observations (factory_place); a headless run places them by default first, and when a default is a fix (misleading-doc, or correctness on a follow-up slice built from end-queue items) it starts the observation-only fix round, leaves the slice active in fix and names the fix file. HEAD must be the reviewed commit. A reopened slice rebases every later slice branch onto its fix.',
+    description: 'Mark the green slice done. Refuses while the slice has unplaced observations (factory_place); a headless run places them by default first, and when a default is a fix (misleading-doc, missing-test, or correctness on a follow-up slice built from end-queue items) it starts the observation-only fix round, leaves the slice active in fix and names the fix file; accepted-unresolved findings of category misleading-doc join that observation-only round and its fix file, and do not start it on their own. HEAD must be the reviewed commit. Completing a slice rebases every existing later slice branch whose parent moved since it was cut onto it (the fix of a reopened slice, or the fix-round commits of a slice that was never reopened).',
     label: 'Factory: complete slice',
     name: 'factory_complete_slice',
     schema: emptySchema,
     async run(_params, { feature, ws }) {
       const { finished, message: done } = await withRun(ws, feature, async run => {
+        const restacks = () => run.events.filter(event => event.kind === 'restack').length;
+        const before = restacks();
         const reopened = activeSlice(run)?.doneSha !== undefined;
         const slice = await completeSlice(ws, run);
         if (slice.status !== 'done') {
           if (slice.fixPath === undefined) throw new Error(`Slice ${slice.id} is back in fix without a fix file.`);
           return { finished: false, message: `Slice ${slice.id} is back in fix: its default placement fixes observations in this slice. Fix file: ${slice.fixPath}` };
         }
-        const restacked = reopened ? ' Every later slice branch is rebased onto it and earns its checks and review again.' : '';
+        const rebased = restacks() > before ? ' Every later slice branch is rebased onto it.' : '';
+        const restacked = rebased === '' && !reopened ? '' : `${rebased} The later slices earn their checks and review again.`;
         return { finished: true, message: `Slice ${slice.id} is done on ${slice.branch}.${restacked}` };
       });
       const submitted = finished ? await submit(ws, feature) : '';
@@ -236,13 +254,23 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
   tool({
     caller: 'main',
     description:
-      `After a green review, send the active slice back to the fix loop for a bug the user found in it (bug), review observations the user chose to fix in this slice (observations), or both, after the user agreed. Observation ids are unplaced observations of any review of the active slice, red ones too (\`<review>:<id>\` when two reviews kept the same id). Writes a tracked fix file; a round with a bug counts toward the fix budget, an observation-only round does not and never stalls the slice. The slice earns checks and a new review before factory_complete_slice. ${STALL_DESCRIPTION}`,
+      `After a green review, send the active slice back to the fix loop for a bug the user found in it (bug), review observations the user chose to fix in this slice (observations), or both, after the user agreed. After a red review, add a bug no reviewer submitted (for example one an advisor found) to the red review's fix file before the fix implementer commits: one more fix item \`bug-f<round>-<n>\`, no fix round counted, the next review a full review; there factory_fix takes only a bug, not observation ids. Observation ids are unplaced observations of any review of the active slice, red ones too (\`<review>:<id>\` when two reviews kept the same id). Writes a tracked fix file after a green review; a round with a bug counts toward the fix budget, an observation-only round does not and never stalls the slice. The slice earns checks and a new review before factory_complete_slice. ${STALL_DESCRIPTION}`,
     label: 'Factory: fix observations or a bug',
     name: 'factory_fix',
     schema: fixSchema,
     async run(params, { feature, ws }, ctx) {
-      // Refuses a call with neither a bug nor observations, a slice without a green review, an id that is not one of
-      // its observations, without a dialog.
+      // Refuses, without a dialog: after a red review, observation ids and a bug once the implementer committed. Otherwise a call
+      // with neither a bug nor observations, a slice without a green review, an id that is not one of its observations.
+      const headSha = await head(ws.root);
+      const redPlan = planRedFix(readRun(ws, feature), params, headSha);
+      if (redPlan !== undefined) {
+        const body = `${params.reason}\n\n- Bug: ${redPlan.shownBug}\n\nThe bug joins the fix file of red review ${redPlan.review} (${redPlan.fixPath}) as one more fix item. No fix round is counted, and the next review is a full review.\n\n${confirmedTextLine(ws, feature, 'fix-bug', 'bug', redPlan.shownBug)}`;
+        if (!(await gate(ctx, ws, feature, 'fix', `Fix a bug in slice ${redPlan.slice.id} "${redPlan.slice.title}"?`, body))) {
+          return reply(`The user did not add the bug to the fix file. Ask how to handle the bug.\nNext: ${nextAction(readRun(ws, feature))}`);
+        }
+        const added = await withRun(ws, feature, async run => addBugToRedFix(run, params, params.reason, await head(ws.root)));
+        return reply(`Added bug item ${added.id} to the fix file of red review ${redPlan.review} in slice ${redPlan.slice.id}. Fix file: ${added.fixPath}\nNext: ${nextAction(readRun(ws, feature))}`);
+      }
       const planned = planFix(ws, readRun(ws, feature), params);
       const bugRound = planned.items.some(item => item.kind === 'bug');
       const what = planned.items.map(item => item.label).join(', ');
@@ -300,7 +328,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
   tool({
     caller: 'main',
     description:
-      'Send green-review observations (observations), a free-text note (note), or both to the deferred sink set in .omp/factory.json: one GitHub issue per item (filed at once, URL stored), or the sink file, written later from the items queued on the run. Each item names the run, slice and review; an item filed from a finding also names its symbol first, the path:line as the location at filing time, and the commit the review was made on and says its ids, paths and line numbers are as of that commit, while a note names only run, slice and review. Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one (a note alone is not). The slice keeps its green review. Accepted-unresolved findings go to the sink by themselves.',
+      'Send green-review observations (observations), a free-text note (note), or both to the deferred sink set in .omp/factory.json: one GitHub issue per item (filed at once, URL stored), or the sink file, written later from the items queued on the run. Each item names the run, slice and review; an item filed from a finding also names its symbol first, the path:line as the location at filing time, and the commit the review was made on and says its ids, paths and line numbers are as of that commit, while a note names only run, slice and review; an observation item\'s body also names its category on a `Category: <category>` line after the Review line. Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one (a note alone is not). The slice keeps its green review. Accepted-unresolved findings go to the sink by themselves.',
     label: 'Factory: defer to the sink',
     name: 'factory_defer',
     schema: deferSchema,
