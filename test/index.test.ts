@@ -1274,7 +1274,7 @@ describe('first-run checks dialog', () => {
   it('asks again after an empty submission and starts the run with the typed checks', async () => {
     using repo = emptyRepo();
     const reply = JSON.stringify(await start(repo.root, ['', 'make test']));
-    assert.match(reply, /Run \\"demo\\" is intake\. Checks: make test\./);
+    assert.match(reply, /Run \\"demo\\" is intake\. Mode: interactive\. Checks: make test\./);
   });
 
   it('rejects when the user cancels the dialog', async () => {

@@ -168,6 +168,7 @@ before a fix when the reply points to the environment. A paused stall leaves the
 whether to raise the fix budget by `maxRounds` and resume; declining keeps the run stalled. A headless run never raises
 the budget: a headless run paused on red checks resumes with `/factory resume`, which reruns the checks on the same
 commit without raising the budget, and any other headless stall stays paused.
+The `factory_start` reply, new run or resume, names the run's mode as `Mode: headless.` or `Mode: interactive.`
 Resume also checks out the active slice's branch when another branch is checked out and the working tree is clean, and
 the reply says so. With a dirty tree or a failed switch it leaves the checkout and the reply names the mismatch: commit
 or remove the changes and check out the slice branch before the next factory tool.

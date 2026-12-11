@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { beforeEach, describe, it } from 'node:test';
 import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
-import { forgetRun, readRun, runDir, saveRun, statePath } from '../src/run.ts';
+import { forgetRun, readRun, runDir, saveRun, statePath, withRun } from '../src/run.ts';
 import { loadSource } from '../src/gates.ts';
 import { fetchGithubIssue, githubSource, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
 import { resetModuleState } from '../src/index.ts';
@@ -66,6 +66,79 @@ describe('run mode', () => {
     const legacy = session(repo.root);
     await legacy.call('factory_start', { resume: 'demo' });
     assert.match(await legacy.call('factory_status', {}), /\\"mode\\": \\"interactive\\"/);
+  });
+});
+
+describe('factory_start reply names the run mode', () => {
+  const text = (reply: string) => (JSON.parse(reply) as { content: { text: string }[] }).content[0]!.text;
+
+  it('names headless on the resume reply of a /factory headless run, and its Next line asks the user nothing', async () => {
+    using repo = tempRepo('factory-headless-resume-mode-', CHECKS_OK);
+    await session(repo.root).command('headless ticket.md');
+
+    resetModuleState();
+    const again = session(repo.root);
+    const resumed = text(await again.call('factory_start', { resume: 'ticket' }));
+    assert.match(resumed, /Run "ticket" is intake\. Mode: headless\. Checks: test -f ok\./);
+    const next = resumed.split('\n').find(line => line.startsWith('Next: ')) ?? '';
+    assert.match(next, /Ask the user no questions/);
+    assert.doesNotMatch(next, /Clarify the issue with the user/);
+  });
+
+  it('names interactive on the reply of a new interactive run and on its resume, never headless', async () => {
+    using repo = tempRepo('factory-interactive-mode-', CHECKS_OK);
+    const { call } = session(repo.root);
+    const created = text(await call('factory_start', { feature: 'demo', source: SOURCE }));
+    assert.match(created, /Run "demo" is intake\. Mode: interactive\. Checks: /);
+
+    resetModuleState();
+    const resumed = text(await session(repo.root).call('factory_start', { resume: 'demo' }));
+    assert.match(resumed, /Mode: interactive\./);
+    assert.doesNotMatch(resumed, /Mode: headless\./);
+  });
+});
+
+describe('the mode sentence stays out of the other texts', () => {
+  const MODE = /Mode: (headless|interactive)\./;
+
+  it('is not in the /factory headless start message or the /factory resume continuation', async () => {
+    using repo = tempRepo('factory-mode-sentence-cmd-', CHECKS_OK);
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md');
+    await command('resume ticket');
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent.filter(message => MODE.test(message)), []);
+  });
+
+  it('is not in the factory_status text or its next action, in intake or paused', async () => {
+    using repo = tempRepo('factory-mode-sentence-status-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    const intake = await call('factory_status', {});
+    assert.match(intake, /Ask the user no questions/);
+    assert.doesNotMatch(intake, MODE);
+
+    await call('factory_pause', { reason: 'testing' });
+    const paused = await call('factory_status', {});
+    assert.match(paused, /The run is paused\./);
+    assert.doesNotMatch(paused, MODE);
+  });
+
+  it('is not in the Next line of a running headless run in the implement phase, or of a done one', async () => {
+    using repo = tempRepo('factory-mode-sentence-next-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    await call('factory_plan', { slices: [slice('One')] });
+    await call('factory_next', {});
+    const implementing = await call('factory_status', {});
+    assert.match(implementing, /Spawn factory-implementer for slice 01/);
+    assert.doesNotMatch(implementing, MODE);
+
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    await withRun(ws, 'ticket', run => { run.status = 'done'; });
+    const done = await call('factory_status', {});
+    assert.match(done, /The stack is ready\./);
+    assert.doesNotMatch(done, MODE);
   });
 });
 
