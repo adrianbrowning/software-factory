@@ -63,12 +63,17 @@ function renderBehavior({ test, behavior, red }: z.infer<typeof behaviorSchema>)
   return `${test} → ${behavior} (seen red: ${red === undefined ? 'no' : `yes — ${red}`})`;
 }
 
+/** Titles of the stored report sections whose shas remapReportShas rewrites; renderReport writes each as a `<title>:` line. */
+const COMMITS = 'Commits';
+const FIX_FILE_ITEMS = 'Fix file items';
+const CARRIED_ITEMS = 'Carried items';
+
 function renderReport(report: ImplementerReport, fixMode: boolean, observed: string[]) {
   const section = (title: string, items: string[]) => [`${title}:`, ...(items.length === 0 ? ['- none'] : items.map(item => `- ${item}`))];
   return [
     'Implementer report:',
-    ...section('Commits', report.commits),
-    ...(report.fixItems === undefined ? [] : section(fixMode ? 'Fix file items' : 'Carried items', report.fixItems)),
+    ...section(COMMITS, report.commits),
+    ...(report.fixItems === undefined ? [] : section(fixMode ? FIX_FILE_ITEMS : CARRIED_ITEMS, report.fixItems)),
     ...section('Checks', report.checks),
     ...(observed.length === 0 ? [] : section('Factory-observed typecheck', observed)),
     ...section('Behaviors', report.behaviors.map(renderBehavior)),
@@ -81,8 +86,14 @@ function commitPrefix(item: string) {
   return /^[0-9a-f]{7,40}/i.exec(item)?.[0].toLowerCase();
 }
 
+/** `fixed in <sha>`: the sha (7 to 40 hex characters) captured and followed by a word boundary. */
+const FIXED_IN = /fixed in ([0-9a-f]{7,40})\b/;
+
 /** `<id> fixed in <sha>` at the start of a fixItems line: the id plain or in backticks, an optional colon after it. */
-const FIXED_LINE = /^(`?)([^\s`]+?):?\1:?\s+fixed in ([0-9a-f]{7,40})\b/i;
+const FIXED_LINE = new RegExp(/^(`?)([^\s`]+?):?\1:?\s+/.source + FIXED_IN.source, 'i');
+
+/** The first `fixed in <sha>` anywhere in a line, with a word boundary before `fixed`. */
+const FIXED_IN_LINE = new RegExp(/\b/.source + FIXED_IN.source, 'i');
 
 /**
  * The entry a fixItems line claims as fixed: the line matches FIXED_LINE, its sha prefix starts one of the slice's own
@@ -297,7 +308,7 @@ const LEADING_ID = /^(`?)([^\s`]+?):?\1:?(?=\s|$)/;
  */
 export function unaccountedFixItems(ws: Workspace, run: Run, slice: Slice) {
   if (slice.fixFromSha === undefined) return [];
-  const accounted = new Set((reportSection(ws, run, slice, 'Fix file items') ?? []).map(line => LEADING_ID.exec(line)?.[2]));
+  const accounted = new Set((reportSection(ws, run, slice, FIX_FILE_ITEMS) ?? []).map(line => LEADING_ID.exec(line)?.[2]));
   return slice.fixItems.filter(item => item.path === slice.fixPath && !accounted.has(item.id)).map(item => item.id);
 }
 
@@ -308,7 +319,7 @@ export function storedBehaviors(ws: Workspace, run: Run, slice: Slice) {
 
 /** Whether the stored report's Commits section lists `sha`: an item starting with a hex prefix of it, at least 7 characters. */
 export function reportListsCommit(ws: Workspace, run: Run, slice: Slice, sha: string) {
-  return (reportSection(ws, run, slice, 'Commits') ?? []).some(item => {
+  return (reportSection(ws, run, slice, COMMITS) ?? []).some(item => {
     const prefix = commitPrefix(item);
     return prefix !== undefined && sha.startsWith(prefix);
   });
@@ -316,7 +327,7 @@ export function reportListsCommit(ws: Workspace, run: Run, slice: Slice, sha: st
 
 /** Whether the stored report has at least one Commits item and every Commits item starts with a hex prefix (at least 7 characters) of one of `shas`. */
 export function reportNamesOnly(ws: Workspace, run: Run, slice: Slice, shas: string[]) {
-  const items = reportSection(ws, run, slice, 'Commits') ?? [];
+  const items = reportSection(ws, run, slice, COMMITS) ?? [];
   return items.length > 0 && items.every(item => {
     const prefix = commitPrefix(item);
     return prefix !== undefined && shas.some(sha => sha.startsWith(prefix));
@@ -361,10 +372,11 @@ export function clearReport(ws: Workspace, feature: string, slice: Pick<Slice, '
 }
 
 /**
- * Rewrites the shas of the slice's stored report after a rebase: each Commits item's leading hex prefix and each Fix file
- * items line's `fixed in <sha>` that names an old commit becomes the prefix of its paired new commit, of the same length;
- * every other byte stays. Returns false and leaves the report unchanged when a Commits item names no old commit; the
- * caller removes it. True when the report was rewritten or none is stored.
+ * Rewrites the shas of the slice's stored report after a rebase: each Commits item's leading hex prefix and the first
+ * `fixed in <sha>` (FIXED_IN_LINE) of each Fix file items or Carried items line that names an old commit becomes the
+ * prefix of its paired new commit, of the same length; every other byte stays. Returns false and leaves the report
+ * unchanged when a Commits item names no old commit; the caller removes it. True when the report was rewritten or none
+ * is stored.
  */
 export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { old: string; new: string }[]) {
   const path = reportPath(ws, run.feature, slice);
@@ -381,7 +393,7 @@ export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { 
       section = line;
       return line;
     }
-    if (section === 'Commits:' && line !== '- none') {
+    if (section === `${COMMITS}:` && line !== '- none') {
       const hex = commitPrefix(line.slice(2));
       const next = hex === undefined ? undefined : swap(hex);
       if (hex === undefined || next === undefined) {
@@ -390,7 +402,9 @@ export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { 
       }
       return `- ${next}${line.slice(2 + hex.length)}`;
     }
-    if (section === 'Fix file items:' || section === 'Carried items:') return line.replace(/(\bfixed in )([0-9a-f]{7,40})\b/i, (_all, lead: string, hex: string) => `${lead}${swap(hex) ?? hex}`);
+    if (section === `${FIX_FILE_ITEMS}:` || section === `${CARRIED_ITEMS}:`) {
+      return line.replace(FIXED_IN_LINE, (all: string, hex: string) => `${all.slice(0, -hex.length)}${swap(hex) ?? hex}`);
+    }
     return line;
   });
   if (failed) return false;
