@@ -141,6 +141,28 @@ function recordFixedObservations(run: Run, slice: Slice, fixItems: string[], own
 const STOP_REPORT = /NEEDS SEAM|SLICE TOO BIG|MISSING DEPENDENCY/;
 
 /**
+ * Refuses a slice with seams and a noTestReason whose commits (`own`, newest first) hold a test-only commit after a
+ * production commit, oldest first. A commit is test-only when it changes at least one path and every path it changes
+ * (against its own parent, the first parent for a merge commit) matches TEST_PATH, and production when it changes at least one path that does not; a commit
+ * that changes both counts as production, and a commit that changes no path is neither. The refusal names the first
+ * production commit and each later test-only commit as `<short sha> <subject>`.
+ */
+async function refuseTestCommitAfterProduction(ws: Workspace, slice: Slice, own: { oneline: string; sha: string }[]) {
+  let production: string | undefined;
+  const late: string[] = [];
+  for (const commit of [...own].reverse()) {
+    const paths = (await git(ws.root, 'diff', '--name-only', '-z', '--no-renames', `${commit.sha}^1`, commit.sha)).split('\0').filter(Boolean);
+    if (paths.length === 0) continue;
+    if (!paths.every(path => TEST_PATH.test(path))) production ??= commit.oneline;
+    else if (production !== undefined) late.push(commit.oneline);
+  }
+  if (production === undefined || late.length === 0) return;
+  throw new Error(
+    `Nothing stored. Slice ${slice.id} has test seams (${slice.seams.join('; ')}) and a noTestReason, so its new pinning tests are committed before the production change, but these test-only commits come after the production commit ${production}:\n${late.join('\n')}\nReorder these commits, which no stored report lists, so each test-only commit comes before the first production commit and its tests are seen green on the old code, or fold a test-only commit whose tests need the refactored code into the commit that changes that code, then submit again.`,
+  );
+}
+
+/**
  * Build-mode gate for a slice with seams, by the shared TEST_PATH rule (which the review's test-validity path skip also
  * uses). Stop reports in Open, fix mode and a slice without seams are exempt. A report that lists no behavior is refused
  * first, with advice that depends on the noTestReason. Without a noTestReason the slice's commits past its parent must
@@ -149,9 +171,12 @@ const STOP_REPORT = /NEEDS SEAM|SLICE TOO BIG|MISSING DEPENDENCY/;
  * for character, in the test field of at least one behavior, whether or not a behavior was seen red; the refusal lists
  * the missing paths in the order the criteria name them. Second, the seen-red rule applies only to a test-only slice: its
  * commits change at least one path and every path matches TEST_PATH. A slice whose commits change a non-test path or no
- * path keeps the exemption from the seen-red rule.
+ * path keeps the exemption from the seen-red rule. Between those two rules, a build-mode report that is the first one
+ * stored for the slice (`resubmission` false) is also refused by refuseTestCommitAfterProduction when a test-only commit
+ * comes after a production commit; a resubmission is exempt, because the implementer may not rewrite commits once a
+ * report is stored.
  */
-async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: ImplementerReport, fixMode: boolean) {
+async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: ImplementerReport, fixMode: boolean, own: { oneline: string; sha: string }[], resubmission: boolean) {
   if (fixMode || slice.seams.length === 0 || report.open.some(item => STOP_REPORT.test(item))) return;
   const prefix = `Nothing stored. Slice ${slice.id} has test seams (${slice.seams.join('; ')}) but`;
   const advice = slice.noTestReason !== undefined
@@ -167,6 +192,7 @@ async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: Im
         `${prefix} its acceptance criteria name test files that no behavior names in its test field:\n${[...missing].join('\n')}\nRun each one and list it in behaviors with its path in test (seenRed false for an existing test that pins the code), or report NEEDS SEAM in Open.`,
       );
     }
+    if (!resubmission) await refuseTestCommitAfterProduction(ws, slice, own);
     if (seenRed) return;
     const changed = await changedPaths(ws.root, `${slice.parentBranch}...refs/heads/${slice.branch}`);
     if (changed.length > 0 && changed.every(file => TEST_PATH.test(file))) {
@@ -227,9 +253,9 @@ export async function submitImplementerReport(ws: Workspace, run: Run, report: I
       `Nothing stored. These commits items do not start with the sha of a commit on slice ${slice.id} past ${slice.parentBranch}:\n${rejected.join('\n')}\nThe slice's commits:\n${own.map(commit => commit.oneline).join('\n') || '(none)'}\nList each as \`<short sha> <subject>\`.`,
     );
   }
-  await refuseUntestedSeamedSlice(ws, slice, report, fixMode);
   const path = reportPath(ws, run.feature, slice);
   const replaced = existsSync(path);
+  await refuseUntestedSeamedSlice(ws, slice, report, fixMode, own, replaced);
   const observed = observedTypecheck(run.checks, slice.typecheckRuns);
   writeAtomic(path, `${renderReport(report, fixMode, observed.lines)}\n`);
   // An open review's data file already lists the fix items its scope reviewer must judge; adding more would leave it unable to give them.
