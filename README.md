@@ -484,12 +484,17 @@ test directory such as `test/helpers.ts`, gets no line. It is only a hint: it is
 fix file, and it changes no verdict.
 
 `factory_checks` can also run a narrower command on a prose-only slice. A slice is prose-only when `git diff
---name-only -z --no-renames <parent branch>...HEAD` lists at least one path, every path is a file directly in the
-repository root whose name ends in lowercase `.md`, no path starts with `-`, no path has a test file name, and no path
-is deleted (a renamed file lists its deleted old path). `CODING_STANDARDS.md` is prose-only, and so is `README.md`
-with `AGENTS.md`. Not prose-only: `docs/guide.md` or any `.md` file in a subdirectory,
-`skills/software-factory/SKILL.md`, `README.MD`, `notes.markdown`, `-x.md`, `test_notes.md`, `a.test.md`, a deleted
-`OLD.md`, and `README.md` together with `src/a.ts`. When `proseOnlyChecks` has an entry for a check (key equal to the
+--name-only -z --no-renames <parent branch>...HEAD` lists at least one path, every path is a Markdown file (a file
+directly in the repository root whose name ends in lowercase `.md`, or a lowercase `.md` file at any depth under a
+directory that `proseOnlyDirs` lists, compared case-sensitively), no path starts with `-`, no path has a test file
+name, and no path is deleted (a renamed file lists its deleted old path). `CODING_STANDARDS.md` is prose-only, and so
+is `README.md` with `AGENTS.md`. With `proseOnlyDirs: ["docs"]`, `docs/guide.md`, `docs/a/b/deep.md` and
+`docs/guide.md` with `CODING_STANDARDS.md` are prose-only too. Not prose-only: a `.md` file in a directory
+`proseOnlyDirs` does not list (every directory, by default), `docs/guide.txt`, `docs/guide.MD`, `docsx/guide.md`,
+`Docs/guide.md`, `skills/software-factory/SKILL.md`, `README.MD`, `notes.markdown`, `-x.md`, `test_notes.md`,
+`a.test.md`, a deleted `OLD.md` or `docs/old.md`, and `README.md` together with `src/a.ts`. List only directories whose
+Markdown no test reads beyond what the `proseOnlyChecks` commands run: not `skills/` in this repository, because tests
+read the Markdown under it. When `proseOnlyChecks` has an entry for a check (key equal to the
 check command after trimming both; the value is a non-blank command that runs as given, with no `{files}` placeholder
 and no substitution) and the slice is prose-only, `factory_checks` runs that command instead of the whole check
 command. For example `"pnpm run test": "sh scripts/test.sh test/structure.test.ts"` runs only the structure test when
@@ -552,7 +557,8 @@ none), as evidence for the orchestrator that an untouched test failed; it change
 | `checkTimeoutMs` | `600000` | Per-check timeout; the whole process group is killed |
 | `rerunFiles` | `{}` | Per check command, a command template that reruns only the failed test files of that check. Keys are check commands (matched after trimming); every value must contain `{files}` |
 | `testOnlyFiles` | `{}` | Per check command, a command template that runs only the changed test files of a test-only slice instead of the whole check command; a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must contain `{files}` |
-| `proseOnlyChecks` | `{}` | Per check command, a command that runs as given instead of the whole check command on a prose-only slice (every changed path is a root-level `.md` file); a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must be non-blank |
+| `proseOnlyChecks` | `{}` | Per check command, a command that runs as given instead of the whole check command on a prose-only slice (every changed path is a root-level `.md` file, or a lowercase `.md` file under a `proseOnlyDirs` directory); a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must be non-blank |
+| `proseOnlyDirs` | `[]` | Repository-relative directories whose Markdown counts as prose on a prose-only slice: a lowercase `.md` file at any depth under a listed directory, case-sensitive. An entry has no leading or trailing `/`, no `\`, no empty, `.` or `..` segment and does not start with `-`. List only directories whose Markdown no test reads beyond what the `proseOnlyChecks` commands run (not `skills/` in this repository) |
 | `rerunFilesTries` | `3` | Most targeted runs per failed check |
 | `maxRounds` | `3` | Fix rounds per slice before the user decides to continue or pause; each continue, and each yes to the `/factory resume` question on a stalled run, adds this many |
 | `headlessMaxRounds` | `3` | Fix rounds per slice in a headless run (`/factory headless`), unless `--max-rounds` sets them. The run keeps the value from its start. A headless run never raises them: when a slice uses them up, its open items go on record as accepted-unresolved, or the run pauses when its checks are red; a red checks run that would take the last round (with 2 or more rounds) does not count it and pauses the run, so the last round stays for review findings; `/factory resume` of a run paused on red checks reruns the checks on the same commit without raising them, and other headless stalls stay paused. A fix round that red checks counted is given back when the checks pass on the same commit |

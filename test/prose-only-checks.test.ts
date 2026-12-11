@@ -19,6 +19,7 @@ const BY_ENTRY = ` on a prose-only slice by its proseOnlyChecks command: ${ENTRY
 type Setup = {
   checks?: string[];
   proseOnly?: Record<string, string>;
+  dirs?: string[];
   base?: string[];
   checkExit?: number;
   proseExit?: number;
@@ -29,8 +30,8 @@ type Setup = {
 
 /** A workspace whose check scripts record every run, with a started slice that has no commit yet. */
 async function setup(options: Setup = {}) {
-  const { checks = [CHECK], proseOnly = { [CHECK]: ENTRY }, base = [], checkExit = 0, proseExit = 0, proseSleep = 0, proseStderr, timeoutMs } = options;
-  const ws = workspace({ checks, proseOnlyChecks: proseOnly, ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
+  const { checks = [CHECK], proseOnly = { [CHECK]: ENTRY }, dirs, base = [], checkExit = 0, proseExit = 0, proseSleep = 0, proseStderr, timeoutMs } = options;
+  const ws = workspace({ checks, proseOnlyChecks: proseOnly, ...(dirs === undefined ? {} : { proseOnlyDirs: dirs }), ...(timeoutMs === undefined ? {} : { checkTimeoutMs: timeoutMs }) });
   const gitFile = (name: string) => join(ws.root, '.git', name);
   writeFileSync(gitFile('check.sh'), `echo "$*" >> .git/check-runs\nif [ ${checkExit} -ne 0 ]; then echo boom; fi\nexit ${checkExit}\n`);
   const sleep = proseSleep > 0 ? `trap 'exit 0' TERM\nsleep ${proseSleep} &\nwait\n` : '';
@@ -281,6 +282,100 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     commitFile(t.ws, 'CODING_STANDARDS.md');
     using _ws = t.ws;
     assert.equal((await assertWholeCommandOnly(t)).hint, '');
+  });
+});
+
+describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a listed directory as prose', () => {
+  const DOCS = ['docs'];
+
+  for (const files of [['docs/guide.md'], ['docs/a/b/deep.md'], ['docs/guide.md', 'CODING_STANDARDS.md']]) {
+    it(`runs the entry only when the slice changes ${files.join(' with ')}`, async () => {
+      const t = await setup({ dirs: DOCS });
+      using ws = t.ws;
+      for (const file of files) commitFile(ws, file);
+      const result = await step(ws, run => runChecks(ws, run));
+      assert.ok(result.passed);
+      assert.equal(t.proseRuns(), 1);
+      assert.deepEqual(t.checkRuns(), []);
+      assert.equal(result.summary.length, 1);
+      assert.match(result.summary[0] ?? '', PASSED(CHECK, BY_ENTRY));
+    });
+  }
+
+  for (const file of ['docs/guide.txt', 'docsx/guide.md', 'skills/software-factory/SKILL.md', 'docs/test_notes.md', 'docs/a.test.md']) {
+    it(`runs the whole command only when the slice changes only ${file}`, async () => {
+      const t = await setup({ dirs: DOCS });
+      commitFile(t.ws, file);
+      using _ws = t.ws;
+      await assertWholeCommandOnly(t);
+    });
+  }
+
+  for (const path of ['docs/guide.MD', 'Docs/guide.md']) {
+    it(`runs the whole command only when the slice changes only ${path}`, async () => {
+      const t = await setup({ dirs: DOCS });
+      // Through the index, not the working tree: on a case-insensitive file system the path would collide with a committed one.
+      const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
+      sh(t.ws.root, 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+      sh(t.ws.root, 'commit', '-qm', `add ${path}`);
+      sh(t.ws.root, 'checkout', '--', path);
+      using _ws = t.ws;
+      await assertWholeCommandOnly(t);
+    });
+  }
+
+  it('runs the whole command only when the slice changes a directory that differs from the listed one only by Unicode normalization', async () => {
+    const t = await setup({ dirs: ['caf\u00e9'] });
+    const path = 'cafe\u0301/guide.md';
+    // Through the index, with git's macOS precomposition off: otherwise git itself would rewrite the NFD spelling to NFC.
+    sh(t.ws.root, 'config', 'core.precomposeunicode', 'false');
+    const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
+    sh(t.ws.root, 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+    sh(t.ws.root, 'commit', '-qm', `add ${path}`);
+    sh(t.ws.root, 'checkout', '--', path);
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('runs the whole command only when the slice deletes a committed docs/old.md', async () => {
+    const t = await setup({ dirs: DOCS, base: ['docs/old.md'] });
+    sh(t.ws.root, 'rm', '-q', 'docs/old.md');
+    sh(t.ws.root, 'commit', '-qm', 'remove docs/old.md');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('runs the whole command only when docs/guide.md changes together with src/a.ts', async () => {
+    const t = await setup({ dirs: DOCS });
+    commitFile(t.ws, 'docs/guide.md');
+    commitFile(t.ws, 'src/a.ts');
+    using _ws = t.ws;
+    await assertWholeCommandOnly(t);
+  });
+
+  it('runs the entry for a file under a nested listed directory and the whole command for a sibling outside it', async () => {
+    const inside = await setup({ dirs: ['docs/guides'] });
+    commitFile(inside.ws, 'docs/guides/a.md');
+    using _inside = inside.ws;
+    const result = await step(inside.ws, run => runChecks(inside.ws, run));
+    assert.ok(result.passed);
+    assert.equal(inside.proseRuns(), 1);
+    assert.deepEqual(inside.checkRuns(), []);
+    const outside = await setup({ dirs: ['docs/guides'] });
+    commitFile(outside.ws, 'docs/other.md');
+    using _outside = outside.ws;
+    await assertWholeCommandOnly(outside);
+  });
+
+  it('runs the whole command after a failed entry run, which decides the check, and marks the summary line', async () => {
+    const t = await setup({ dirs: DOCS, proseExit: 1 });
+    using ws = t.ws;
+    commitFile(ws, 'docs/guide.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), ['one']);
+    assert.match(result.summary.join('\n'), PASSED(CHECK, FALLBACK_SUFFIX));
   });
 });
 
