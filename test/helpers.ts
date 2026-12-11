@@ -218,25 +218,26 @@ export async function green(ws: Workspace) {
 }
 
 /** The files `fakeGh` writes under its temp dir `root`, which both its gh script and its returned API use. */
-const fakeGhFiles = (root: string) => ({ log: join(root, 'calls.log'), args: join(root, 'args.log'), fail: join(root, 'fail'), garble: join(root, 'garble') });
+const fakeGhFiles = (root: string) => ({ log: join(root, 'calls.log'), args: join(root, 'args.log'), fail: join(root, 'fail'), garble: join(root, 'garble'), cause: join(root, 'cause') });
 
-/** A fake `gh` first on PATH that logs each call, prints an issue URL numbered by the call, and fails the call whose number is in `fail`. */
+/** A fake `gh` first on PATH that logs each call, prints an issue URL numbered by the call, and fails the call whose number is in `fail`, printing `HTTP 502` (or the text `failWith` set) on stderr. */
 export function fakeGh() {
   const dir = tempDir('factory-gh-', root => {
-    const { log, args, fail, garble } = fakeGhFiles(root);
+    const { log, args, fail, garble, cause } = fakeGhFiles(root);
     writeFileSync(
       join(root, 'gh'),
-      `#!/bin/sh\nif [ "$1 $2" != 'issue create' ]; then exit 0; fi\necho "$1 $2 $3 $4" >> '${log}'\necho "$@" >> '${args}'\nn=$(wc -l < '${log}' | tr -d ' ')\nif [ -f '${fail}' ] && [ "$n" = "$(cat '${fail}')" ]; then echo 'HTTP 502' >&2; exit 1; fi\nif [ -f '${garble}' ]; then echo 'created'; exit 0; fi\necho "https://github.com/o/r/issues/$n"\n`,
+      `#!/bin/sh\nif [ "$1 $2" != 'issue create' ]; then exit 0; fi\necho "$1 $2 $3 $4" >> '${log}'\necho "$@" >> '${args}'\nn=$(wc -l < '${log}' | tr -d ' ')\nif [ -f '${fail}' ] && [ "$n" = "$(cat '${fail}')" ]; then if [ -f '${cause}' ]; then cat '${cause}' >&2; else echo 'HTTP 502' >&2; fi; exit 1; fi\nif [ -f '${garble}' ]; then echo 'created'; exit 0; fi\necho "https://github.com/o/r/issues/$n"\n`,
     );
     chmodSync(join(root, 'gh'), 0o755);
   });
-  const { log, args, fail, garble } = fakeGhFiles(dir.root);
+  const { log, args, fail, garble, cause } = fakeGhFiles(dir.root);
   const path = process.env.PATH;
   process.env.PATH = `${dir.root}:${path}`;
   return {
     args: () => (existsSync(args) ? readFileSync(args, 'utf8') : ''),
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
     failOn: (n: number) => writeFileSync(fail, String(n)),
+    failWith: (stderr: string) => writeFileSync(cause, stderr),
     healed: () => writeFileSync(fail, '0'),
     garbled: () => writeFileSync(garble, ''),
     ungarbled: () => rmSync(garble),

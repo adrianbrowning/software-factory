@@ -19,9 +19,10 @@ type Reply = { content: { text: string }[] };
 /**
  * A headless run with the deferred sink `deferred` and slice 01 active with a committed change (`active`), or with a green
  * review listing two observations, thermo-naming and thermo-style (`green`). `interactive` turns the run interactive,
- * with a confirm dialog that answers `answer` and logs its title to `asked`.
+ * with a confirm dialog that answers `answer` and logs its title to `asked`. `styleProblem` replaces the problem text of
+ * thermo-style.
  */
-async function sinkRun(root: string, deferred: unknown, stage: 'active' | 'green' = 'green', interactive?: { answer: boolean; asked: string[] }) {
+async function sinkRun(root: string, deferred: unknown, stage: 'active' | 'green' = 'green', interactive?: { answer: boolean; asked: string[] }, styleProblem?: string) {
   writeFileSync(join(root, '.omp/factory.json'), JSON.stringify({ baseRef: 'main', checks: ['test -f ok'], ...(deferred === undefined ? {} : { deferred }) }));
   sh(root, 'commit', '-qam', 'config', '--allow-empty');
   const commands = new Map<string, Command>();
@@ -41,7 +42,7 @@ async function sinkRun(root: string, deferred: unknown, stage: 'active' | 'green
   if (stage === 'green') {
     await withRun(ws, 'demo', run => runChecks(ws, run));
     const { reviewId } = await withRun(ws, 'demo', run => startReview(ws, run));
-    await review(ws, reviewId, [{ ...finding('thermo', 'observation', 'naming'), symbol: 'the factory_carry handler' }, { ...finding('thermo', 'observation', 'style'), category: 'style' }]);
+    await review(ws, reviewId, [{ ...finding('thermo', 'observation', 'naming'), symbol: 'the factory_carry handler' }, { ...finding('thermo', 'observation', 'style'), category: 'style', ...(styleProblem === undefined ? {} : { problem: styleProblem }) }]);
     await withRun(ws, 'demo', run => recordReview(ws, run));
   }
   return { call, ws };
@@ -299,11 +300,13 @@ describe('factory_defer', () => {
   it('github: a failed issue keeps the URLs already filed and files only the rest on the retry', async () => {
     using gh = fakeGh();
     using repo = tempRepo('factory-defer-', CHECKS_OK);
-    const { call, ws } = await sinkRun(repo.root, { kind: 'github' });
+    const long = 'long body '.repeat(100);
+    const { call, ws } = await sinkRun(repo.root, { kind: 'github' }, 'green', undefined, long);
     gh.failOn(2);
-    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /The deferred sink failed: Command failed: gh issue create[\s\S]*only the rest: thermo-style/);
+    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /The deferred sink failed: [\s\S]*HTTP 502[\s\S]*only the rest: thermo-style/);
+    assert.ok(gh.args().includes(`- Problem: ${long.trim()}`), 'the failed gh call carried an item body longer than 500 characters');
     assert.deepEqual(readRun(ws, 'demo').deferred.map(item => item.id), ['thermo-naming']);
-    const entry = (name: string) => ({ id: `thermo-${name}`, key: `01-r1:thermo-${name}`, location: name === 'naming' ? 'the factory_carry handler (ok:1)' : 'ok:1', placement: 'deferred', problem: 'wrong', review: '01-r1', slice: '01', title: name });
+    const entry = (name: string) => ({ id: `thermo-${name}`, key: `01-r1:thermo-${name}`, location: name === 'naming' ? 'the factory_carry handler (ok:1)' : 'ok:1', placement: 'deferred', problem: name === 'style' ? long : 'wrong', review: '01-r1', slice: '01', title: name });
     assert.deepEqual(readRun(ws, 'demo').observations, [entry('naming')], 'only the observation whose issue was filed is in the ledger');
     await assert.rejects(call('factory_defer', { observations: ['thermo-naming'] }), /Observations already deferred: thermo-naming/);
     gh.healed();
@@ -311,6 +314,25 @@ describe('factory_defer', () => {
     assert.deepEqual(readRun(ws, 'demo').deferred.map(item => item.id), ['thermo-naming', 'thermo-style']);
     assert.deepEqual(readRun(ws, 'demo').observations, [entry('naming'), entry('style')]);
     assert.equal(gh.calls().length, 3);
+  });
+
+  it('github: factory_defer shows the gh stderr cause, cut to 500 characters and redacted, however long the item body is', async () => {
+    using gh = fakeGh();
+    using repo = tempRepo('factory-defer-', CHECKS_OK);
+    const { call } = await sinkRun(repo.root, { kind: 'github' }, 'green', undefined, 'long body '.repeat(100));
+    gh.failOn(1);
+    gh.failWith(`HTTP 502 ${'x'.repeat(700)}`);
+    await assert.rejects(call('factory_defer', { observations: ['thermo-style'] }), (error: Error) => {
+      assert.match(error.message, /^The deferred sink failed: HTTP 502 x{491}…\. Filed items stay recorded[\s\S]*only the rest: thermo-style\./);
+      return true;
+    });
+    gh.failOn(2);
+    gh.failWith('HTTP 502 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    await assert.rejects(call('factory_defer', { observations: ['thermo-style'] }), (error: Error) => {
+      assert.match(error.message, /^The deferred sink failed: HTTP 502 token=<REDACTED>\. Filed items/);
+      assert.doesNotMatch(error.message, /ghp_/);
+      return true;
+    });
   });
 
   it('github: a success without an issue URL is a failure, nothing is recorded, and the item can be sent again', async () => {
