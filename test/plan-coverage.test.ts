@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+import { type Command, ctx, load } from './extension.ts';
+import { loadConfig } from '../src/config.ts';
+import { resetModuleState } from '../src/index.ts';
+import { planCoverageWarning } from '../src/plan-coverage.ts';
+import { retroPlanWarning } from '../src/retro.ts';
+import { readRun } from '../src/run.ts';
+import { CHECKS_OK, slice, tempRepo } from './helpers.ts';
+
+beforeEach(() => resetModuleState());
+
+const COVERAGE_WARNING =
+  'Warning: these whatToBuild sentences share no distinctive key word with any acceptance criterion of their slice, so a behavior they name may have no criterion. ' +
+  'Give each such behavior an acceptance criterion, or leave a sentence that asks for no change as it is. The warning refuses nothing.';
+const BUILD = 'The event holds the title line and the body. An empty body adds nothing after the title line.';
+const proposed = (id: string, title: string, whatToBuild: string, acceptance: string[]) => ({ acceptance, id, title, whatToBuild });
+
+describe('planCoverageWarning', () => {
+  it('flags the sentence whose distinctive key words no criterion holds, and not the covered one', () => {
+    assert.equal(
+      planCoverageWarning([proposed('01', 'Event body', BUILD, ['The event holds the title line and the body.'])]),
+      `${COVERAGE_WARNING}\n- Slice 01 "Event body": An empty body adds nothing after the title line.`,
+    );
+  });
+
+  it('flags nothing when a second criterion holds a distinctive key word of that sentence', () => {
+    assert.equal(planCoverageWarning([proposed('01', 'Event body', BUILD, ['The event holds the title line and the body.', 'An empty body adds no text.'])]), undefined);
+  });
+
+  it('never flags a sentence with no distinctive key word, even when no criterion holds any of its words', () => {
+    const build = 'Render the widget panel on startup. Render the widget panel.';
+    assert.equal(planCoverageWarning([proposed('01', 'Panel', build, ['Runs at startup'])]), undefined);
+    assert.equal(planCoverageWarning([proposed('01', 'Panel', 'Render the widget panel.', ['Runs at startup'])]), `${COVERAGE_WARNING}\n- Slice 01 "Panel": Render the widget panel.`);
+  });
+
+  it('counts no short word or stop-list word as a key word, in a sentence or in a criterion', () => {
+    const build = 'Render the widget panel quickly. The widget panel is now and then what they would see.';
+    assert.equal(planCoverageWarning([proposed('01', 'Panel', build, ['Render quickly'])]), undefined);
+    assert.equal(
+      planCoverageWarning([proposed('01', 'Panel', 'Show the gizmo when it fails.', ['It is the one they would see when run.'])]),
+      `${COVERAGE_WARNING}\n- Slice 01 "Panel": Show the gizmo when it fails.`,
+    );
+  });
+
+  it('matches each slice against its own criteria and lists flagged lines in plan and sentence order', () => {
+    const first = proposed('01', 'First', 'Parse the config file. Cache parsed values. Report errors loudly.', ['Report errors to the user']);
+    const second = proposed('02', 'Second', 'Write the cache to disk. Emit metrics.', ['Parse config file and cache parsed values on disk']);
+    assert.equal(
+      planCoverageWarning([first, second]),
+      `${COVERAGE_WARNING}\n- Slice 01 "First": Parse the config file.\n- Slice 01 "First": Cache parsed values.\n- Slice 02 "Second": Emit metrics.`,
+    );
+  });
+
+  it('keeps a period inside a token in its sentence', () => {
+    assert.equal(
+      planCoverageWarning([proposed('01', 'Gates', 'Call gate() from src/gates.ts before saving. Log the result.', ['Log the result'])]),
+      `${COVERAGE_WARNING}\n- Slice 01 "Gates": Call gate() from src/gates.ts before saving.`,
+    );
+  });
+});
+
+const FLAGGED = slice('Event body', [], { acceptance: ['The event holds the title line and the body.'], whatToBuild: BUILD });
+const BLOCK = `${COVERAGE_WARNING}\n- Slice 01 "Event body": An empty body adds nothing after the title line.`;
+const SUMMARY = (title: string, seams: string) => `01. ${title}\n   blocked by: none\n   seams: ${seams}\n   ~500 tokens`;
+const RETRO_TITLE = 'issue-859/retro: Intake rule for broken prompt rules has no gate of its own';
+const source = (title: string) => ({ body: 'Do it', kind: 'text' as const, ref: 'pasted', title });
+const text = (result: unknown) => (result as { content: { text: string }[] }).content[0]?.text ?? '';
+
+function interactive(root: string, confirms: string[]) {
+  const confirm = async (_title: string, message: string) => {
+    confirms.push(message);
+    return !message.includes('REJECT');
+  };
+  const caller = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm, notify() {} } };
+  const tools = load();
+  return async (name: string, params: unknown) => text(await (tools.get(name) ?? assert.fail('no tool')).execute('id', params, undefined, undefined, caller));
+}
+
+/** The dialog body after its base line, and the reply after its `Plan approved. Tickets are in ...` line. */
+function afterFirstLine(dialog: string, reply: string) {
+  assert.match(dialog, /^Slice 01 branches from [^\n]*\.\n\n/);
+  assert.match(reply, /^Plan approved\. Tickets are in \.scratch\/demo\/issues\.\n/);
+  return { dialog: dialog.slice(dialog.indexOf('\n\n') + 2), reply: reply.slice(reply.indexOf('\n') + 1) };
+}
+
+describe('factory_plan coverage warning', () => {
+  it('shows the block between the base line and the plan summary, and between Plan approved and Next:', async () => {
+    using repo = tempRepo('factory-coverage-warn-', CHECKS_OK);
+    const confirms: string[] = [];
+    const call = interactive(repo.root, confirms);
+    await call('factory_start', { feature: 'demo', source: source('Plain') });
+    const reply = await call('factory_plan', { slices: [FLAGGED] });
+    const after = afterFirstLine(confirms.at(-1) ?? '', reply);
+    assert.equal(after.dialog, `${BLOCK}\n\n${SUMMARY('Event body', 'cli')}`);
+    assert.ok(after.reply.startsWith(`${BLOCK}\nNext: `), after.reply);
+  });
+
+  it('puts the retro plan warning before the block for a retro source whose slices have no seams', async () => {
+    using repo = tempRepo('factory-coverage-retro-', CHECKS_OK);
+    const confirms: string[] = [];
+    const call = interactive(repo.root, confirms);
+    await call('factory_start', { feature: 'demo', source: source(RETRO_TITLE) });
+    const reply = await call('factory_plan', { slices: [{ ...FLAGGED, noTestReason: 'docs only', seams: [] }] });
+    const after = afterFirstLine(confirms.at(-1) ?? '', reply);
+    const retro = retroPlanWarning(source(RETRO_TITLE), [{ seams: [] }]) ?? assert.fail('no retro warning');
+    assert.equal(after.dialog, `${retro}\n\n${BLOCK}\n\n${SUMMARY('Event body', 'none (docs only)')}`);
+    assert.ok(after.reply.startsWith(`${retro}\n${BLOCK}\nNext: `), after.reply);
+  });
+
+  it('adds nothing to the dialog or the reply when no sentence is flagged', async () => {
+    using repo = tempRepo('factory-coverage-none-', CHECKS_OK);
+    const confirms: string[] = [];
+    const call = interactive(repo.root, confirms);
+    await call('factory_start', { feature: 'demo', source: source('Plain') });
+    const covered = { ...FLAGGED, acceptance: [...FLAGGED.acceptance, 'An empty body adds no text.'] };
+    const reply = await call('factory_plan', { slices: [covered] });
+    const dialog = confirms.at(-1) ?? '';
+    assert.ok(!dialog.includes('whatToBuild sentences share no distinctive key word'), dialog);
+    assert.ok(!reply.includes('whatToBuild sentences share no distinctive key word'), reply);
+    const after = afterFirstLine(dialog, reply);
+    assert.equal(after.dialog, SUMMARY('Event body', 'cli'));
+    assert.ok(after.reply.startsWith('Next: '), after.reply);
+  });
+
+  it('leaves the rejection reply unchanged for a plan with a flagged sentence', async () => {
+    using repo = tempRepo('factory-coverage-reject-', CHECKS_OK);
+    const confirms: string[] = [];
+    const call = interactive(repo.root, confirms);
+    await call('factory_start', { feature: 'demo', source: source('Plain') });
+    const reply = await call('factory_plan', { slices: [{ ...FLAGGED, title: 'REJECT' }] });
+    const dialog = confirms.at(-1) ?? assert.fail('no dialog');
+    assert.ok(dialog.includes(`\n\n${COVERAGE_WARNING}\n- Slice 01 "REJECT": An empty body adds nothing after the title line.\n\n`), dialog);
+    assert.equal(reply, 'The user rejected the plan. Ask what to change, then call factory_plan again.');
+  });
+
+  it('a headless run replies Plan approved with the block and records it in the gate plan (auto) event', async () => {
+    using repo = tempRepo('factory-coverage-headless-', { ...CHECKS_OK, 'ticket.md': '# Plain\n\nBuild it.\n' });
+    const commands = new Map<string, Command>();
+    const tools = load({ commands, sent: [], sentOptions: [] });
+    const main = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => true, notify() {} } };
+    await commands.get('factory')?.handler('headless ticket.md', main);
+    const reply = text(await (tools.get('factory_plan') ?? assert.fail('no tool')).execute('id', { slices: [FLAGGED] }, undefined, undefined, main));
+    assert.match(reply, /^Plan approved\. Tickets are in /);
+    assert.ok(reply.includes(`\n${BLOCK}\nNext: `), reply);
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    const event = readRun(ws, 'ticket').events.find(item => item.kind === 'autonomous' && item.detail.startsWith('gate plan (auto)')) ?? assert.fail('no gate plan event');
+    assert.ok(event.detail.includes(`\n${COVERAGE_WARNING}\n- Slice 01 "Event body": An empty body adds nothing after the title line.\n`), event.detail);
+  });
+});
