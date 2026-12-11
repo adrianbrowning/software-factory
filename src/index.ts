@@ -72,6 +72,7 @@ import {
   summarize,
 } from './workflow.ts';
 import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroPlanWarning, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
+import { planCoverageWarning } from './plan-coverage.ts';
 import { sourceAdvertisedSchema, sourceInputSchema } from './source.ts';
 
 const DEFAULT_FACTORY_REPO = 'adrianbrowning/software-factory';
@@ -390,14 +391,16 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const where = `Slice 01 branches from ${base.baseRef} (${base.baseSha.slice(0, 12)}); ${target}.`;
       const warning = retroPlanWarning(current.source, slices);
       const note = warning === undefined ? '' : `${warning}\n\n`;
-      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${planSummary(slices)}`))) {
+      const coverage = planCoverageWarning(slices);
+      const coverageNote = coverage === undefined ? '' : `${coverage}\n\n`;
+      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${coverageNote}${planSummary(slices)}`))) {
         return reply('The user rejected the plan. Ask what to change, then call factory_plan again.');
       }
       const run = await withRun(ws, feature, current => {
         approvePlan(ws, current, planSlices(ws, current, params.slices, base), base);
         return current;
       });
-      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}Next: ${nextAction(run)}`);
+      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}${coverage === undefined ? '' : `${coverage}\n`}Next: ${nextAction(run)}`);
     },
   });
 
