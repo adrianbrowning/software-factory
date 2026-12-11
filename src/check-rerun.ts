@@ -204,7 +204,7 @@ function listFiles(files: string[]) {
 export function describeCheck(entry: CheckRun) {
   const { command, proseOnly, result, testOnly } = entry;
   if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;
-  if (proseOnly?.passed) return `${describeRun(command, result)} on a prose-only slice by its proseOnlyChecks command: ${evidenceLine(proseOnly.command)}`;
+  if (proseOnly?.passed) return `${describeRun(command, result)} on a prose-only slice by its proseOnlyChecks command: ${redact(proseOnly.command)}`;
   const fallback = testOnly === undefined ? proseOnly === undefined ? '' : ' (after a failed prose-only run)' : ' (after a failed test-only run of the changed test files)';
   return `${describeWholeCheck(entry)}${fallback}`;
 }

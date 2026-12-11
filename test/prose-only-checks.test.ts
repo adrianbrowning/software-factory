@@ -109,6 +109,36 @@ describe('factory_checks prose-only mode: the proseOnlyChecks command decides', 
     assert.deepEqual(t.checkRuns(), []);
     assert.match(result.summary.join('\n'), PASSED(CHECK, BY_ENTRY));
   });
+
+  it('prints an entry command with consecutive spaces and over 300 characters exactly as configured', async () => {
+    const entry = `${ENTRY} 'a  b ${'x'.repeat(320)}'`;
+    assert.ok(entry.length > 300);
+    const t = await setup({ proseOnly: { [CHECK]: entry } });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.deepEqual(t.checkRuns(), []);
+    assert.equal(result.summary.length, 1);
+    const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(result.summary[0] ?? '', new RegExp(`^${literal(CHECK)}: passed in \\d+ms on a prose-only slice by its proseOnlyChecks command: ${literal(entry)}$`));
+  });
+
+  it('redacts a credential in the printed entry command', async () => {
+    const t = await setup({ proseOnly: { [CHECK]: `${ENTRY} 'API_TOKEN=abcdef123456'` } });
+    using ws = t.ws;
+    commitFile(ws, 'CODING_STANDARDS.md');
+    const result = await step(ws, run => runChecks(ws, run));
+    assert.ok(result.passed);
+    assert.equal(t.proseRuns(), 1);
+    assert.equal(result.summary.length, 1);
+    // redact's assignment pattern consumes the closing quote along with the secret.
+    assert.match(result.summary[0] ?? '', new RegExp(`^${CHECK.replaceAll('.', '\\.')}: passed in \\d+ms on a prose-only slice by its proseOnlyChecks command: ${ENTRY.replaceAll('.', '\\.')} 'API_TOKEN=<REDACTED>$`));
+    assert.ok(!(result.summary[0] ?? '').includes('abcdef123456'));
+    const event = readRun(ws, 'demo').events.find(e => e.kind === 'checks-pass');
+    assert.ok(!(event?.detail ?? '').includes('abcdef123456'));
+  });
 });
 
 describe('factory_checks prose-only mode: an entry run that does not pass falls back to the whole command', () => {
