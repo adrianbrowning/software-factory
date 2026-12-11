@@ -1586,6 +1586,20 @@ describe('reopen', () => {
     assert.ok(!existsSync(reportPath(ws, 'demo', target)));
   });
 
+  it('rewrites the Commits prefix and the first word-bounded fixed in sha, in any case and anywhere in the line, of Fix file items and Carried items lines', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    const path = reportPath(ws, 'demo', target);
+    writeAtomic(path, 'Implementer report:\nCommits:\n- abcdef012345 01: first.test.ts\nFix file items:\n- f1-a: Fixed in ABCDEF012345\n- f1-b: see the note, fixed in abcdef012345 later\n- f1-c: prefixed in abcdef012345\n- f1-d: fixed in abcdef012345x\n- f1-e: fixed in abcdef012345, fixed in abcdef012345\nCarried items:\n- 01-r1:a fixed in abcdef012345\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none\n');
+    assert.equal(remapReportShas(ws, run, target, [{ old: 'abcdef0123456789abcdef0123456789abcdef01', new: '9876543210fedcba9876543210fedcba98765432' }]), true);
+    assert.equal(
+      readFileSync(path, 'utf8'),
+      'Implementer report:\nCommits:\n- 9876543210fe 01: first.test.ts\nFix file items:\n- f1-a: Fixed in 9876543210fe\n- f1-b: see the note, fixed in 9876543210fe later\n- f1-c: prefixed in abcdef012345\n- f1-d: fixed in abcdef012345x\n- f1-e: fixed in 9876543210fe, fixed in abcdef012345\nCarried items:\n- 01-r1:a fixed in 9876543210fe\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none\n',
+    );
+  });
+
   it('rewrites the implementer report of a restacked slice to the rebased shas in its checks result and review data', async () => {
     using ws = workspace({ maxRounds: 2 });
     const old = await twoDone(ws);
