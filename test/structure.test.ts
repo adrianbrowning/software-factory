@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -415,10 +415,10 @@ export function standardsDeclarationProblems(standards: string, srcSources: Map<
   return problems;
 }
 
-/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. */
+/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. A tracked file that is missing from disk is left out. */
 export function trackedSrcSources(root: string) {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0');
-  return new Map(tracked.filter(path => /^src\/.+\.ts$/.test(path)).map(path => [path, readFileSync(join(root, path), 'utf8')]));
+  return contentsOfFiles(root, tracked.filter(path => /^src\/.+\.ts$/.test(path)));
 }
 
 const lineCount = (source: string) => source.split('\n').length - (source.endsWith('\n') ? 1 : 0);
@@ -1006,6 +1006,14 @@ describe('trackedSrcSources', () => {
     initRepo(temp.root, { 'src/top.ts': 'top', 'src/sub/nested.ts': 'nested', 'src/notes.md': 'notes', 'test/a.ts': 'test' });
     writeFileSync(join(temp.root, 'src/untracked.ts'), 'untracked');
     assert.deepEqual(trackedSrcSources(temp.root), new Map([['src/sub/nested.ts', 'nested'], ['src/top.ts', 'top']]));
+  });
+
+  it('skips a tracked src/ file deleted from the working tree', () => {
+    using temp = tempDir('tracked-src-gone-');
+    initRepo(temp.root, { 'src/kept.ts': 'kept', 'src/sub/gone.ts': 'gone' });
+    rmSync(join(temp.root, 'src/sub/gone.ts'));
+    assert.deepEqual(trackedSrcSources(temp.root), new Map([['src/kept.ts', 'kept']]));
+    assert.match(execFileSync('git', ['ls-files'], { cwd: temp.root, encoding: 'utf8' }), /src\/sub\/gone\.ts/);
   });
 
   it('finds no camelCase name of the real CODING_STANDARDS.md that its sentence leaves undeclared', () => {
