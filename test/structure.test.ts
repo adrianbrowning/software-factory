@@ -146,7 +146,8 @@ const EXPECT_ERROR_BLOCK = /^\/\*+\s*@ts-expect-error/;
  * `it(...)` or `test(...)` callback or has no positive control in the innermost one. A directive is a `//` or block comment, found
  * by the TypeScript scanner, that starts with `@ts-expect-error`; text in a string or template literal never is one. The test is
  * the innermost call of the plain identifier `it` or `test` (not `it.only`) with a function argument whose body holds the directive.
- * Its control is a variable declaration with a type annotation inside that callback, at any depth but outside any nested it or test callback, whose statement does not start
+ * Its control is a typed declaration of a variable statement (so a catch clause variable or a for loop declaration is not one)
+ * inside that callback, at any depth but outside any nested it or test callback, whose statement does not start
  * on the line after a directive. `found` holds `test/<name>:<line>` per directive, `problems` one message per failing directive.
  */
 export function expectErrorControlsOf(files: { name: string; source: string }[]) {
@@ -169,10 +170,8 @@ export function expectErrorControlsOf(files: { name: string; source: string }[])
       let control = false;
       const visit = (node: ts.Node) => {
         if (node !== body && bodies.includes(node)) return;
-        if (ts.isVariableDeclaration(node) && node.type) {
-          const list = node.parent;
-          const statement = ts.isVariableDeclarationList(list) && ts.isVariableStatement(list.parent) ? list.parent : list;
-          if (!afterDirective.has(lineOf(statement.getStart(sf)))) control = true;
+        if (ts.isVariableDeclaration(node) && node.type && ts.isVariableDeclarationList(node.parent) && ts.isVariableStatement(node.parent.parent)) {
+          if (!afterDirective.has(lineOf(node.parent.parent.getStart(sf)))) control = true;
         }
         ts.forEachChild(node, visit);
       };
@@ -925,6 +924,16 @@ describe('expectErrorControlsOf', () => {
     assert.deepEqual(scan(deep), { found: ['test/a.test.ts:5'], problems: [] });
     const satisfied = lines("it('x', () => {", '  const control = ok satisfies T;', `  ${directive} reason`, '  bad();', '});');
     assert.deepEqual(scan(satisfied), { found: ['test/a.test.ts:3'], problems: [noControl(3)] });
+  });
+
+  it('does not count a typed catch clause variable as the control', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '  try {} catch (e: unknown) {}', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+
+  it('does not count a typed declaration in a for loop initializer as the control', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '  for (let i: number = 0; i < 1; i++) {}', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
   });
 });
 
