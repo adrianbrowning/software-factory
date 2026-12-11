@@ -201,3 +201,60 @@ describe('factory_plan coverage warning', () => {
     for (const shown of [followUpDialog, followUp, resliceDialog, resliced]) assert.ok(!shown.includes('whatToBuild sentences share no distinctive key word'), shown);
   });
 });
+
+/** Runs `/factory headless ticket.md`, then factory_plan with `slices`; the reply, the gate plan (auto) event detail, and the dialog's base line built from the run's base. */
+async function headlessPlan(root: string, slices: unknown[]) {
+  const commands = new Map<string, Command>();
+  const tools = load({ commands, sent: [], sentOptions: [] });
+  const main = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => true, notify() {} } };
+  await commands.get('factory')?.handler('headless ticket.md', main);
+  const reply = text(await (tools.get('factory_plan') ?? assert.fail('no tool')).execute('id', { slices }, undefined, undefined, main));
+  const run = readRun({ config: loadConfig(root), root }, 'ticket');
+  const event = run.events.find(item => item.kind === 'autonomous' && item.detail.startsWith('gate plan (auto)')) ?? assert.fail('no gate plan event');
+  const where = `Slice 01 branches from ${run.baseRef} (${(run.baseSha ?? assert.fail('no base sha')).slice(0, 12)}); PRs target ${run.trunk}.`;
+  return { detail: event.detail, reply, where };
+}
+
+/** One sentence of about 900 characters whose key words (`<tag>x0` to `<tag>x99`) no other sentence or criterion holds. */
+const longSentence = (tag: string) => `${Array.from({ length: 100 }, (_, k) => `${tag}x${k}`).join(' ')}.`;
+const TITLE_LINE = 'gate plan (auto): Approve 1 slices for "ticket"?';
+
+describe('factory_plan headless gate plan (auto) event limit', () => {
+  it('keeps the whole coverage block and the plan summary line when the block is longer than 2,000 characters', async () => {
+    using repo = tempRepo('factory-coverage-long-block-', { ...CHECKS_OK, 'ticket.md': '# Plain\n\nBuild it.\n' });
+    const sentences = ['gizmoa', 'gizmob', 'gizmoc'].map(longSentence);
+    const flagged = slice('Event body', [], { acceptance: ['The event holds the title line.'], whatToBuild: `The event holds the title line. ${sentences.join(' ')}` });
+    const block = [COVERAGE_WARNING, ...sentences.map(sentence => `- Slice 01 "Event body": ${sentence}`)].join('\n');
+    assert.ok(block.length > 2_000, String(block.length));
+    const { detail, reply } = await headlessPlan(repo.root, [flagged]);
+    assert.match(reply, /^Plan approved\. Tickets are in /);
+    assert.ok(detail.includes(`\n${block}\n\n01. Event body\n`), detail);
+  });
+
+  it('clips the body past the redacted coverage block at 2,000 characters', async () => {
+    using repo = tempRepo('factory-coverage-long-summary-', { ...CHECKS_OK, 'ticket.md': '# Plain\n\nBuild it.\n' });
+    const credential = `ghp_${'a'.repeat(30)}`;
+    const seam = `cli ${'seam '.repeat(500).trim()}`;
+    const flagged = slice('Event body', [], {
+      acceptance: ['The event holds the title line and the body.'],
+      seams: [seam],
+      whatToBuild: `The event holds the title line and the body. An empty body adds nothing after ${credential} line.`,
+    });
+    const { detail, where } = await headlessPlan(repo.root, [flagged]);
+    const redactedBlock = `${COVERAGE_WARNING}\n- Slice 01 "Event body": An empty body adds nothing after <REDACTED> line.`;
+    const body = `${where}\n\n${redactedBlock}\n\n${SUMMARY('Event body', seam)}`;
+    const limit = 2_000 + redactedBlock.length + 2;
+    assert.ok(body.length > limit, String(body.length));
+    assert.equal(detail, `${TITLE_LINE}\n${body.slice(0, limit)}\n[${body.length - limit} characters not shown]`);
+  });
+
+  it('clips a body with no flagged sentence at 2,000 characters', async () => {
+    using repo = tempRepo('factory-coverage-long-plain-', { ...CHECKS_OK, 'ticket.md': '# Plain\n\nBuild it.\n' });
+    const seam = `cli ${'seam '.repeat(500).trim()}`;
+    const covered = slice('Event body', [], { seams: [seam] });
+    const { detail, where } = await headlessPlan(repo.root, [covered]);
+    const body = `${where}\n\n${SUMMARY('Event body', seam)}`;
+    assert.ok(body.length > 2_000, String(body.length));
+    assert.equal(detail, `${TITLE_LINE}\n${body.slice(0, 2_000)}\n[${body.length - 2_000} characters not shown]`);
+  });
+});

@@ -393,7 +393,9 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const note = warning === undefined ? '' : `${warning}\n\n`;
       const coverage = planCoverageWarning(slices);
       const coverageNote = coverage === undefined ? '' : `${coverage}\n\n`;
-      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${coverageNote}${planSummary(slices)}`))) {
+      // A headless gate event keeps the whole coverage block, however long: only the rest of the body is clipped at GATE_BODY_LIMIT.
+      const eventLimit = GATE_BODY_LIMIT + redact(coverageNote).length;
+      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${coverageNote}${planSummary(slices)}`, eventLimit))) {
         return reply('The user rejected the plan. Ask what to change, then call factory_plan again.');
       }
       const run = await withRun(ws, feature, current => {
