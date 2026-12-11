@@ -53,6 +53,14 @@ Your task gives you the review id and the data file (PR metadata, full diff, cha
 **Prose rules (a diff that adds or changes a rule in a skill or agent prompt)**
 Apply the checks in `<reference dir>/../prose-rules.md` (the reference dir's parent).
 
+**Orchestrator step against the agent rule it answers (a diff that adds to a skill file under `skills/` an orchestrator step, or a new outcome of an existing orchestrator step, that tells the orchestrator how to handle a question an agent puts in its report or one of the stop reports NEEDS SEAM, SLICE TOO BIG and MISSING DEPENDENCY)**
+- A question an agent puts in its report is, for example, a question in the implementer's Open list.
+- Read the agent rule that makes the agent raise that question or stop report. It sits in the agent definition file under `agents/`: read it as the diff leaves it, and read it outside the diff too.
+- Check that an agent that follows that rule can produce the step's outcome. Example: the step lets a shared-helper change into the slice, while the Boundaries bullet of `agents/factory-implementer.md` keeps a change to a shared helper that the ticket does not ask for out of the commit, and the step does not make the ticket ask for the change.
+- When the agent, following the rule, cannot produce the step's outcome, report severity `high` with an `id` that starts with `holistic-agent-rule` (it fits the `holistic-<kebab-case-title>` form in Report Format), `path` and `line` set to the step's line in the diff, and a `problem` that names the agent file and section and quotes the rule. When the rule lets the outcome happen, report nothing.
+- The finding meets the bar of the "Severity of prose wording" group above: it names a real reader action that goes wrong, because the agent, following its rule, does not do what the step's outcome needs.
+- This check does not cover text that source files generate (tool replies, ticket and fix-file text). It does not cover steps that handle anything other than an agent's question or stop report.
+
 ---
 
 ## Report Format
