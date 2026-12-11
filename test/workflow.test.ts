@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { startImplementerSession, storedReport, submitImplementerReport } from '../src/report.ts';
+import { remapReportShas, startImplementerSession, storedReport, submitImplementerReport } from '../src/report.ts';
 import { forgetRun, greenCommit, readRun, REVIEW_DOMAINS, REVIEW_REFERENCE_DIR, reviewDir, reportPath, reviewPaths, type Run, ticketPath, type Workspace, writeAtomic } from '../src/run.ts';
 import { completeSlice, recordDecisions, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
 import {
@@ -1565,6 +1565,27 @@ describe('reopen', () => {
     assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha} 02: second.test.ts`, 'deadbeef1234 02: stale'])));
   });
 
+  it('leaves the stored report byte for byte as it was and returns false when remapReportShas finds a Commits item that names no old commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    const path = reportPath(ws, 'demo', target);
+    const text = `Implementer report:\nCommits:\n- 111111111111 01: first.test.ts\n- deadbeef1234 02: stale\nFix file items:\n- f1-a: fixed in 111111111111\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none\n`;
+    writeAtomic(path, text);
+    assert.equal(remapReportShas(ws, run, target, [{ old: '1'.repeat(40), new: '2'.repeat(40) }]), false);
+    assert.equal(readFileSync(path, 'utf8'), text);
+  });
+
+  it('returns true and stores no report when remapReportShas runs on a slice with no stored report', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    assert.equal(remapReportShas(ws, run, target, [{ old: '1'.repeat(40), new: '2'.repeat(40) }]), true);
+    assert.ok(!existsSync(reportPath(ws, 'demo', target)));
+  });
+
   it('rewrites the implementer report of a restacked slice to the rebased shas in its checks result and review data', async () => {
     using ws = workspace({ maxRounds: 2 });
     const old = await twoDone(ws);
@@ -1634,6 +1655,15 @@ describe('reopen', () => {
       chmodSync(hook, 0o755);
     });
     assert.equal(sh(ws.root, 'log', '--format=%s', '-1'), '02 reworded: second.test.ts');
+    const checked = await step(ws, run => runChecks(ws, run));
+    assert.match(checked.report, /^No implementer report was submitted for slice 02 \(factory_implementer_report\)\./);
+  });
+
+  it('removes the implementer report of a restacked slice whose Commits section holds an item that names no old commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const text = (sha: string) => `Implementer report:\nCommits:\n- ${sha} 02: second.test.ts\n- deadbeef1234 02: stale\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none`;
+    await twoDone(ws, ['second.test.ts', 'x\n'], text);
+    await reopenFixAndComplete(ws);
     const checked = await step(ws, run => runChecks(ws, run));
     assert.match(checked.report, /^No implementer report was submitted for slice 02 \(factory_implementer_report\)\./);
   });

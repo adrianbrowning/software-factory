@@ -363,8 +363,8 @@ export function clearReport(ws: Workspace, feature: string, slice: Pick<Slice, '
 /**
  * Rewrites the shas of the slice's stored report after a rebase: each Commits item's leading hex prefix and each Fix file
  * items line's `fixed in <sha>` that names an old commit becomes the prefix of its paired new commit, of the same length;
- * every other byte stays. Removes the report and returns false when a Commits item names no old commit. True when the
- * report was rewritten or none is stored.
+ * every other byte stays. Returns false and leaves the report unchanged when a Commits item names no old commit; the
+ * caller removes it. True when the report was rewritten or none is stored.
  */
 export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { old: string; new: string }[]) {
   const path = reportPath(ws, run.feature, slice);
@@ -393,10 +393,7 @@ export function remapReportShas(ws: Workspace, run: Run, slice: Slice, pairs: { 
     if (section === 'Fix file items:' || section === 'Carried items:') return line.replace(/(\bfixed in )([0-9a-f]{7,40})\b/i, (_all, lead: string, hex: string) => `${lead}${swap(hex) ?? hex}`);
     return line;
   });
-  if (failed) {
-    clearReport(ws, run.feature, slice);
-    return false;
-  }
+  if (failed) return false;
   writeAtomic(path, lines.join('\n'));
   return true;
 }
