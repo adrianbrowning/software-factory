@@ -215,7 +215,7 @@ async function headlessPlan(root: string, slices: unknown[]) {
   return { detail: event.detail, reply, where };
 }
 
-/** One sentence of about 900 characters whose key words (`<tag>x0` to `<tag>x99`) no other sentence or criterion holds. */
+/** One sentence of 100 words, `<tag>x0` to `<tag>x99` (990 characters for a 6-character tag), whose key words no other sentence or criterion holds. */
 const longSentence = (tag: string) => `${Array.from({ length: 100 }, (_, k) => `${tag}x${k}`).join(' ')}.`;
 const TITLE_LINE = 'gate plan (auto): Approve 1 slices for "ticket"?';
 
@@ -245,6 +245,18 @@ describe('factory_plan headless gate plan (auto) event limit', () => {
     const body = `${where}\n\n${redactedBlock}\n\n${SUMMARY('Event body', seam)}`;
     const limit = 2_000 + redactedBlock.length + 2;
     assert.ok(body.length > limit, String(body.length));
+    assert.equal(detail, `${TITLE_LINE}\n${body.slice(0, limit)}\n[${body.length - limit} characters not shown]`);
+  });
+
+  it('clips the body past the redacted coverage block at 2,000 characters when the retro plan warning comes before the block', async () => {
+    using repo = tempRepo('factory-coverage-long-retro-', { ...CHECKS_OK, 'ticket.md': `# ${RETRO_TITLE}\n\nBuild it.\n` });
+    const reason = `prose ${'only '.repeat(500).trim()}`;
+    const flagged = slice('Event body', [], { acceptance: ['The event holds the title line and the body.'], noTestReason: reason, seams: [], whatToBuild: BUILD });
+    const { detail, where } = await headlessPlan(repo.root, [flagged]);
+    const retro = retroPlanWarning(source(RETRO_TITLE), [{ seams: [] }]) ?? assert.fail('no retro warning');
+    const body = `${where}\n\n${retro}\n\n${BLOCK}\n\n${SUMMARY('Event body', `none (${reason})`)}`;
+    const limit = 2_000 + BLOCK.length + 2;
+    assert.ok(body.length > limit + retro.length, String(body.length));
     assert.equal(detail, `${TITLE_LINE}\n${body.slice(0, limit)}\n[${body.length - limit} characters not shown]`);
   });
 
