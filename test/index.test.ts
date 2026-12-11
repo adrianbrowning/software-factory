@@ -908,7 +908,8 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const { next } = await startedRun(repo.root);
     assert.match(next, /Implementer report file: \S+\/\.scratch\/demo\/reports\/01\.md/);
-    assert.match(next, /Spawn factory-implementer for slice 01.*read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+    assert.match(next, /Spawn factory-implementer for slice 01/);
+    assert.ok(next.includes(', then read its report file (reports/01.md in the run directory) and handle any stop report or shared-helper question in its Open list (skill://software-factory section 4 step 2), then call factory_checks.'), next);
   });
 
   it('tells the implementer in the ticket that a seam file is a location hint, only for a slice with seams', async () => {
@@ -1624,7 +1625,7 @@ describe('used-up fix budget', () => {
       const result = await resumeWith('none', true, true, { phase: 'fix' });
       assert.equal(result.phase, 'fix');
       assert.match(result.text, /fix mode/);
-      assert.match(result.text, /read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+      assert.match(result.text, /read its report file \(reports\/01\.md in the run directory\) and handle any stop report in its Open list, then call factory_checks\./);
     });
   });
 
@@ -1837,7 +1838,7 @@ describe('used-up fix budget', () => {
     const { call, ws } = await budgetRun(repo.root, ['Feature']);
     await withRun(ws, 'demo', current => { current.slices[0]!.phase = 'fix'; });
     const text = (await call('factory_next', {})).content[0]?.text ?? '';
-    assert.match(text, /Spawn factory-implementer in fix mode.*read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+    assert.match(text, /Spawn factory-implementer in fix mode.*, then read its report file \(reports\/01\.md in the run directory\) and handle any stop report in its Open list, then call factory_checks\./);
   });
 
   it('resumes a paused run that is not stalled when factory_start is called as factory_status says', async () => {
