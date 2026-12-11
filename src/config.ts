@@ -214,6 +214,15 @@ const configSchema = z
         }
       })
       .default({}),
+    /** Per check command, a command that runs instead of the whole check command on a prose-only slice (every changed path is a root-level `.md` file). */
+    proseOnlyChecks: z
+      .record(z.string(), z.string())
+      .superRefine((commands, ctx) => {
+        for (const [key, command] of Object.entries(commands)) {
+          if (command.trim() === '') ctx.addIssue({ code: 'custom', message: `proseOnlyChecks "${key}" must not be blank`, path: [key] });
+        }
+      })
+      .default({}),
     /** Most targeted runs per failed check. */
     rerunFilesTries: positiveInt.default(3),
     /** Sink for review observations and accepted-unresolved findings the run defers. Unset: nothing can be deferred. */

@@ -483,6 +483,23 @@ meet the `testOnlyFiles` rule (every changed path has a test file name, none is 
 test directory such as `test/helpers.ts`, gets no line. It is only a hint: it is written to no event, stored result or
 fix file, and it changes no verdict.
 
+`factory_checks` can also run a narrower command on a prose-only slice. A slice is prose-only when `git diff
+--name-only -z --no-renames <parent branch>...HEAD` lists at least one path, every path is a file directly in the
+repository root whose name ends in lowercase `.md`, no path starts with `-`, no path has a test file name, and no path
+is deleted (a renamed file lists its deleted old path). `CODING_STANDARDS.md` is prose-only, and so is `README.md`
+with `AGENTS.md`. Not prose-only: `docs/guide.md` or any `.md` file in a subdirectory,
+`skills/software-factory/SKILL.md`, `README.MD`, `notes.markdown`, `-x.md`, `test_notes.md`, `a.test.md`, a deleted
+`OLD.md`, and `README.md` together with `src/a.ts`. When `proseOnlyChecks` has an entry for a check (key equal to the
+check command after trimming both; the value is a non-blank command that runs as given, with no `{files}` placeholder
+and no substitution) and the slice is prose-only, `factory_checks` runs that command instead of the whole check
+command. For example `"pnpm run test": "sh scripts/test.sh test/structure.test.ts"` runs only the structure test when
+a slice edits only `CODING_STANDARDS.md`. A pass decides the check and the whole command does not run. The summary
+line reads `<command>: passed in <ms>ms on a prose-only slice by its proseOnlyChecks command: <entry command>`. A
+prose-only run that fails, times out or cannot start is discarded: the whole command runs and decides the check as
+described below, and its summary line ends with ` (after a failed prose-only run)`. With `proseOnlyChecks` unset, for
+a check without an entry, or for a slice that is not prose-only, every check runs as before. A prose-only slice gets
+no hint line.
+
 `factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
 test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the
 template must contain `{files}`) and the first failed run's output names failed test files (vitest/jest `FAIL <file>`
@@ -535,6 +552,7 @@ none), as evidence for the orchestrator that an untouched test failed; it change
 | `checkTimeoutMs` | `600000` | Per-check timeout; the whole process group is killed |
 | `rerunFiles` | `{}` | Per check command, a command template that reruns only the failed test files of that check. Keys are check commands (matched after trimming); every value must contain `{files}` |
 | `testOnlyFiles` | `{}` | Per check command, a command template that runs only the changed test files of a test-only slice instead of the whole check command; a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must contain `{files}` |
+| `proseOnlyChecks` | `{}` | Per check command, a command that runs as given instead of the whole check command on a prose-only slice (every changed path is a root-level `.md` file); a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must be non-blank |
 | `rerunFilesTries` | `3` | Most targeted runs per failed check |
 | `maxRounds` | `3` | Fix rounds per slice before the user decides to continue or pause; each continue, and each yes to the `/factory resume` question on a stalled run, adds this many |
 | `headlessMaxRounds` | `3` | Fix rounds per slice in a headless run (`/factory headless`), unless `--max-rounds` sets them. The run keeps the value from its start. A headless run never raises them: when a slice uses them up, its open items go on record as accepted-unresolved, or the run pauses when its checks are red; a red checks run that would take the last round (with 2 or more rounds) does not count it and pauses the run, so the last round stays for review findings; `/factory resume` of a run paused on red checks reruns the checks on the same commit without raising them, and other headless stalls stay paused. A fix round that red checks counted is given back when the checks pass on the same commit |

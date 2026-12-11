@@ -103,24 +103,44 @@ export async function changesOnlyTestPaths(root: string, parentBranch: string) {
 }
 
 /**
- * The first run of a check. For a check with a `testOnlyFiles` template on a test-only slice (`testFiles` is the slice's
- * `changedTestFiles`) that is the template run on those files: a run that exits 0 in time decides the check as passed,
- * and any other outcome (a failure, a timeout, a start that throws) is discarded and the whole command runs instead.
- * Otherwise it is the whole command. `shell` is the runner of every command (a test passes a spy).
+ * Whether the slice is prose-only: `git diff --name-only -z --no-renames <parent>...HEAD` lists at least one path, every
+ * path is a file directly in the repository root whose name ends in lowercase `.md`, none starts with `-`, none has a
+ * test file name (`TEST_FILE_NAME`), and no path is deleted at HEAD (with `--no-renames` a rename lists its deleted old path).
  */
-export async function runFirstCheck(ws: Workspace, command: string, testFiles: string[] | undefined, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell: typeof runShell = runShell): Promise<CheckRun> {
-  const { checkTimeoutMs, testOnlyFiles } = ws.config;
+export async function isProseOnlySlice(root: string, parentBranch: string) {
+  const files = await diffPaths(root, parentBranch);
+  if (files.length === 0 || files.some(file => !ROOT_MARKDOWN.test(file) || file.startsWith('-') || TEST_FILE_NAME.test(file))) return false;
+  return (await diffPaths(root, parentBranch, '--diff-filter=D')).length === 0;
+}
+
+const ROOT_MARKDOWN = /^[^/]+\.md$/;
+
+/**
+ * The first run of a check. For a check with a `testOnlyFiles` template on a test-only slice (`testFiles` is the slice's
+ * `changedTestFiles`) that is the template run on those files. Else, for a check with a `proseOnlyChecks` command on a
+ * prose-only slice (`proseOnly`, the slice's `isProseOnlySlice`) it is that command, run as given. A run of either that
+ * exits 0 in time decides the check as passed, and any other outcome (a failure, a timeout, a start that throws) is
+ * discarded and the whole command runs instead. Otherwise it is the whole command. `shell` is the runner of every command
+ * (a test passes a spy).
+ */
+export async function runFirstCheck(ws: Workspace, command: string, testFiles: string[] | undefined, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell: typeof runShell = runShell, proseOnly = false): Promise<CheckRun> {
+  const { checkTimeoutMs, proseOnlyChecks, testOnlyFiles } = ws.config;
   const template = testFiles === undefined ? undefined : templateFor(testOnlyFiles, command);
-  if (testFiles === undefined || template === undefined) return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env) };
+  const proseCommand = proseOnly ? templateFor(proseOnlyChecks, command) : undefined;
+  const narrower: { run: string; mark: (passed: boolean) => Pick<CheckRun, 'proseOnly' | 'testOnly'> } | undefined =
+    testFiles !== undefined && template !== undefined
+      ? { run: targetedCommand(template, testFiles), mark: passed => ({ testOnly: { files: testFiles, passed } }) }
+      : proseCommand === undefined ? undefined : { run: proseCommand, mark: passed => ({ proseOnly: { command: proseCommand, passed } }) };
+  if (narrower === undefined) return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env) };
   try {
-    const run = await shell(targetedCommand(template, testFiles), ws.root, checkTimeoutMs, signal, env);
-    if (run.exitCode === 0 && !run.timedOut) return { command, result: run, testOnly: { files: testFiles, passed: true } };
+    const run = await shell(narrower.run, ws.root, checkTimeoutMs, signal, env);
+    if (run.exitCode === 0 && !run.timedOut) return { command, result: run, ...narrower.mark(true) };
   } catch (error) {
-    // A start that throws (for example spawn E2BIG) discards the test-only run; the whole command still decides.
+    // A start that throws (for example spawn E2BIG) discards the narrower run; the whole command still decides.
     if (signal?.aborted) throw error;
   }
   signal?.throwIfAborted();
-  return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env), testOnly: { files: testFiles, passed: false } };
+  return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env), ...narrower.mark(false) };
 }
 
 /**
@@ -178,11 +198,15 @@ function listFiles(files: string[]) {
 /** The summary line of a check: its single run, or its first failed run and the rerun that decided it.
  * A check whose `testOnlyFiles` template ran says so: when that run decided the check the line ends
  * `on the changed test files only (test-only slice): <files>`, and when it failed the whole command's line ends
- * ` (after a failed test-only run of the changed test files)`. */
+ * ` (after a failed test-only run of the changed test files)`. A check whose `proseOnlyChecks` command ran says so the same
+ * way: ` on a prose-only slice by its proseOnlyChecks command: <command>` when it decided the check, and
+ * ` (after a failed prose-only run)` after the whole command's line when it failed. */
 export function describeCheck(entry: CheckRun) {
-  const { command, result, testOnly } = entry;
+  const { command, proseOnly, result, testOnly } = entry;
   if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;
-  return `${describeWholeCheck(entry)}${testOnly === undefined ? '' : ' (after a failed test-only run of the changed test files)'}`;
+  if (proseOnly?.passed) return `${describeRun(command, result)} on a prose-only slice by its proseOnlyChecks command: ${evidenceLine(proseOnly.command)}`;
+  const fallback = testOnly === undefined ? proseOnly === undefined ? '' : ' (after a failed prose-only run)' : ' (after a failed test-only run of the changed test files)';
+  return `${describeWholeCheck(entry)}${fallback}`;
 }
 
 /**
