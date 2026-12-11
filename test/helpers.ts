@@ -528,3 +528,48 @@ export function quietHost(): Disposable {
   const load = mock.method(os, 'loadavg', () => [0, 0, 0]);
   return { [Symbol.dispose]: () => load.mock.restore() };
 }
+
+/** One check timeout that `holdTimeouts` holds back: the command was spawned, and its timeout fires only when `fire` is called. */
+export interface HeldTimeout {
+  fire: () => void;
+}
+
+/**
+ * Holds every setTimeout armed with delay `ms` (the `checkTimeoutMs` a test gives its checks) until the test fires it, so a
+ * check times out only after the test has seen the command's work, and a check the test never fires cannot time out, whatever
+ * the host load. `armed()` resolves with the next held timeout in arming order: `runShell` arms its timeout right after it
+ * spawns the command, so an `armed()` that resolved means the command is running. Other setTimeout delays run as usual.
+ * setTimeout is replaced process-wide: use it only in a test that runs alone (not in a concurrent suite), and dispose it.
+ */
+export function holdTimeouts(ms: number): Disposable & { armed: () => Promise<HeldTimeout> } {
+  const realSetTimeout = globalThis.setTimeout;
+  const arrived: HeldTimeout[] = [];
+  const waiting: Array<(held: HeldTimeout) => void> = [];
+  const held = mock.method(globalThis, 'setTimeout', ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== ms) return realSetTimeout(callback, delay, ...args);
+    // A real timer that never fires on its own, so the caller's clearTimeout works on the handle it gets.
+    const handle = realSetTimeout(() => {}, 2_147_483_647);
+    handle.unref();
+    const timeout = { fire: () => callback(...args) };
+    const waiter = waiting.shift();
+    if (waiter === undefined) arrived.push(timeout);
+    else waiter(timeout);
+    return handle;
+  }) as typeof setTimeout);
+  return {
+    armed: () => {
+      const timeout = arrived.shift();
+      return timeout === undefined ? new Promise<HeldTimeout>(resolve => waiting.push(resolve)) : Promise.resolve(timeout);
+    },
+    [Symbol.dispose]: () => held.mock.restore(),
+  };
+}
+
+/** Resolves once `ready()` is true, checking after each turn of the event loop; fails after `limitMs` of real time. */
+export async function waitUntil(ready: () => boolean, what: string, limitMs = 120_000) {
+  const start = performance.now();
+  while (!ready()) {
+    if (performance.now() - start > limitMs) throw new Error(`Gave up waiting for ${what}`);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
