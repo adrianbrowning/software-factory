@@ -99,7 +99,7 @@ describe('model routing', () => {
 
   /** A directory outside any git repo, removed when `using` ends. */
   function outsideGit() {
-    const path = mkdtempSync(join(tmpdir(), 'factory-nogit-'));
+    const path = mkdtempSync(join(tmpdir(), 'factory-nogit-')); // allow-bare-mkdtemp: removed by Symbol.dispose
     return { path, [Symbol.dispose]: () => rmSync(path, { force: true, recursive: true }) };
   }
 

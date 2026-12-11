@@ -33,13 +33,13 @@ function pnpmTest(cwd: string, args: string[]) {
 }
 
 before(() => {
-  fixtures = mkdtempSync(join(tmpdir(), 'test-script-fixtures-'));
+  fixtures = mkdtempSync(join(tmpdir(), 'test-script-fixtures-')); // allow-bare-mkdtemp: removed in after()
   writeFileSync(join(fixtures, 'a.test.ts'), pass('alpha-test'));
   writeFileSync(join(fixtures, 'b.test.ts'), pass('beta-test'));
   writeFileSync(join(fixtures, 'preload.test.ts'), preloadCheck);
   writeFileSync(join(fixtures, 'fail.test.ts'), fail('failing-test'));
 
-  project = mkdtempSync(join(tmpdir(), 'test-script-project-'));
+  project = mkdtempSync(join(tmpdir(), 'test-script-project-')); // allow-bare-mkdtemp: removed in after()
   mkdirSync(join(project, 'scripts'));
   mkdirSync(join(project, 'test'));
   copyFileSync(join(repo, 'package.json'), join(project, 'package.json'));
