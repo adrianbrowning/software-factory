@@ -2,8 +2,8 @@
  * Review domains the factory skips by itself: path rules decide from the changed paths (and, for one rule, the
  * changed content), diff rules from the content of the whole slice diff.
  */
-import { loadTs } from './code-form.ts';
-import { git, gitBytes } from './exec.ts';
+import { type BlobReader, isCommentOnlyDiff, isCommentOnlyPath, modifiedEntries, readBlob, textsOf } from './comment-only.ts';
+import { git } from './exec.ts';
 import { isRecordSlice } from './deferred.ts';
 import { REVIEW_DOMAINS, type Domain, type Slice } from './run.ts';
 import { TEST_PATH } from './test-paths.ts';
@@ -61,51 +61,7 @@ export function committedContent(root: string, range: string, sha: string) {
   };
 }
 
-const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const ASCII_WHITESPACE = /[ \t\n\r\v\f]/g;
-
-/** The text of a blob, or undefined when it holds a NUL byte or is not valid UTF-8. */
-function textOf(bytes: Buffer) {
-  if (bytes.includes(0)) return undefined;
-  try {
-    return UTF8.decode(bytes);
-  } catch {
-    return undefined;
-  }
-}
-
-type BlobReader = (root: string, blob: string) => Promise<Buffer>;
-const readBlob: BlobReader = (root, blob) => gitBytes(root, 'cat-file', 'blob', blob);
-
-/**
- * The changed files of `range` with their old and new blob ids when every file is modified in place (no added,
- * deleted, renamed, copied, mode-changed or non-regular file); undefined otherwise, and for an empty diff. Reads no blob.
- */
-async function modifiedEntries(root: string, range: string) {
-  const raw = (await git(root, 'diff', '--raw', '--no-renames', '--no-ext-diff', '-z', range)).split('\0');
-  const entries: { newBlob: string; oldBlob: string; path: string }[] = [];
-  for (let index = 0; index + 1 < raw.length; index += 2) {
-    const [oldMode, newMode, oldBlob, newBlob, status] = (raw[index] ?? '').slice(1).split(' ');
-    if (status !== 'M' || oldMode !== newMode || !(oldMode ?? '').startsWith('100') || oldBlob === undefined || newBlob === undefined) return undefined;
-    entries.push({ newBlob, oldBlob, path: raw[index + 1] ?? '' });
-  }
-  return entries.length === 0 ? undefined : entries;
-}
-
-/** The text of both sides of each entry; undefined when a side is binary or invalid UTF-8, or when a blob read fails. */
-async function textsOf(root: string, entries: { newBlob: string; oldBlob: string; path: string }[], read: BlobReader) {
-  try {
-    const files: { after: string; before: string; path: string }[] = [];
-    for (const { newBlob, oldBlob, path } of entries) {
-      const [before, after] = await Promise.all([oldBlob, newBlob].map(async blob => textOf(await read(root, blob))));
-      if (before === undefined || after === undefined) return undefined;
-      files.push({ after, before, path });
-    }
-    return files;
-  } catch {
-    return undefined;
-  }
-}
 
 /** Whether the whole slice diff `range` adds at most `limit` lines and removes at most `limit` lines. */
 async function withinLines(root: string, range: string, limit: number) {
@@ -125,34 +81,6 @@ function diffRulesApply(slice: Slice, targeted: boolean) {
   return !targeted && !isRecordSlice(slice) && slice.fixItems.length === 0 && (slice.unresolved ?? []).length === 0;
 }
 
-const COMMENT_ONLY_PATH = /\.[cm]?ts$/;
-const DIRECTIVE = /@ts-|eslint-|\/\/\/\s*<|^\s*#!|\b(?:c8|istanbul|v8)\s+ignore\b|prettier-ignore|biome-ignore|@jsx/;
-
-/** Whether any added or removed line of the diff `range`, without its leading + or -, is a directive comment or shebang. */
-async function changesDirective(root: string, range: string) {
-  let inHunk = false;
-  for (const line of (await git(root, '-c', 'core.quotePath=false', 'diff', '-U0', '--text', '--no-textconv', '--no-color', '--no-renames', '--no-ext-diff', range)).split('\n')) {
-    if (line.startsWith('diff --git ')) inHunk = false;
-    else if (line.startsWith('@@')) inHunk = true;
-    else if (inHunk && (line.startsWith('+') || line.startsWith('-')) && DIRECTIVE.test(line.slice(1))) return true;
-  }
-  return false;
-}
-
-/** Whether every file differs only in comments and formatting: both sides parse cleanly and print the same code without comments. typescript is loaded here, on first use. */
-function sameCode(files: { after: string; before: string; path: string }[]) {
-  const ts = loadTs();
-  const printer = ts.createPrinter({ removeComments: true });
-  const printed = (path: string, source: string) => {
-    if (ts.transpileModule(source, { fileName: 'source.ts', reportDiagnostics: true }).diagnostics?.length) return undefined;
-    return printer.printFile(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false));
-  };
-  return files.every(({ after, before, path }) => {
-    const old = printed(path, before);
-    return old !== undefined && old === printed(path, after);
-  });
-}
-
 /**
  * The diff rule that matches the whole slice diff `range`, if any, with the domains it skips and the domains it says
  * review the diff. Only the first matching rule applies, in this order. Comment-only diff: every changed file is a
@@ -170,13 +98,13 @@ export async function diffRule(root: string, range: string, slice: Slice, target
   if (!diffRulesApply(slice, targeted)) return none;
   const entries = await modifiedEntries(root, range);
   if (entries === undefined) return none;
-  const commentCandidate = entries.every(entry => COMMENT_ONLY_PATH.test(entry.path));
+  const commentCandidate = entries.every(entry => isCommentOnlyPath(entry.path));
   const tinyCandidate = entries.every(entry => TEST_PATH.test(entry.path)) && (await withinLines(root, range, 2));
   const whitespaceCandidate = slice.seams.length === 0;
   if (!commentCandidate && !tinyCandidate && !whitespaceCandidate) return none;
   const files = await textsOf(root, entries, read);
   if (files === undefined) return none;
-  if (commentCandidate && sameCode(files) && !(await changesDirective(root, range))) {
+  if (commentCandidate && (await isCommentOnlyDiff(root, range, files))) {
     const reviewed: Domain[] = ['comments', 'scope'];
     const reason = 'comment-only diff: only modified .ts, .mts or .cts files whose code is unchanged (factory diff rule)';
     return { reviewed, skips: REVIEW_DOMAINS.filter(domain => !reviewed.includes(domain)).map(domain => ({ domain, reason })) };

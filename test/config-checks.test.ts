@@ -50,3 +50,60 @@ describe('parseConfig testOnlyFiles', () => {
     assert.throws(() => parseConfig({ testOnlyFiles: { 'pnpm run test': 'pnpm exec vitest run' } }), /testOnlyFiles[\s\S]*pnpm run test/);
   });
 });
+
+describe('parseConfig proseOnlyChecks', () => {
+  it('accepts commands and returns them unchanged', () => {
+    const config = parseConfig({ proseOnlyChecks: { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' } });
+    assert.deepEqual(config.proseOnlyChecks, { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' });
+  });
+
+  it('defaults to no entries', () => {
+    assert.deepEqual(parseConfig({}).proseOnlyChecks, {});
+  });
+
+  for (const value of ['', '   ']) {
+    it(`rejects the blank value ${JSON.stringify(value)} with the issue message at the key's path`, () => {
+      assert.throws(() => parseConfig({ proseOnlyChecks: { 'pnpm run test': value } }), {
+        message: '.omp/factory.json: ✖ proseOnlyChecks "pnpm run test" must not be blank\n  → at proseOnlyChecks["pnpm run test"]',
+      });
+    });
+  }
+});
+
+describe('parseConfig commentOnlyChecks', () => {
+  it('accepts commands and returns them unchanged', () => {
+    const config = parseConfig({ commentOnlyChecks: { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' } });
+    assert.deepEqual(config.commentOnlyChecks, { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' });
+  });
+
+  it('defaults to no entries', () => {
+    assert.deepEqual(parseConfig({}).commentOnlyChecks, {});
+  });
+
+  for (const value of ['', '   ']) {
+    it(`rejects the blank value ${JSON.stringify(value)} with the issue message at the key's path`, () => {
+      assert.throws(() => parseConfig({ commentOnlyChecks: { 'pnpm run test': value } }), {
+        message: '.omp/factory.json: ✖ commentOnlyChecks "pnpm run test" must not be blank\n  → at commentOnlyChecks["pnpm run test"]',
+      });
+    });
+  }
+});
+
+describe('parseConfig proseOnlyDirs', () => {
+  it('defaults to no directories', () => {
+    assert.deepEqual(parseConfig({}).proseOnlyDirs, []);
+  });
+
+  it('accepts relative directory paths and returns them unchanged', () => {
+    const dirs = ['docs', 'docs/guides', 'my notes'];
+    assert.deepEqual(parseConfig({ proseOnlyDirs: dirs }).proseOnlyDirs, dirs);
+  });
+
+  for (const entry of ['', '/docs', 'docs/', './docs', '../docs', 'docs/../src', 'docs//guides', 'docs\\guides', '-docs']) {
+    it(`rejects the entry ${JSON.stringify(entry)} with the issue message at the entry's path`, () => {
+      assert.throws(() => parseConfig({ proseOnlyDirs: [entry] }), {
+        message: `.omp/factory.json: ✖ proseOnlyDirs entry "${entry}" must be a relative directory path with no empty, "." or ".." segment\n  → at proseOnlyDirs[0]`,
+      });
+    });
+  }
+});

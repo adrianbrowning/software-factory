@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { REVIEWER, VALIDATOR } from './agents.ts';
-import { deferItems, describeSink, itemKey, requireSink } from './deferred.ts';
-import { evidenceLine } from './evidence.ts';
+import { deferItems, describeSink, itemKey, requireSink, sinkFailureText } from './deferred.ts';
 import { confirmInteractive, gate } from './gates.ts';
 import { findingTitle, placeObservations } from './ledger.ts';
 import { defaultChoice, describeChoice, describePlan, placeObservationBatch, placementSchema, planPlace } from './place.ts';
@@ -219,7 +218,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         return { failure: placed.failure, fixed, lines: done.map(item => `${item.entry.finding.id}: ${describeChoice(item.choice, item.target?.id)}`), rest: placed.slice.unplaced.map(entry => entry.finding.id) };
       });
       if (failure !== undefined) {
-        throw new Error(`The deferred sink failed: ${evidenceLine(failure.message, 500)}. Placed so far:\n${lines.join('\n')}\nStill unplaced: ${rest.join(', ')}. No fix round started; call factory_place again for them.`);
+        throw new Error(`The deferred sink failed: ${sinkFailureText(failure)}. Placed so far:\n${lines.join('\n')}\nStill unplaced: ${rest.join(', ')}. No fix round started; call factory_place again for them.`);
       }
       const back = fixed === undefined ? '' : `\nSlice ${planned.slice.id} is back in fix. Fix file: ${fixed.fixPath}`;
       return reply(`Placed:\n${lines.join('\n')}${back}\nNext: ${nextAction(readRun(ws, feature))}`);
@@ -328,7 +327,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
   tool({
     caller: 'main',
     description:
-      'Send green-review observations (observations), a free-text note (note), or both to the deferred sink set in .omp/factory.json: one GitHub issue per item (filed at once, URL stored), or the sink file, written later from the items queued on the run. Each item names the run, slice and review; an item filed from a finding also names its symbol first, the path:line as the location at filing time, and the commit the review was made on and says its ids, paths and line numbers are as of that commit, while a note names only run, slice and review; an observation item\'s body also names its category on a `Category: <category>` line after the Review line. Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one (a note alone is not). The slice keeps its green review. Accepted-unresolved findings go to the sink by themselves.',
+      'Send green-review observations (observations), a free-text note (note), or both to the deferred sink set in .omp/factory.json: one GitHub issue per item (filed at once, URL stored), or the sink file, written later from the items queued on the run. Each item names the run, slice and review; an item filed from a finding also names its symbol first, the path:line as the location at filing time, and the commit the review was made on and says its ids, paths and line numbers are as of that commit and tells the reader to check it against the current code first because later commits may have changed or fixed part of it, while a note names only run, slice and review; an observation item\'s body also names its category on a `Category: <category>` line after the Review line. Ids the run already placed (carried, deferred, fixed or left) are refused, and so are all ids until the slice\'s last green review is a full one (a note alone is not). The slice keeps its green review. Accepted-unresolved findings go to the sink by themselves.',
     label: 'Factory: defer to the sink',
     name: 'factory_defer',
     schema: deferSchema,
@@ -351,7 +350,7 @@ export function registerReviewTools(tool: RunTool, submit: typeof submitHeadless
         return { failure: failed, lines: [...filed.map(item => `${item.id ?? 'note'}: ${item.location}`), `Next: ${nextAction(run)}`], rest };
       });
       if (failure !== undefined) {
-        throw new Error(`The deferred sink failed: ${evidenceLine(failure.message, 500)}. Filed items stay recorded and are refused if sent again; call factory_defer again with only the rest: ${rest.join(', ')}.\n${lines.join('\n')}`);
+        throw new Error(`The deferred sink failed: ${sinkFailureText(failure)}. Filed items stay recorded and are refused if sent again; call factory_defer again with only the rest: ${rest.join(', ')}.\n${lines.join('\n')}`);
       }
       return reply(`Deferred:\n${lines.join('\n')}`);
     },

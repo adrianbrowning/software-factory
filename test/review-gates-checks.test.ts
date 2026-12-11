@@ -7,7 +7,8 @@ import type { Workspace } from '../src/run.ts';
 import { forgetRun, readRun, runDir } from '../src/run.ts';
 import { recordReview, runChecks, startReview } from '../src/review.ts';
 import { nextAction, nextSlice, pauseRun, planFollowUp, resolveStall, repoChecks, resumeRun, saveChecks, startRun } from '../src/workflow.ts';
-import { checkRuns, commit, countedCheck, finding, fixItems, green, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
+import { parseConfig } from '../src/config.ts';
+import { checkRuns, commit, countedCheck, finding, fireWhenReady, fixItems, green, holdTimeouts, newRun, quietHost, review, sh, slice, start, step, tempDir, workspace } from './helpers.ts';
 
 describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () => {
   it('drops the stored check results whenever the checked commit stops being current', async () => {
@@ -531,7 +532,7 @@ describe('slice loop gates: checks and the fix budget', { concurrency: 4 }, () =
   });
 });
 
-// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suite above.
+// os.loadavg and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks that time out on an idle host', () => {
   it('runs a passing check once and does not rerun a timed-out check', async () => {
     using counter = tempDir('factory-once-');
@@ -544,11 +545,15 @@ describe('checks that time out on an idle host', () => {
 
     using _quiet = quietHost();
     using slow = tempDir('factory-slow-');
-    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 5`], checkTimeoutMs: 300 });
+    using timeouts = holdTimeouts(300);
+    using ws2 = workspace({ checks: [`echo x >> '${slow.root}/n'; sleep 3600`], checkTimeoutMs: 300 });
     await newRun(ws2, [slice('Feature')]);
     await step(ws2, run => nextSlice(ws2, run));
     commit(ws2, 'work.txt');
-    assert.ok(!(await step(ws2, run => runChecks(ws2, run))).passed);
+    const checked = step(ws2, run => runChecks(ws2, run));
+    // The timeout fires only once the command's echo is on disk, whatever the load.
+    await fireWhenReady(timeouts, checked, () => existsSync(join(slow.root, 'n')) && readFileSync(join(slow.root, 'n'), 'utf8') === 'x\n', 'the check command to write n');
+    assert.ok(!(await checked).passed);
     assert.equal(readFileSync(join(slow.root, 'n'), 'utf8').split('\n').filter(Boolean).length, 1);
   });
 
@@ -564,7 +569,75 @@ describe('checks that time out on an idle host', () => {
   });
 });
 
-// Date.now is mocked process-wide, so these tests run alone, outside the concurrent suite above.
+// setTimeout is mocked process-wide, so these tests run alone, outside the concurrent suites.
+describe('holdTimeouts armed() limit', () => {
+  const gaveUp = (error: unknown) => error instanceof Error && error.message === 'Gave up waiting for a check timeout to be armed';
+
+  it('rejects with a message when no timeout of the held delay is armed within the limit', async () => {
+    using timeouts = holdTimeouts(7001);
+    await assert.rejects(timeouts.armed(30), gaveUp);
+    // The timed-out waiter is gone, so a timeout armed now goes to the next armed() call.
+    setTimeout(() => {}, 7001);
+    await assert.doesNotReject(timeouts.armed(1000));
+  });
+
+  it('resolves with the held timeout armed before the limit and clears the limit timer', async () => {
+    const pending = () => process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length;
+    const before = pending();
+    using timeouts = holdTimeouts(7002);
+    const armed = timeouts.armed(60);
+    assert.equal(pending(), before + 1);
+    let fired = 0;
+    setTimeout(() => { fired++; }, 7002);
+    const held = await armed;
+    assert.equal(pending(), before);
+    held.fire();
+    assert.equal(fired, 1);
+  });
+
+  describe('on a mocked clock', () => {
+    /** Enables mock timers before the holdTimeouts under test captures setTimeout, so its limit timer is tickable. */
+    function mockClock(): Disposable {
+      mock.timers.enable({ apis: ['setTimeout'] });
+      return { [Symbol.dispose]: () => mock.timers.reset() };
+    }
+    // Resolves to a reader of whether `promise` has settled; it does not wait on the promise itself.
+    const trackSettled = (promise: Promise<unknown>) => {
+      let settled = false;
+      promise.then(() => { settled = true; }, () => { settled = true; });
+      return async () => {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        return settled;
+      };
+    };
+
+    it('gives up after 120_000 ms by default, not before', async () => {
+      using _clock = mockClock();
+      using timeouts = holdTimeouts(7003);
+      const armed = timeouts.armed();
+      const settled = trackSettled(armed);
+      mock.timers.tick(119_999);
+      assert.equal(await settled(), false);
+      mock.timers.tick(1);
+      assert.equal(await settled(), true);
+      await assert.rejects(armed, gaveUp);
+    });
+
+    it('never lets the limit timer use the held delay: a limit equal to it gives up one ms later', async () => {
+      using _clock = mockClock();
+      using timeouts = holdTimeouts(500);
+      const armed = timeouts.armed(500);
+      const settled = trackSettled(armed);
+      mock.timers.tick(500);
+      assert.equal(await settled(), false);
+      mock.timers.tick(1);
+      assert.equal(await settled(), true);
+      await assert.rejects(armed, gaveUp);
+    });
+  });
+});
+
+// Date.now and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suite above.
 describe('checks and a host clock jump', () => {
   /**
    * Runs checks with a Date.now that moves 60 s ahead for each file in `jumps`, so a check command that creates a file
@@ -613,9 +686,13 @@ describe('checks and a host clock jump', () => {
 
   it('refuses a timed-out check whose run saw a clock jump', async () => {
     using jumps = tempDir('factory-jumps-');
-    await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$; sleep 30`], async ws => {
+    await withClockJumps(jumps.root, dir => [`touch '${dir}'/$$; sleep 3600`], async ws => {
+      using timeouts = holdTimeouts(2000);
       ws.config.checkTimeoutMs = 2000;
-      await assert.rejects(step(ws, run => runChecks(ws, run)), /environment error[\s\S]*Then call factory_checks again\.$/);
+      const refused = assert.rejects(step(ws, run => runChecks(ws, run)), /environment error[\s\S]*Then call factory_checks again\.$/);
+      // The timeout fires only once the command's touch (the clock jump) is on disk, whatever the load.
+      await fireWhenReady(timeouts, refused, () => readdirSync(jumps.root).length === 1, 'the check command to touch the jumps directory');
+      await refused;
       assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 0);
     });
   });
@@ -712,7 +789,7 @@ describe('checks and host load evidence', () => {
   });
 });
 
-// os.loadavg is mocked process-wide, so these tests run alone, outside the concurrent suites.
+// os.loadavg and setTimeout are mocked process-wide, so these tests run alone, outside the concurrent suites.
 describe('checks that time out while the host is overloaded', () => {
   /** os.loadavg answers `loads` in call order (a run reads it at its start and at its end), then repeats the last; the host has 8 CPUs. */
   async function withLoads(checks: string[], loads: number[], body: (ws: Workspace) => Promise<void>, checkTimeoutMs = 100) {
@@ -782,12 +859,13 @@ describe('checks that time out while the host is overloaded', () => {
       assert.ok(!result.passed);
       assert.ok(existsSync(result.fixPath));
       assert.equal(readRun(ws, 'demo').slices[0]?.fixRounds, 1);
-    }, 30_000);
+    }, parseConfig({}).checkTimeoutMs);
   });
 
   it('refuses before any rerun and lists each overloaded check', async () => {
     await withLoads(['sleep 5', 'echo x >> counter.txt; exit 1', 'sleep 6'], [16], async ws => {
-      await assert.rejects(
+      using timeouts = holdTimeouts(100);
+      const refused = assert.rejects(
         step(ws, run => runChecks(ws, run)),
         error => {
           assert.ok(error instanceof Error);
@@ -798,14 +876,24 @@ describe('checks that time out while the host is overloaded', () => {
           return true;
         },
       );
+      (await timeouts.armed()).fire();
+      // The failing check's timeout is held and never fired: it ends by its own exit, whatever the load.
+      await timeouts.armed();
+      (await timeouts.armed()).fire();
+      await refused;
       assert.equal(readFileSync(join(ws.root, 'counter.txt'), 'utf8'), 'x\n');
     });
   });
 
   it('refuses a rerun that times out under overload, with no fix round', async () => {
     await withLoads(['if [ -f rerun.flag ]; then sleep 5; else touch rerun.flag; exit 1; fi'], [0, 0, 16], async ws => {
+      using timeouts = holdTimeouts(100);
       const before = readRun(ws, 'demo');
-      await assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- .*: 1-minute load average 16\.00 on 8 CPUs\n/);
+      const refused = assert.rejects(step(ws, run => runChecks(ws, run)), /^Error: Checks timed out while the host was overloaded:\n- .*: 1-minute load average 16\.00 on 8 CPUs\n/);
+      // The first run's timeout is held and never fired: it ends by its own exit. Only the rerun, once started, times out.
+      await timeouts.armed();
+      (await timeouts.armed()).fire();
+      await refused;
       const now = readRun(ws, 'demo').slices[0];
       assert.equal(now?.fixRounds, before.slices[0]?.fixRounds);
       assert.equal(now?.fixPath, undefined);
@@ -870,7 +958,7 @@ describe('checks list failed test files the slice diff does not change', { concu
   });
 
   it('lists the first run files, not the deciding rerun files, for a check with a rerunFiles template', async () => {
-    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran');
+    const marker = join(mkdtempSync(join(os.tmpdir(), 'rerun-marker-')), 'ran'); // allow-bare-mkdtemp: removed in the finally below
     try {
       const command = `if [ -e '${marker}' ]; then printf 'FAIL second.test.ts\\n'; else touch '${marker}'; printf 'FAIL first.test.ts\\n'; fi; exit 1`;
       const { fix } = await redRun([command], { rerunFiles: { [command]: 'exit 1 # {files}' } });

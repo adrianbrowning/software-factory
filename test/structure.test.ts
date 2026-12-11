@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, it } from 'node:test';
-import { tempDir } from './helpers.ts';
+import { initRepo, tempDir } from './helpers.ts';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const MAX_LINES = 1000;
 const TESTS = fileURLToPath(new URL('./', import.meta.url));
 const TICKET_DECISION = /decisions? \d+/i;
-type Comment = { line: number; text: string };
+type Comment = { line: number; pos: number; text: string };
 
 /** The content of every listed path under `root` that exists, whatever its extension; binary files are decoded too, so an ASCII phrase in them is still found. */
 function contentsOfFiles(root: string, paths: string[]): Map<string, string> {
@@ -30,7 +30,7 @@ export function commentsOf(source: string): Comment[] {
   const found = new Map<number, Comment>();
   const add = (ranges: ts.CommentRange[] | undefined) => {
     for (const range of ranges ?? []) {
-      found.set(range.pos, { line: file.getLineAndCharacterOfPosition(range.pos).line + 1, text: source.slice(range.pos, range.end) });
+      found.set(range.pos, { line: file.getLineAndCharacterOfPosition(range.pos).line + 1, pos: range.pos, text: source.slice(range.pos, range.end) });
     }
   };
   const visit = (node: ts.Node) => {
@@ -49,6 +49,13 @@ export function decisionCitations(file: string, source: string) {
   );
 }
 
+// For the rules below, the line in the message is the start line of a TypeScript node; the node differs per rule:
+// - unmatchedAsserts and someEveryAsserts: the whole `assert.…(...)` call expression, so a call split across lines is reported at the line of the `assert` receiver.
+// - mockModuleCalls: the `module` property name, so `t\n  .mock.module(...)` is reported at the `.mock.module` line.
+// - reExportsOf: the `export … from` declaration.
+// - shortIncludesOf: the first argument of the `.includes(...)` call (its string or template literal), so a call split across lines is reported at the line the literal starts on.
+// - objectLiteralAssertions: the assertion expression: the literal's opening brace (or the opening parenthesis around it) for an `as` assertion, the `<` of an angle-bracket assertion.
+// A rule added to this file that reports a node's line adds its own entry to this list.
 /** One message per assert.throws / assert.rejects call with no second argument or only the bare `Error` class as it. */
 export function unmatchedAsserts(file: string, source: string) {
   const sf = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
@@ -113,6 +120,120 @@ export function subSecondSleeps(file: string, source: string) {
 /** The subSecondSleeps messages for each {name, source} file, prefixed `test/<name>`. */
 export function subSecondSleepsOf(files: { name: string; source: string }[]) {
   return files.flatMap(file => subSecondSleeps(`test/${file.name}`, file.source));
+}
+
+const BARE_MKDTEMP = /\bmkdtempSync\s*\(/;
+const BARE_MKDTEMP_ALLOW = /allow-bare-mkdtemp:\s*[^\s*/"'`]/;
+
+/** One message per line of `source` holding a `mkdtempSync` call, unless the same line carries `allow-bare-mkdtemp: <reason>`. */
+export function bareMkdtemps(file: string, source: string) {
+  return source.split('\n').flatMap((line, i) =>
+    BARE_MKDTEMP.test(line) && !BARE_MKDTEMP_ALLOW.test(line)
+      ? [`${file}:${i + 1}: bare mkdtempSync leaves its directory behind when nothing removes it; use tempDir from test/helpers.ts, or mark a call whose directory an after, finally or dispose removes with allow-bare-mkdtemp: <reason>`]
+      : [],
+  );
+}
+
+/** The bareMkdtemps messages for each {name, source} file whose name ends in `.test.ts`, prefixed `test/<name>`. */
+export function bareMkdtempsOf(files: { name: string; source: string }[]) {
+  return files.filter(file => file.name.endsWith('.test.ts')).flatMap(file => bareMkdtemps(`test/${file.name}`, file.source));
+}
+
+const SHORT_INCLUDES_ALLOW = /allow-short-includes:\s*[^\s*/"'`]/;
+const SHORT_INCLUDES_MAX_CODE_POINTS = 3;
+
+/**
+ * The `.includes(<string literal>)` calls inside the error predicate of each `assert.throws` / `assert.rejects` call: an arrow function or function
+ * expression, wrapped in any number of parentheses or not, given as the second argument of the call on the plain `assert` identifier. `found` holds `test/<name>:<line>` for every such call
+ * whose first argument is a string or substitution-free template literal, whatever its length, at the line the literal starts on. `problems`
+ * holds one message for each of them whose literal has at most 3 code points, unless that same line carries `allow-short-includes: <reason>`.
+ */
+export function shortIncludesOf(files: { name: string; source: string }[]) {
+  const found: string[] = [];
+  const problems: string[] = [];
+  for (const file of files) {
+    const sf = ts.createSourceFile('x.ts', file.source, ts.ScriptTarget.Latest, true);
+    const lines = file.source.split('\n');
+    const seen = new Set<ts.Node>();
+    const scanPredicate = (node: ts.Node, method: string) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'includes') {
+        const literal = node.arguments[0];
+        if (literal !== undefined && (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && !seen.has(literal)) {
+          seen.add(literal);
+          const line = sf.getLineAndCharacterOfPosition(literal.getStart(sf)).line;
+          const entry = `test/${file.name}:${line + 1}`;
+          found.push(entry);
+          if ([...literal.text].length <= SHORT_INCLUDES_MAX_CODE_POINTS && !SHORT_INCLUDES_ALLOW.test(lines[line] ?? '')) {
+            problems.push(`${entry}: .includes(${literal.getText(sf)}) in an assert.${method} predicate can match fixed message text; match a fragment only this cause produces, or mark the line with allow-short-includes: <reason>`);
+          }
+        }
+      }
+      ts.forEachChild(node, child => scanPredicate(child, method));
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'assert') {
+        const method = node.expression.name.text;
+        let predicate = node.arguments[1];
+        while (predicate !== undefined && ts.isParenthesizedExpression(predicate)) predicate = predicate.expression;
+        if ((method === 'throws' || method === 'rejects') && predicate !== undefined && (ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) scanPredicate(predicate, method);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return { found, problems };
+}
+
+const EXPECT_ERROR_LINE = /^\/\/\/?\s*@ts-expect-error/;
+const EXPECT_ERROR_BLOCK = /^\/\*+\s*@ts-expect-error/;
+
+/**
+ * The `@ts-expect-error` directives of each file whose name ends in `.test.ts`, and a problem for each one that is outside every
+ * `it(...)` or `test(...)` callback or has no positive control in the innermost one. A directive is a `//` or block comment, found
+ * by the TypeScript scanner, that starts with `@ts-expect-error`; text in a string or template literal never is one. The test is
+ * the innermost call of the plain identifier `it` or `test` (not `it.only`) with a function argument whose body holds the directive.
+ * Its control is a typed declaration of a variable statement (so a catch clause variable or a for loop declaration is not one)
+ * inside that callback, at any depth but outside any nested it or test callback, whose statement does not start
+ * on the line after a directive. `found` holds `test/<name>:<line>` per directive, `problems` one message per failing directive.
+ */
+export function expectErrorControlsOf(files: { name: string; source: string }[]) {
+  const found: string[] = [];
+  const problems: string[] = [];
+  for (const file of files.filter(f => f.name.endsWith('.test.ts'))) {
+    const sf = ts.createSourceFile('x.ts', file.source, ts.ScriptTarget.Latest, true);
+    const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+    const directives = commentsOf(file.source).filter(comment => (comment.text.startsWith('/*') ? EXPECT_ERROR_BLOCK : EXPECT_ERROR_LINE).test(comment.text));
+    const afterDirective = new Set(directives.map(directive => directive.line + 1));
+    const bodies: ts.Node[] = [];
+    const collect = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === 'it' || node.expression.text === 'test')) {
+        for (const arg of node.arguments) if (ts.isFunctionExpression(arg) || ts.isArrowFunction(arg)) bodies.push(arg.body);
+      }
+      ts.forEachChild(node, collect);
+    };
+    collect(sf);
+    const hasControl = (body: ts.Node) => {
+      let control = false;
+      const visit = (node: ts.Node) => {
+        if (node !== body && bodies.includes(node)) return;
+        if (ts.isVariableDeclaration(node) && node.type && ts.isVariableDeclarationList(node.parent) && ts.isVariableStatement(node.parent.parent)) {
+          if (!afterDirective.has(lineOf(node.parent.parent.getStart(sf)))) control = true;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(body);
+      return control;
+    };
+    for (const directive of directives) {
+      const where = `test/${file.name}:${directive.line}`;
+      found.push(where);
+      const owners = bodies.filter(body => body.getStart(sf) <= directive.pos && directive.pos < body.end);
+      const owner = owners.reduce<ts.Node | undefined>((inner, body) => (inner === undefined || body.getStart(sf) > inner.getStart(sf) ? body : inner), undefined);
+      if (owner === undefined) problems.push(`${where}: @ts-expect-error is outside an it() or test() callback, so it has no test to hold its positive control`);
+      else if (!hasControl(owner)) problems.push(`${where}: @ts-expect-error has no positive control in its test; add the same value typed with no directive (Negative type tests in CODING_STANDARDS.md)`);
+    }
+  }
+  return { found, problems };
 }
 
 const MODULE_MOCK_FIX = 'extract a pure builder from src/ and test it instead of mocking a module';
@@ -197,6 +318,36 @@ export function objectLiteralAssertionsOf(files: { name: string; source: string 
   return files.flatMap(file => objectLiteralAssertions(`src/${file.name}`, file.source));
 }
 
+const SCRATCH_DIR_JOIN_MESSAGE = 'native join of config.scratchDir interpolated into a template literal; build the relative path with posix.join';
+
+/** One record per `join(<receiver>.config.scratchDir, ...)` or `posix.join(...)` call that is itself a `${...}` substitution of a template literal (tagged or not, parentheses around the call ignored): `native` is true for the bare `join` callee, and `line` is the line the call starts. */
+export function scratchDirTemplateJoins(file: string, source: string) {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const found: { line: number; native: boolean }[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isTemplateSpan(node)) {
+      let call = node.expression;
+      while (ts.isParenthesizedExpression(call)) call = call.expression;
+      const first = ts.isCallExpression(call) ? call.arguments[0] : undefined;
+      const chain = first !== undefined && ts.isPropertyAccessExpression(first) && first.name.text === 'scratchDir' && ts.isPropertyAccessExpression(first.expression) && first.expression.name.text === 'config';
+      if (ts.isCallExpression(call) && chain) {
+        const callee = call.expression;
+        const native = ts.isIdentifier(callee) && callee.text === 'join';
+        const posix = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'posix' && callee.name.text === 'join';
+        if (native || posix) found.push({ line: sf.getLineAndCharacterOfPosition(call.getStart(sf)).line + 1, native });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/** The messages for the native scratchDir joins of each {name, source} file, prefixed `src/<name>`. */
+export function nativeScratchDirJoinsOf(files: { name: string; source: string }[]) {
+  return files.flatMap(file => scratchDirTemplateJoins(file.name, file.source).filter(record => record.native).map(record => `src/${file.name}:${record.line}: ${SCRATCH_DIR_JOIN_MESSAGE}`));
+}
+
 /** The first import cycle reachable from each file of `graph`, as `a.ts -> b.ts -> a.ts`. */
 export function cyclesOf(graph: Map<string, string[]>) {
   const cycles = new Map<string, string>();
@@ -264,8 +415,44 @@ export function submitWordingProblems(agents: string, tracked: Map<string, strin
   }).filter(Boolean);
 }
 
+const EXIT_SUFFIX_TEXT = '; echo "exit $?"';
+
+/**
+ * One message when the Running checks section of agents/factory-implementer.md (`implementer` is its text) is missing or does
+ * not hold the literal suffix `; echo "exit $?"`. The section is the lines after the first line equal to `## Running checks`,
+ * up to the next line starting with `## `, or to the end of the text.
+ */
+export function exitSuffixProblems(implementer: string) {
+  const lines = implementer.split('\n');
+  const start = lines.indexOf('## Running checks');
+  if (start === -1) return ['agents/factory-implementer.md: Running checks section not found'];
+  const next = lines.findIndex((line, index) => index > start && line.startsWith('## '));
+  const section = lines.slice(start + 1, next === -1 ? lines.length : next).join('\n');
+  return section.includes(EXIT_SUFFIX_TEXT) ? [] : [`agents/factory-implementer.md: Running checks section does not hold \`${EXIT_SUFFIX_TEXT}\``];
+}
+
 const STALE_SPAN = /`([^`\n]+)`/g;
 const CAMEL_NAME = /^([a-z][a-zA-Z0-9]*)(\(\))?$/;
+
+/** The lines (0-based index and text) of each CODING_STANDARDS.md paragraph: blank-line separated, fenced blocks and paragraphs holding "past history" left out. */
+function standardsParagraphs(standards: string) {
+  const paragraphs: { index: number; text: string }[][] = [];
+  const lines = standards.split('\n');
+  let fenced = false;
+  let start = 0;
+  while (start < lines.length) {
+    let end = start;
+    const paragraph: { index: number; text: string }[] = [];
+    while (end < lines.length && lines[end]!.trim() !== '') {
+      if (lines[end]!.trimStart().startsWith('```')) fenced = !fenced;
+      else if (!fenced) paragraph.push({ index: end, text: lines[end]! });
+      end++;
+    }
+    if (!paragraph.some(line => line.text.includes('past history'))) paragraphs.push(paragraph);
+    start = end + 1;
+  }
+  return paragraphs;
+}
 
 /**
  * One message per inline code span of the CODING_STANDARDS.md text that is stale: a `src/` path absent from `paths`
@@ -274,34 +461,125 @@ const CAMEL_NAME = /^([a-z][a-zA-Z0-9]*)(\(\))?$/;
  */
 export function standardsReferenceProblems(standards: string, paths: Set<string>, sources: string[]) {
   const problems: string[] = [];
-  const lines = standards.split('\n');
-  let fenced = false;
-  let start = 0;
-  while (start < lines.length) {
-    let end = start;
-    const paragraph: number[] = [];
-    while (end < lines.length && lines[end]!.trim() !== '') {
-      if (lines[end]!.trimStart().startsWith('```')) fenced = !fenced;
-      else if (!fenced) paragraph.push(end);
-      end++;
-    }
-    if (!paragraph.some(i => lines[i]!.includes('past history'))) {
-      for (const i of paragraph) {
-        for (const match of lines[i]!.matchAll(STALE_SPAN)) {
-          const span = match[1]!;
-          const name = CAMEL_NAME.exec(span)?.[1];
-          if (span.startsWith('src/')) {
-            if (!paths.has(span.replace(/\/$/, ''))) problems.push(`CODING_STANDARDS.md:${i + 1}: \`${span}\` names no existing path`);
-          } else if (name && /[A-Z]/.test(name)) {
-            const word = new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`);
-            if (!sources.some(source => word.test(source))) problems.push(`CODING_STANDARDS.md:${i + 1}: \`${span}\` is in no src/ or test/ .ts file`);
-          }
+  for (const paragraph of standardsParagraphs(standards)) {
+    for (const { index, text } of paragraph) {
+      for (const match of text.matchAll(STALE_SPAN)) {
+        const span = match[1]!;
+        const name = CAMEL_NAME.exec(span)?.[1];
+        if (span.startsWith('src/')) {
+          if (!paths.has(span.replace(/\/$/, ''))) problems.push(`CODING_STANDARDS.md:${index + 1}: \`${span}\` names no existing path`);
+        } else if (name && /[A-Z]/.test(name)) {
+          const word = new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`);
+          if (!sources.some(source => word.test(source))) problems.push(`CODING_STANDARDS.md:${index + 1}: \`${span}\` is in no src/ or test/ .ts file`);
         }
       }
     }
-    start = end + 1;
   }
   return problems;
+}
+
+const SRC_TS_SPAN = /^src\/[^`]+\.ts$/;
+const DECLARING_KINDS = new Set([
+  ts.SyntaxKind.FunctionDeclaration,
+  ts.SyntaxKind.ClassDeclaration,
+  ts.SyntaxKind.InterfaceDeclaration,
+  ts.SyntaxKind.TypeAliasDeclaration,
+  ts.SyntaxKind.EnumDeclaration,
+  ts.SyntaxKind.VariableDeclaration,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.PropertyDeclaration,
+  ts.SyntaxKind.PropertySignature,
+  ts.SyntaxKind.MethodSignature,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.Parameter,
+  ts.SyntaxKind.BindingElement,
+]);
+
+/** The backticked spans of each sentence of a paragraph, each with its 1-based line; the paragraph's lines are joined with one space first. */
+function sentenceSpans(paragraph: { index: number; text: string }[]) {
+  let joined = '';
+  const lineOf: number[] = [];
+  paragraph.forEach(({ index, text }, n) => {
+    if (n > 0) {
+      joined += ' ';
+      lineOf.push(index);
+    }
+    joined += text;
+    for (let i = 0; i < text.length; i++) lineOf.push(index);
+  });
+  let current: { text: string; line: number }[] = [];
+  const sentences = [current];
+  let open = -1;
+  for (let i = 0; i < joined.length; i++) {
+    const char = joined[i]!;
+    if (char === '`') {
+      if (open < 0) open = i;
+      else {
+        const text = joined.slice(open + 1, i);
+        if (text) current.push({ text, line: lineOf[open]! + 1 });
+        open = -1;
+      }
+    } else if (open < 0 && '.!?'.includes(char) && (i === joined.length - 1 || /\s/.test(joined[i + 1]!))) {
+      current = [];
+      sentences.push(current);
+    }
+  }
+  return sentences;
+}
+
+/** The names `source` declares: the name of every declaring node (see DECLARING_KINDS) at any depth whose name is an identifier. */
+function declaredNames(path: string, source: string) {
+  const names = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (DECLARING_KINDS.has(node.kind)) {
+      const name = (node as ts.NamedDeclaration).name;
+      if (name && ts.isIdentifier(name)) names.add(name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true));
+  return names;
+}
+
+/**
+ * One message per camelCase span (the spans standardsReferenceProblems selects) of a CODING_STANDARDS.md sentence that no
+ * `src/` .ts file the sentence names declares. A sentence is the text of a paragraph (lines joined with one space) up to a
+ * `.`, `!` or `?` outside a span that is followed by whitespace or ends the paragraph. A file is named by a backticked span
+ * matching `src/….ts` that is a key of `srcSources`; a sentence naming none gives no message, and a name passes when any of
+ * the named files declares it. A file declares a name through a function, class, interface, type alias, enum, variable,
+ * method, property, property or method signature, accessor, parameter or binding-element declaration at any depth; imports,
+ * exports, object-literal property assignments (`name: value` and shorthand `name`) and plain references do not
+ * declare. Fenced blocks and "past history" paragraphs are skipped. The message is
+ * `CODING_STANDARDS.md:<line>: \`<span>\` is declared in no src/ file its sentence names: \`src/a.ts\`, …`
+ * with the named files once each in order of first appearance. The line is 1-based.
+ */
+export function standardsDeclarationProblems(standards: string, srcSources: Map<string, string>) {
+  const problems: string[] = [];
+  const declared = new Map<string, Set<string>>();
+  const declaredIn = (path: string) => {
+    let names = declared.get(path);
+    if (!names) declared.set(path, (names = declaredNames(path, srcSources.get(path)!)));
+    return names;
+  };
+  for (const paragraph of standardsParagraphs(standards)) {
+    for (const spans of sentenceSpans(paragraph)) {
+      const files = [...new Set(spans.map(span => span.text).filter(text => SRC_TS_SPAN.test(text) && srcSources.has(text)))];
+      if (files.length === 0) continue;
+      for (const { text, line } of spans) {
+        const name = CAMEL_NAME.exec(text)?.[1];
+        if (!name || !/[A-Z]/.test(name) || files.some(file => declaredIn(file).has(name))) continue;
+        problems.push(`CODING_STANDARDS.md:${line}: \`${text}\` is declared in no src/ file its sentence names: ${files.map(file => `\`${file}\``).join(', ')}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** The text of every git-tracked .ts file under `src/` in `root`, at any depth, keyed by its path relative to `root`. A tracked file that is missing from disk is left out. */
+export function trackedSrcSources(root: string) {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0');
+  return contentsOfFiles(root, tracked.filter(path => /^src\/.+\.ts$/.test(path)));
 }
 
 const lineCount = (source: string) => source.split('\n').length - (source.endsWith('\n') ? 1 : 0);
@@ -347,6 +625,87 @@ describe('structure checks: the helpers', () => {
     const found = subSecondSleepsOf([{ name: 'x.test.ts', source: 'a\n' + 'sleep ' + '0.5' }]);
     assert.equal(found.length, 1);
     assert.match(found[0] ?? '', /^test\/x\.test\.ts:2:/);
+  });
+
+  describe('bareMkdtempsOf', () => {
+    const mk = 'mkdtemp' + 'Sync';
+    const message = (file: string, line: number) =>
+      `${file}:${line}: bare ${mk} leaves its directory behind when nothing removes it; use tempDir from test/helpers.ts, or mark a call whose directory an after, finally or dispose removes with allow-bare-mkdtemp: <reason>`;
+    const named = (source: string, name = 'x.test.ts') => bareMkdtempsOf([{ name, source }]);
+
+    it('reports each call line with its file, line and text, and nothing else', () => {
+      const source = ['import { ' + mk + ', rmSync } from \'node:fs\';', `const a = ${mk}(join(tmpdir(), 'x-'));`, 'const b = 1;', `const c = fs.${mk} (p);`].join('\n');
+      assert.deepEqual(named(source), [message('test/x.test.ts', 2), message('test/x.test.ts', 4)]);
+    });
+
+    it('bareMkdtemps reports a bare call under the given file name and line, and none for a marked call', () => {
+      assert.deepEqual(bareMkdtemps('f.ts', ['const a = 1;', `const d = ${mk}(p);`].join('\n')), [message('f.ts', 2)]);
+      assert.deepEqual(bareMkdtemps('f.ts', `const d = ${mk}(p); // allow-bare-mkdtemp: removed in after()`), []);
+    });
+
+    it('reports a plain call with a join(tmpdir(), ...) argument', () => {
+      assert.deepEqual(named(`${mk}(join(tmpdir(), 'x-'))`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('reports the call written with a member prefix and a space before the parenthesis', () => {
+      assert.deepEqual(named(`fs.${mk} (p)`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('gives no message for the import line', () => {
+      assert.deepEqual(named(`import { ${mk}, rmSync } from 'node:fs';`), []);
+    });
+
+    it('gives no message for a line without a call', () => {
+      assert.deepEqual(named('const a = 1;'), []);
+    });
+
+    const accepted: { title: string; line: string }[] = [
+      { title: 'a line comment with a reason', line: `${mk}(p); // allow-bare-mkdtemp: removed in after()` },
+      { title: 'a block comment with a reason', line: `${mk}(p); /* allow-bare-mkdtemp: finally removes it */` },
+      { title: 'a line comment whose reason is parenthesised', line: `${mk}(p); // allow-bare-mkdtemp: (dispose removes it)` },
+    ];
+    for (const { title, line } of accepted) {
+      it(`allows a call line carrying the marker: ${title}`, () => {
+        assert.deepEqual(named(line), []);
+      });
+    }
+
+    const rejected: { title: string; line: string }[] = [
+      { title: 'a line comment with no reason', line: `${mk}(p); // allow-bare-mkdtemp:` },
+      { title: 'a line comment with whitespace only', line: `${mk}(p); // allow-bare-mkdtemp:   ` },
+      { title: 'a block comment with no reason', line: `${mk}(p); /* allow-bare-mkdtemp: */` },
+      { title: 'a block comment with only a star', line: `${mk}(p); /* allow-bare-mkdtemp: **/` },
+      { title: 'a quoted marker with no reason', line: `${mk}(p); "allow-bare-mkdtemp:"` },
+    ];
+    for (const { title, line } of rejected) {
+      it(`does not accept a marker without reason text: ${title}`, () => {
+        assert.deepEqual(named(line), [message('test/x.test.ts', 1)]);
+      });
+    }
+
+    it('does not accept a valid marker on the line before the call', () => {
+      assert.deepEqual(named(`// allow-bare-mkdtemp: removed in after()\n${mk}(p);`), [message('test/x.test.ts', 2)]);
+    });
+
+    it('does not report the async mkdtemp', () => {
+      assert.deepEqual(named("const a = await mkdtemp(join(tmpdir(), 'x-'));\nconst b = await fs.promises.mkdtemp (p);"), []);
+    });
+
+    it('reports a call inside a comment, as the check is line-based', () => {
+      assert.deepEqual(named(`// ${mk}(p)`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('reports a call inside a string, as the check is line-based', () => {
+      assert.deepEqual(named(`const s = "${mk}(p)";`), [message('test/x.test.ts', 1)]);
+    });
+
+    it('skips a bare call in a file named helpers.ts', () => {
+      assert.deepEqual(named(`${mk}(p);`, 'helpers.ts'), []);
+    });
+
+    it('skips a bare call in a file named git-env.ts', () => {
+      assert.deepEqual(named(`${mk}(p);`, 'git-env.ts'), []);
+    });
   });
 
   it('cites a comment with a decision number, by file and line', () => {
@@ -565,6 +924,237 @@ describe('reading every listed file for the test-scope check, binary files inclu
   });
 });
 
+describe('shortIncludesOf', () => {
+  const message = (line: number, literal: string, method: 'throws' | 'rejects' = 'throws', file = 'x.test.ts') =>
+    `test/${file}:${line}: .includes(${literal}) in an assert.${method} predicate can match fixed message text; match a fragment only this cause produces, or mark the line with allow-short-includes: <reason>`;
+  const scan = (source: string, name = 'x.test.ts') => shortIncludesOf([{ name, source }]);
+  const throwing = (predicate: string) => `assert.throws(() => f(), ${predicate});`;
+
+  const flagged: { title: string; source: string; literal: string; method?: 'throws' | 'rejects' }[] = [
+    { title: 'a short literal in an assert.throws arrow predicate', source: throwing("(e: Error) => e.message.includes('id')"), literal: "'id'" },
+    { title: 'a short literal in an assert.rejects arrow predicate', source: "await assert.rejects(f(), (e: Error) => e.message.includes('id'));", literal: "'id'", method: 'rejects' },
+    { title: 'an empty double-quoted literal', source: throwing('(e: Error) => e.message.includes("")'), literal: '""' },
+    { title: 'a substitution-free template literal of 2 characters', source: throwing('(e: Error) => e.message.includes(`ab`)'), literal: '`ab`' },
+    { title: 'a literal of 2 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ ')"), literal: "'✖ '" },
+    { title: 'a literal of 3 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ x')"), literal: "'✖ x'" },
+    { title: 'a literal of exactly 3 code points', source: throwing("(e: Error) => e.message.includes('abc')"), literal: "'abc'" },
+    { title: 'a literal of 2 astral code points holding 4 UTF-16 units', source: throwing("(e: Error) => e.message.includes('😀😀')"), literal: "'😀😀'" },
+    { title: 'a negated call', source: throwing("(e: Error) => !e.message.includes('x')"), literal: "'x'" },
+    { title: 'an optional-chaining call', source: throwing("(e: Error) => e.message?.includes('id')"), literal: "'id'" },
+    { title: 'a function-expression predicate', source: throwing("function (e: Error) { return e.message.includes('id'); }"), literal: "'id'" },
+    { title: 'a call inside a nested callback of the predicate', source: throwing("(e: Error) => keys.every(k => e.message.includes('ab'))"), literal: "'ab'" },
+  ];
+  for (const { title, source, literal, method } of flagged) {
+    it(`reports ${title} with its exact message`, () => {
+      assert.deepEqual(scan(source).problems, [message(1, literal, method)]);
+    });
+  }
+
+  const unflagged: { title: string; source: string }[] = [
+    { title: 'a literal of 4 code points', source: throwing("(e: Error) => e.message.includes('name')") },
+    { title: 'an identifier argument', source: throwing('(e: Error) => e.message.includes(bad)') },
+    { title: 'a template literal with a substitution', source: throwing('(e: Error) => e.message.includes(`${bad} `)') },
+    { title: 'an includes call outside any predicate', source: "assert.ok(x.includes('id'));" },
+    { title: 'an includes call in the first argument of assert.rejects', source: "await assert.rejects(opened.domains.includes('id') ? f() : g(), /boom/);" },
+    { title: 'a predicate passed by name', source: 'assert.throws(() => f(), isBoom);' },
+    { title: 'a regex second argument', source: 'assert.throws(() => f(), /id/);' },
+    { title: 'a regex test in a predicate', source: throwing('(e: Error) => /id/.test(e.message)') },
+    { title: 'a startsWith call in a predicate', source: throwing("(e: Error) => e.message.startsWith('id')") },
+    { title: 'a predicate of a call on a receiver other than assert', source: "expect.throws(() => f(), (e: Error) => e.message.includes('id'));" },
+    { title: 'a short includes in the predicate of assert.doesNotThrow', source: 'assert.doesNotThrow(() => f(), (e: Error) => e.message.includes(\'id\'));' },
+  ];
+  for (const { title, source } of unflagged) {
+    it(`reports nothing for ${title}`, () => {
+      assert.deepEqual(scan(source).problems, []);
+    });
+  }
+
+  it('reports the line the literal starts on for a call split over several lines, and found uses the same line', () => {
+    const source = ['assert.throws(', '  () => f(),', '  (e: Error) =>', '    e.message.includes(', "      'id',", '    ),', ');'].join('\n');
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:5'], problems: [message(5, "'id'")] });
+  });
+
+  it('reports a literal once when an assert.throws is nested in the predicate of another', () => {
+    const source = "assert.throws(f, (e: Error) => { assert.throws(g, (i: Error) => i.message.includes('id')); return true; });";
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('does not take a marker on the line of the call when the literal starts on a later line', () => {
+    const source = ['assert.throws(f, (e: Error) =>', "  e.message.includes( // allow-short-includes: why", "    'id'));"].join('\n');
+    assert.deepEqual(scan(source).problems, [message(3, "'id'")]);
+  });
+
+  const predicateLine = "assert.throws(f, (e: Error) => e.message.includes('id'));";
+  const accepted: { title: string; line: string }[] = [
+    { title: 'a line comment with a reason', line: `${predicateLine} // allow-short-includes: the message has no fixed prefix` },
+    { title: 'a block comment with a reason', line: `${predicateLine} /* allow-short-includes: why */` },
+    { title: 'a line comment whose reason is parenthesised', line: `${predicateLine} // allow-short-includes: (why)` },
+  ];
+  for (const { title, line } of accepted) {
+    it(`allows a literal on a line carrying the marker: ${title}`, () => {
+      assert.deepEqual(scan(line).problems, []);
+    });
+  }
+
+  const rejected: { title: string; line: string }[] = [
+    { title: 'a line comment with no reason', line: `${predicateLine} // allow-short-includes:` },
+    { title: 'a line comment with whitespace only', line: `${predicateLine} // allow-short-includes:   ` },
+    { title: 'a block comment with no reason', line: `${predicateLine} /* allow-short-includes: */` },
+    { title: 'a block comment with only a star', line: `${predicateLine} /* allow-short-includes: **/` },
+    { title: 'a quoted marker with no reason', line: `${predicateLine} "allow-short-includes:"` },
+  ];
+  for (const { title, line } of rejected) {
+    it(`does not accept a marker without reason text: ${title}`, () => {
+      assert.deepEqual(scan(line).problems, [message(1, "'id'")]);
+    });
+  }
+
+  it('does not accept a valid marker on the line before the literal', () => {
+    assert.deepEqual(scan(`// allow-short-includes: why\n${predicateLine}`).problems, [message(2, "'id'")]);
+  });
+
+  it('lists every literal includes call of a predicate in found whatever the literal length, and no call outside a predicate', () => {
+    const source = [
+      "assert.throws(f, (e: Error) => e.message.includes('id'));",
+      "assert.rejects(g(), (e: Error) => e.message.includes('finding.id'));",
+      "assert.ok(x.includes('id'));",
+    ].join('\n');
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:1', 'test/x.test.ts:2'], problems: [message(1, "'id'")] });
+  });
+
+  it('prefixes each entry with the name of its file', () => {
+    const result = shortIncludesOf([{ name: 'a.test.ts', source: throwing("(e: Error) => e.message.includes('a')") }, { name: 'b.ts', source: "\n" + throwing("(e: Error) => e.message.includes('bb')") }]);
+    assert.deepEqual(result, { found: ['test/a.test.ts:1', 'test/b.ts:2'], problems: [message(1, "'a'", 'throws', 'a.test.ts'), message(2, "'bb'", 'throws', 'b.ts')] });
+  });
+
+  it('reports a predicate wrapped in parentheses exactly as an unwrapped one, with its found entry', () => {
+    assert.deepEqual(scan("assert.throws(f, ((e: Error) => e.message.includes('id')))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('reports a predicate wrapped in two pairs of parentheses in assert.rejects', () => {
+    assert.deepEqual(scan("assert.rejects(p, (((e: Error) => e.message.includes('ab'))))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'ab'", 'rejects')] });
+  });
+
+  it('reports a parenthesized function expression predicate', () => {
+    assert.deepEqual(scan("assert.throws(f, (function (e: Error) { return e.message.includes('id'); }))"), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('honours the allow-short-includes marker on a parenthesized predicate', () => {
+    assert.deepEqual(scan("assert.throws(f, ((e: Error) => e.message.includes('id'))) // allow-short-includes: why"), { found: ['test/x.test.ts:1'], problems: [] });
+  });
+
+  it('scans nothing for a parenthesized identifier or regex second argument', () => {
+    assert.deepEqual(scan('assert.throws(f, (pred))'), { found: [], problems: [] });
+    assert.deepEqual(scan('assert.throws(f, (/id/))'), { found: [], problems: [] });
+    assert.deepEqual(scan("assert.throws(f, (list.includes('id')))"), { found: [], problems: [] });
+  });
+});
+
+describe('expectErrorControlsOf', () => {
+  const noControl = (line: number, file = 'a.test.ts') =>
+    `test/${file}:${line}: @ts-expect-error has no positive control in its test; add the same value typed with no directive (Negative type tests in CODING_STANDARDS.md)`;
+  const outside = (line: number, file = 'a.test.ts') =>
+    `test/${file}:${line}: @ts-expect-error is outside an it() or test() callback, so it has no test to hold its positive control`;
+  const scan = (source: string, name = 'a.test.ts') => expectErrorControlsOf([{ name, source }]);
+  const lines = (...parts: string[]) => parts.join('\n');
+  const directive = '// @ts-expect-error';
+
+  it('accepts a directive whose it callback holds a typed control declaration', () => {
+    const source = lines("it('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [] });
+  });
+
+  it('reports a directive whose only typed declaration is the one on the line after it', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+
+  it('reports a directive whose control sits in a sibling it callback', () => {
+    const source = lines("it('a', () => {", '  const control: T = ok;', '});', "it('b', () => {", `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:5'], problems: [noControl(5)] });
+  });
+
+  it('reports a directive whose control declaration has no type annotation', () => {
+    const source = lines("it('x', () => {", '  const control = ok;', `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [noControl(3)] });
+  });
+
+  it('accepts a directive in a test callback with a typed control', () => {
+    const source = lines("test('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [] });
+  });
+
+  it('reports each of two directives in one callback with no undirected typed declaration', () => {
+    const source = lines("it('x', () => {", `  ${directive} one`, '  const a: T = wrong;', `  ${directive} two`, '  const b: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2', 'test/a.test.ts:4'], problems: [noControl(2), noControl(4)] });
+  });
+
+  it('reports a directive outside every it or test callback', () => {
+    const source = lines("describe('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [outside(2)] });
+  });
+
+  it('finds a block comment directive and one with no space after the slashes', () => {
+    const source = lines("it('x', () => {", '  const control: T = ok;', '  /* @ts-expect-error */', '  bad();', '  //@ts-expect-error', '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3', 'test/a.test.ts:5'], problems: [] });
+  });
+
+  it('ignores directive text in string and template literals and in a comment that only mentions it', () => {
+    const source = lines(
+      "it('x', () => {",
+      "  const s = '  // @ts-expect-error wrong type';",
+      '  const t = `',
+      '// @ts-expect-error in a template',
+      '`;',
+      '  // see @ts-expect-error below',
+      '});',
+    );
+    assert.deepEqual(scan(source), { found: [], problems: [] });
+  });
+
+  it('skips a file whose name does not end in .test.ts', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source, 'helpers.ts'), { found: [], problems: [] });
+  });
+
+  it('treats an it.only callback as no test, so its directive is outside every callback', () => {
+    const source = lines("it.only('x', () => {", '  const control: T = ok;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:3'], problems: [outside(3)] });
+  });
+
+  it('does not count a typed declaration in a test callback nested inside the directive\'s own', () => {
+    const source = lines("it('outer', () => {", `  ${directive} reason`, '  bad();', "  it('inner', () => {", '    const control: T = ok;', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+
+  it('holds a directive to the innermost callback, so a control only in the outer callback does not count', () => {
+    const source = lines("it('outer', () => {", '  const control: T = ok;', "  it('inner', () => {", `    ${directive} reason`, '    bad();', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:4'], problems: [noControl(4)] });
+  });
+
+  it('accepts a directive whose innermost callback holds the control while the outer callback holds none', () => {
+    const source = lines("it('outer', () => {", "  it('inner', () => {", '    const control: T = ok;', `    ${directive} reason`, '    bad();', '  });', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:4'], problems: [] });
+  });
+
+  it('counts a typed declaration at any depth of the callback, and a satisfies expression as no control', () => {
+    const deep = lines("it('x', () => {", '  if (cond) {', '    const control: T = ok;', '  }', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(deep), { found: ['test/a.test.ts:5'], problems: [] });
+    const satisfied = lines("it('x', () => {", '  const control = ok satisfies T;', `  ${directive} reason`, '  bad();', '});');
+    assert.deepEqual(scan(satisfied), { found: ['test/a.test.ts:3'], problems: [noControl(3)] });
+  });
+
+  it('does not count a typed catch clause variable as the control', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '  try {} catch (e: unknown) {}', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+
+  it('does not count a typed declaration in a for loop initializer as the control', () => {
+    const source = lines("it('x', () => {", `  ${directive} reason`, '  const bad: T = wrong;', '  for (let i: number = 0; i < 1; i++) {}', '});');
+    assert.deepEqual(scan(source), { found: ['test/a.test.ts:2'], problems: [noControl(2)] });
+  });
+});
+
 describe('structure of test/', () => {
   it('has every *.test.ts file load git-env-guard.ts, directly or through helpers.ts', () => {
     assert.deepEqual(guardImportProblems(testFiles), []);
@@ -580,6 +1170,25 @@ describe('structure of test/', () => {
 
   it('has no sub-second sleep without an allow-sub-second-sleep marker', () => {
     assert.deepEqual(subSecondSleepsOf(testFiles), []);
+  });
+
+  it('has no bare mkdtempSync without an allow-bare-mkdtemp marker', () => {
+    assert.deepEqual(bareMkdtempsOf(testFiles), []);
+  });
+
+  it('has no short includes literal in an assert.throws or assert.rejects predicate without an allow-short-includes marker', () => {
+    const { found, problems } = shortIncludesOf(testFiles);
+    assert.deepEqual(problems, []);
+    for (const file of ['check-tool-arguments', 'save-run']) {
+      assert.ok(found.find(entry => entry.startsWith(`test/${file}.test.ts:`)), `no includes call in a predicate found in test/${file}.test.ts: ${found.join(', ')}`);
+    }
+  });
+
+  it('has a positive control in the test of each @ts-expect-error directive', () => {
+    const { found, problems } = expectErrorControlsOf(testFiles);
+    assert.deepEqual(problems, []);
+    assert.ok(found.find(entry => entry.startsWith('test/review-record.test.ts:')), `no directive found in test/review-record.test.ts: ${found.join(', ')}`);
+    assert.deepEqual(found.filter(entry => entry.startsWith('test/comment-only.test.ts:')), []);
   });
 
   it('has no mock.module call', () => {
@@ -669,6 +1278,85 @@ describe('objectLiteralAssertions', () => {
   });
 });
 
+describe('scratchDirTemplateJoins and nativeScratchDirJoinsOf', () => {
+  const message = (name: string, line: number) => `src/${name}:${line}: native join of config.scratchDir interpolated into a template literal; build the relative path with posix.join`;
+  const flagged = (source: string) => nativeScratchDirJoinsOf([{ name: 'x.ts', source }]);
+
+  it('flags a native join of ws.config.scratchDir as a template substitution, at the line the call starts', () => {
+    assert.deepEqual(flagged("const a = 1;\nconst b = `${join(ws.config.scratchDir, feature, 'issues')}`;"), [message('x.ts', 2)]);
+  });
+
+  it('flags the call when parentheses surround it', () => {
+    assert.deepEqual(flagged("const b = `${(join(ws.config.scratchDir, 'x'))}`;"), [message('x.ts', 1)]);
+  });
+
+  it('flags the call in a tagged template, on any receiver', () => {
+    assert.deepEqual(flagged('const b = tag`${join(workspace.config.scratchDir, f)}`;'), [message('x.ts', 1)]);
+  });
+
+  it('reports the line where a multi-line call starts', () => {
+    assert.deepEqual(flagged(['const b = `x ${', '  join(', '    ws.config.scratchDir,', '    f,', '  )', '}`;'].join('\n')), [message('x.ts', 2)]);
+  });
+
+  it('does not flag posix.join of config.scratchDir', () => {
+    assert.deepEqual(flagged('const b = `${posix.join(ws.config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag an absolute path built from ws.root, inside or outside a template', () => {
+    assert.deepEqual(flagged('const a = `${join(ws.root, ws.config.scratchDir)}`;\nconst b = join(ws.root, ws.config.scratchDir);'), []);
+  });
+
+  it('does not flag a join outside a template literal', () => {
+    assert.deepEqual(flagged('const p = join(ws.config.scratchDir, f);'), []);
+  });
+
+  it('does not flag a join that is only a branch of a conditional substitution', () => {
+    assert.deepEqual(flagged("const b = `${ok ? join(ws.config.scratchDir, f) : ''}`;"), []);
+  });
+
+  it('does not flag a join wrapped in another call', () => {
+    assert.deepEqual(flagged('const b = `${String(join(ws.config.scratchDir, f))}`;'), []);
+  });
+
+  it('does not flag a member-callee join other than posix.join', () => {
+    assert.deepEqual(flagged('const b = `${path.join(ws.config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag a first argument without a receiver.config.scratchDir chain', () => {
+    assert.deepEqual(flagged('const a = `${join(scratchDir, f)}`;\nconst b = `${join(config.scratchDir, f)}`;'), []);
+  });
+
+  it('does not flag a first argument whose properties are not named config and scratchDir', () => {
+    assert.deepEqual(flagged('const a = `${join(ws.other.scratchDir, f)}`;\nconst b = `${join(ws.config.other, f)}`;'), []);
+  });
+
+  it('does not flag join text in a string literal or a comment', () => {
+    assert.deepEqual(flagged("const a = 'join(ws.config.scratchDir, f)';\n// `${join(ws.config.scratchDir, f)}`\n/* `${join(ws.config.scratchDir, f)}` */"), []);
+  });
+
+  it('nativeScratchDirJoinsOf prefixes src/<name> for every given file and skips a clean file', () => {
+    assert.deepEqual(
+      nativeScratchDirJoinsOf([
+        { name: 'bad.ts', source: 'const a = 1;\nconst b = `${join(ws.config.scratchDir, f)}`;\nconst c = 2;' },
+        { name: 'ok.ts', source: 'const a = `${posix.join(ws.config.scratchDir, f)}`;' },
+      ]),
+      [message('bad.ts', 2)],
+    );
+  });
+
+  it('scratchDirTemplateJoins records native false for posix.join and native true for join, each at the line the call starts, and nothing for join(ws.root, ws.config.scratchDir)', () => {
+    const source = [
+      'const a = `${posix.join(ws.config.scratchDir, f)}`;',
+      'const b = `${join(ws.config.scratchDir, f)}`;',
+      'const c = `${join(ws.root, ws.config.scratchDir)}`;',
+    ].join('\n');
+    assert.deepEqual(scratchDirTemplateJoins('x.ts', source), [
+      { line: 1, native: false },
+      { line: 2, native: true },
+    ]);
+  });
+});
+
 describe('structure of src/', () => {
   it('has no comment that cites a ticket decision number', () => {
     assert.deepEqual(files.flatMap(file => decisionCitations(`src/${file.name}`, file.source)), []);
@@ -690,6 +1378,18 @@ describe('structure of src/', () => {
 
   it('has no object literal asserted with as T or <T>', () => {
     assert.deepEqual(objectLiteralAssertionsOf(files), []);
+  });
+
+  it('has no native join of config.scratchDir interpolated into a template literal, and still finds the posix.join substitutions of src/index.ts', () => {
+    assert.deepEqual(nativeScratchDirJoinsOf(files), []);
+    const index = files.find(file => file.name === 'index.ts')?.source ?? '';
+    const lineOf = (needle: string) => index.slice(0, index.indexOf(needle)).split('\n').length;
+    const issues = lineOf("posix.join(ws.config.scratchDir, feature, 'issues')");
+    const retro = lineOf("posix.join(ws.config.scratchDir, feature, 'retro.md')");
+    assert.deepEqual(scratchDirTemplateJoins('index.ts', index).filter(record => !record.native), [
+      { line: issues, native: false },
+      { line: retro, native: false },
+    ]);
   });
 });
 
@@ -723,6 +1423,97 @@ describe('submitWordingProblems', () => {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const tracked = contentsOfFiles(root, execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0'));
     assert.deepEqual(submitWordingProblems(tracked.get('AGENTS.md') ?? '', tracked), []);
+  });
+
+  it('reports a drifted src/submit.ts over the git-tracked files', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const tracked = contentsOfFiles(root, execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0'));
+    const agentsMd = tracked.get('AGENTS.md') ?? '';
+    const phrase = /"([^"]+)"/.exec(agentsMd.split('\n').find(line => line.startsWith('- `src/submit.ts`')) ?? '')?.[1];
+    assert.ok(phrase, 'AGENTS.md src/submit.ts bullet gives a double-quoted key phrase');
+    const submit = tracked.get('src/submit.ts') ?? '';
+    assert.ok(submit.includes(phrase), 'tracked src/submit.ts holds the key phrase');
+    const drifted = submit.split(phrase).join('');
+    assert.ok(!drifted.includes(phrase), 'removing every occurrence leaves no phrase');
+    const problems = submitWordingProblems(agentsMd, new Map(tracked).set('src/submit.ts', drifted));
+    assert.deepEqual(problems, [`src/submit.ts: listed in AGENTS.md but does not hold "${phrase}"`]);
+    assert.equal(tracked.get('src/submit.ts'), submit);
+  });
+});
+
+describe('exitSuffixProblems', () => {
+  const SUFFIX = '; echo "exit $?"';
+  const notFound = ['agents/factory-implementer.md: Running checks section not found'];
+  const notHeld = ['agents/factory-implementer.md: Running checks section does not hold `; echo "exit $?"`'];
+
+  it('returns nothing when the Running checks section holds the suffix', () => {
+    const text = ['## Fix mode', 'x', '## Running checks', `Append \`${SUFFIX}\` to a command.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('refuses a Running checks section without the suffix even when earlier and later sections hold it', () => {
+    const text = ['## Fix mode', `Use \`${SUFFIX}\`.`, '## Running checks', 'Run the checks.', '## Final report', `The \`${SUFFIX}\` suffix.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('reports the section as not found when no line equals the heading', () => {
+    const text = ['### Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notFound);
+  });
+
+  it('accepts a Running checks section that is the last section and holds the suffix', () => {
+    const text = ['## Fix mode', 'x', '## Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('ends the section at the next `## ` line, so a suffix only after it is refused', () => {
+    const text = ['## Running checks', 'Run the checks.', '## Final report', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('does not pin the wording of the Running checks paragraph: other prose around the suffix passes', () => {
+    const text = ['## Running checks', `Reworded: finish with \`${SUFFIX}\`, then read the number.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('does not check the Final report section: a text whose only suffix is in Running checks passes', () => {
+    const text = ['## Running checks', `Append \`${SUFFIX}\`.`, '## Final report', 'No mention of the suffix here.'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('requires the exact heading: a longer `## Running checks extra` heading is not the section', () => {
+    const text = ['## Running checks extra', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notFound);
+  });
+
+  it('uses the first `## Running checks` heading: a suffix only under a duplicate later heading is not held', () => {
+    const text = ['## Running checks', 'Run the checks.', '## Final report', 'y', '## Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('ends the section only at a `## ` line: a `### ` sub-heading does not end it', () => {
+    const text = ['## Running checks', 'Intro.', '### Details', `Append \`${SUFFIX}\`.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('holds for the git-tracked agents/factory-implementer.md', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const tracked = contentsOfFiles(root, ['agents/factory-implementer.md']);
+    assert.deepEqual(exitSuffixProblems(tracked.get('agents/factory-implementer.md') ?? ''), []);
+  });
+
+  it('reports a real implementer file whose Running checks section lost the suffix', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const text = contentsOfFiles(root, ['agents/factory-implementer.md']).get('agents/factory-implementer.md') ?? '';
+    const lines = text.split('\n');
+    const start = lines.indexOf('## Running checks');
+    assert.notEqual(start, -1, 'the real file has a Running checks heading');
+    const next = lines.findIndex((line, index) => index > start && line.startsWith('## '));
+    const end = next === -1 ? lines.length : next;
+    const drifted = lines.map((line, index) => (index > start && index < end ? line.split(SUFFIX).join('') : line)).join('\n');
+    assert.ok(text.split('\n').slice(start + 1, end).join('\n').includes(SUFFIX), 'the real Running checks section holds the suffix');
+    assert.ok(drifted.includes(SUFFIX), 'the Final report section keeps the suffix');
+    assert.deepEqual(exitSuffixProblems(drifted), notHeld);
   });
 });
 
@@ -773,6 +1564,135 @@ describe('structure of the CODING_STANDARDS.md references', () => {
     const texts = tsSourceTexts(root);
     const text = '`srcNestedName` `testNestedName` `nestedSameName` `rootExcludedName`';
     assert.deepEqual(standardsReferenceProblems(text, new Set(), texts), ['CODING_STANDARDS.md:1: `rootExcludedName` is in no src/ or test/ .ts file']);
+  });
+});
+
+describe('standardsDeclarationProblems', () => {
+  const sources = (files: Record<string, string>) => new Map(Object.entries(files));
+  const message = (line: number, span: string, files: string) => `CODING_STANDARDS.md:${line}: \`${span}\` is declared in no src/ file its sentence names: ${files}`;
+
+  it('reports a name a tied file only imports and calls, with the whole message in one element', () => {
+    const map = sources({ 'src/ledger.ts': "import { findingLocation } from './finding-text.ts';\nfindingLocation();\n", 'src/finding-text.ts': 'export function findingLocation() {}\n' });
+    assert.deepEqual(standardsDeclarationProblems("A finding's location is `findingLocation`, all in `src/ledger.ts`.\n", map), [
+      'CODING_STANDARDS.md:1: `findingLocation` is declared in no src/ file its sentence names: `src/ledger.ts`',
+    ]);
+  });
+
+  const text = 'The `fooBar` is in `src/a.ts`.\n';
+  const declaring: [string, string][] = [
+    ['FunctionDeclaration', 'export function fooBar() {}'],
+    ['ClassDeclaration', 'class fooBar {}'],
+    ['InterfaceDeclaration', 'interface fooBar {}'],
+    ['TypeAliasDeclaration', 'type fooBar = string;'],
+    ['EnumDeclaration', 'enum fooBar { A }'],
+    ['VariableDeclaration', 'export const fooBar = 1;'],
+    ['VariableDeclaration in a function body', 'function run() { const fooBar = 1; return fooBar; }'],
+    ['MethodDeclaration', 'class C { fooBar() {} }'],
+    ['PropertyDeclaration', 'class C { fooBar = 1; }'],
+    ['PropertySignature', 'interface I { fooBar: string }'],
+    ['MethodSignature', 'interface I { fooBar(): void }'],
+    ['GetAccessorDeclaration', 'class C { get fooBar() { return 1; } }'],
+    ['SetAccessorDeclaration', 'class C { set fooBar(value: number) {} }'],
+    ['Parameter', 'function run(fooBar: number) {}'],
+    ['BindingElement', 'function run({ fooBar }: any) {}'],
+  ];
+  for (const [kind, source] of declaring) {
+    it(`accepts a name declared by a ${kind}`, () => {
+      assert.deepEqual(standardsDeclarationProblems(text, sources({ 'src/a.ts': source })), []);
+    });
+  }
+
+  const notDeclaring: [string, string][] = [
+    ['an ImportSpecifier', "import { fooBar } from './b.ts';"],
+    ['a default ImportClause', "import fooBar from './b.ts';"],
+    ['a NamespaceImport', "import * as fooBar from './b.ts';"],
+    ['an ExportSpecifier', 'export { fooBar };'],
+    ['an object-literal PropertyAssignment', 'export const holder = { fooBar: 1 };'],
+    ['a ShorthandPropertyAssignment', 'export const holder = { fooBar };'],
+    ['a plain reference', 'fooBar();'],
+  ];
+  for (const [kind, source] of notDeclaring) {
+    it(`reports a name that only ${kind} holds`, () => {
+      assert.deepEqual(standardsDeclarationProblems(text, sources({ 'src/a.ts': source })), [message(1, 'fooBar', '`src/a.ts`')]);
+    });
+  }
+
+  it('passes a name that any one of the files named in the sentence declares, and lists each file once in order', () => {
+    const map = sources({ 'src/a.ts': '', 'src/b.ts': 'export const fooBar = 1;' });
+    assert.deepEqual(standardsDeclarationProblems('`fooBar` is in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('`fooBar` and `barBaz` are in `src/a.ts`, `src/b.ts` and `src/a.ts` again.\n', map), [message(1, 'barBaz', '`src/a.ts`, `src/b.ts`')]);
+    const reversed = '`fooBar` and `barBaz` are in `src/b.ts`, `src/a.ts` and `src/b.ts` again.\n';
+    assert.deepEqual(standardsDeclarationProblems(reversed, map), [message(1, 'barBaz', '`src/b.ts`, `src/a.ts`')]);
+  });
+
+  it('reports each failing span and keeps the span as written, with its ()', () => {
+    assert.deepEqual(standardsDeclarationProblems('Call `fooBar()` and `barBaz` in `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(1, 'fooBar()', '`src/a.ts`'), message(1, 'barBaz', '`src/a.ts`')]);
+  });
+
+  it('ties a name only to files named in its own sentence', () => {
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is here. See `src/a.ts` for it.\n', sources({ 'src/a.ts': '' })), []);
+    assert.deepEqual(standardsDeclarationProblems('See `src/a.ts` for it! The `fooBar` is here? Yes.\n', sources({ 'src/a.ts': '' })), []);
+    assert.deepEqual(standardsDeclarationProblems('Is `fooBar` here? See `src/a.ts` for it.\n', sources({ 'src/a.ts': '' })), []);
+  });
+
+  it('does not end a sentence at a dot inside a span or before a non-whitespace character', () => {
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsDeclarationProblems('Its `.describe()` text on `fooBar` is in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` and `e.g. x` are in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` has version 1.2 and lives in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('joins the lines of a paragraph and reports the line that holds the span', () => {
+    assert.deepEqual(standardsDeclarationProblems('Intro line\n\nThis sentence starts here\nand names `fooBar` in `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(4, 'fooBar', '`src/a.ts`')]);
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is\nin `src/a.ts`', sources({ 'src/a.ts': '' })), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('skips fenced blocks and past-history paragraphs', () => {
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsDeclarationProblems('```\n`fooBar` in `src/a.ts`.\n```\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('Example (past history): `fooBar`\nin `src/a.ts`.\n', map), []);
+    assert.deepEqual(standardsDeclarationProblems('Next `fooBar` in `src/a.ts`.\n', map), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('ties no name to a directory, a non-.ts file, a file outside src/, a path absent from the map, or a span without an uppercase letter', () => {
+    const map = sources({ 'src/a.ts': '', 'src/': '', 'src/notes.md': '', 'test/a.ts': '' });
+    for (const file of ['src/', 'src/notes.md', 'test/a.ts', 'src/gone.ts']) {
+      assert.deepEqual(standardsDeclarationProblems(`The \`fooBar\` is in \`${file}\`.\n`, map), [], file);
+    }
+    assert.deepEqual(standardsDeclarationProblems('The `restack` is in `src/a.ts`.\n', map), []);
+  });
+
+  it('leaves a path absent from the map out of the file list', () => {
+    assert.deepEqual(standardsDeclarationProblems('The `fooBar` is in `src/gone.ts` and `src/a.ts`.\n', sources({ 'src/a.ts': '' })), [message(1, 'fooBar', '`src/a.ts`')]);
+  });
+
+  it('reports a span absent from every source independently of the reference check', () => {
+    const text = 'The `goneName` is in `src/a.ts`.\n';
+    const map = sources({ 'src/a.ts': '' });
+    assert.deepEqual(standardsReferenceProblems(text, new Set(['src/a.ts']), ['']), ['CODING_STANDARDS.md:1: `goneName` is in no src/ or test/ .ts file']);
+    assert.deepEqual(standardsDeclarationProblems(text, map), [message(1, 'goneName', '`src/a.ts`')]);
+  });
+});
+
+describe('trackedSrcSources', () => {
+  it('reads every git-tracked .ts file under src/ at any depth and nothing else', () => {
+    using temp = tempDir('tracked-src-');
+    initRepo(temp.root, { 'src/top.ts': 'top', 'src/sub/nested.ts': 'nested', 'src/notes.md': 'notes', 'test/a.ts': 'test' });
+    writeFileSync(join(temp.root, 'src/untracked.ts'), 'untracked');
+    assert.deepEqual(trackedSrcSources(temp.root), new Map([['src/sub/nested.ts', 'nested'], ['src/top.ts', 'top']]));
+  });
+
+  it('skips a tracked src/ file deleted from the working tree', () => {
+    using temp = tempDir('tracked-src-gone-');
+    initRepo(temp.root, { 'src/kept.ts': 'kept', 'src/sub/gone.ts': 'gone' });
+    rmSync(join(temp.root, 'src/sub/gone.ts'));
+    assert.deepEqual(trackedSrcSources(temp.root), new Map([['src/kept.ts', 'kept']]));
+    assert.match(execFileSync('git', ['ls-files'], { cwd: temp.root, encoding: 'utf8' }), /src\/sub\/gone\.ts/);
+  });
+
+  it('finds no camelCase name of the real CODING_STANDARDS.md that its sentence leaves undeclared', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    assert.deepEqual(standardsDeclarationProblems(readFileSync(join(root, 'CODING_STANDARDS.md'), 'utf8'), trackedSrcSources(root)), []);
   });
 });
 

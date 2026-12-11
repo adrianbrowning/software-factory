@@ -39,12 +39,12 @@ export function describeSink(sink: DeferredSink) {
 /** An item to defer, before its sink location is known. */
 export type DeferredDraft = Omit<DeferredItem, 'location'>;
 
-/** A draft naming the run, slice and review it comes from, the `category` of an observation on its own `Category:` line after the Review line, and the `commit` the review was made on when known, with `detail` as the rest of the body. */
+/** A draft naming the run, slice and review it comes from, the `category` of an observation on its own `Category:` line after the Review line, and the `commit` the review was made on when known (a given commit adds the as-of-that-commit note and the check-first line after the Reviewed commit line), with `detail` as the rest of the body. */
 export function draftOf(run: Run, slice: Slice, reviewId: string, item: Pick<DeferredItem, 'id' | 'key' | 'kind'> & { category?: string | undefined; commit?: string | undefined; detail: string; title: string }): DeferredDraft {
   const { category, commit, detail, ...rest } = item;
   return {
     ...rest,
-    body: redact(`Run: ${run.feature}\nSlice: ${slice.id} "${slice.title}"\nReview: ${reviewId}${category === undefined ? '' : `\nCategory: ${category}`}${commit === undefined ? '' : `\nReviewed commit: ${commit}\nIds, paths and line numbers below are as of the reviewed commit and may have moved since.`}\n\n${detail}`),
+    body: redact(`Run: ${run.feature}\nSlice: ${slice.id} "${slice.title}"\nReview: ${reviewId}${category === undefined ? '' : `\nCategory: ${category}`}${commit === undefined ? '' : `\nReviewed commit: ${commit}\nIds, paths and line numbers below are as of the reviewed commit and may have moved since.\nCheck this item against the current code first: later commits may have changed or fixed part of it.`}\n\n${detail}`),
     review: reviewId,
     slice: slice.id,
     title: `${run.feature}/${slice.id}: ${evidenceLine(item.title, 200)}`,
@@ -92,6 +92,16 @@ export async function deferItems(ws: Workspace, run: Run, drafts: DeferredDraft[
     }
   }
   return undefined;
+}
+
+/**
+ * The failure text a deferred sink failure shows: the stderr gh printed when it printed one (its cause, for example
+ * `HTTP 502`), else the error's message. The message of a failed `gh issue create` begins with the command line, which
+ * holds the item body, so cutting it would drop the cause. Redacted, on one line, at most 500 characters plus the ellipsis.
+ */
+export function sinkFailureText(failure: Error) {
+  const stderr = 'stderr' in failure && typeof failure.stderr === 'string' ? failure.stderr : '';
+  return evidenceLine(stderr.trim() === '' ? failure.message : stderr, 500);
 }
 
 /** The configured deferred sink. Throws without one. */

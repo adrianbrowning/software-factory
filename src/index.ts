@@ -6,6 +6,7 @@ import { recordReviewerEnd, recordReviewerStart, runningReviewers } from './revi
 import { bindRun } from './active-run.ts';
 import { auditChild, IMPLEMENTER, pinChild, resetAudit, resetPins, REVIEWER, SPAWN_ROLES } from './agents.ts';
 import { CONFIG_PATH, describeModels, loadConfig, requireAvailableModels, requireOrchestrator, type RoleModels, routeSpawn } from './config.ts';
+import { filedDriftSection } from './filed-drift.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
@@ -324,9 +325,16 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     const active = activeSlice(run);
     const activeRounds = active === undefined || active.roundLimit === rounds ? '' : ` (active slice ${active.id}: ${active.roundLimit})`;
     return reply(
-      `Run "${run.feature}" is ${run.status}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Spawned agents thinking: ${run.spawnThinking ?? 'not recorded'}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
+      `Run "${run.feature}" is ${run.status}. Mode: ${run.mode}. Checks: ${run.checks.join('; ')}. Models: ${describeModels(run.models)}. Spawned agents thinking: ${run.spawnThinking ?? 'not recorded'}. Slice budget: ${ws.config.sliceTokenBudget} tokens. Fix rounds per slice: ${rounds}${activeRounds}.${warned}${branchNote === '' ? '' : `\n${branchNote}`}\nNext: ${nextAction(run, running.map(entry => entry.domain))}${openText}`,
       { ...summary, openReview: open === undefined ? undefined : { ...open, runningReviewers: running } },
     );
+  }
+
+  /** The drift section of a run's source body, on its own line(s), or '' when the body files no location: against the pinned base commit when the run has one, else the configured base now. */
+  async function driftSection(ws: Workspace, run: Run) {
+    const base = run.baseSha === undefined ? { ref: await configuredBase(ws) } : { ref: run.baseRef, sha: run.baseSha };
+    const section = await filedDriftSection(ws.root, run.source.body, base);
+    return section === '' ? '' : `\n${section}`;
   }
 
   startTool({
@@ -339,14 +347,15 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
     schema: startSchema,
     run: async ({ feature, resume, source }, target, ctx) => {
       const started = await startOrResume({ feature, resume, source }, target, ctx);
+      const drift = resume === undefined && feature !== undefined ? await driftSection(target.ws, readRun(target.ws, feature)) : '';
       let gitWarning: string | undefined;
       try {
         gitWarning = checkGit();
       } catch {
         gitWarning = undefined;
       }
-      if (gitWarning === undefined) return started;
-      return reply(`${started.content[0]?.text ?? ''}\n${gitWarning}`, started.details);
+      if (gitWarning === undefined && drift === '') return started;
+      return reply(`${started.content[0]?.text ?? ''}${drift}${gitWarning === undefined ? '' : `\n${gitWarning}`}`, started.details);
     },
   });
 
@@ -720,7 +729,7 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         await startOrResume({ ...(target.base === undefined ? {} : { base: target.base }), feature, ...(target.maxRounds === undefined ? {} : { maxRounds: target.maxRounds }), mode: 'headless', source }, { entry: await cachedRoot(ctx.cwd), ws }, ctx);
         const started = readRun(ws, feature);
         const configured = await configuredBase(ws);
-        sendContinuation(`A headless software-factory run "${feature}" is started for: ${argument}\n${headlessStartMessage(started, configured)}${await baseCommitsSection(ws.root, started, configured)}\nRead skill://software-factory and continue it from its next action (${nextAction(started)}).`);
+        sendContinuation(`A headless software-factory run "${feature}" is started for: ${argument}\n${headlessStartMessage(started, configured)}${await baseCommitsSection(ws.root, started, configured)}${await driftSection(ws, started)}\nRead skill://software-factory and continue it from its next action (${nextAction(started)}).`);
         return;
       }
       sendContinuation(`Start a software-factory run for: ${args.trim()}\nRead skill://software-factory and follow it.`);

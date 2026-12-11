@@ -81,11 +81,14 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       // The production default: a test that does not time out a check on purpose gets no
       // load-sensitive timeout; a test that does sets its own checkTimeoutMs.
       checkTimeoutMs: parseConfig({}).checkTimeoutMs,
+      commentOnlyChecks: {},
       factoryRepo: 'acme/factory',
       headless: parseConfig({}).headless,
       headlessMaxRounds: 3,
       maxRounds: 1,
       models: {},
+      proseOnlyChecks: {},
+      proseOnlyDirs: [],
       rerunFiles: {},
       rerunFilesTries: 3,
       scratchDir: '.scratch',
@@ -148,6 +151,7 @@ export async function newRun(ws: Workspace, inputs: SliceInput[]) {
   await withRun(ws, 'demo', run => approvePlan(ws, run, planSlices(ws, run, inputs)));
 }
 
+/** `step(ws, mutate)` runs `mutate` on run 'demo' as `withRun(ws, 'demo', mutate)` does; test code mutating run 'demo' calls `step` instead of writing `withRun(ws, 'demo', ...)`. */
 export const step = <T>(ws: Workspace, mutate: Parameters<typeof withRun<T>>[2]) => withRun(ws, 'demo', mutate);
 
 /** The text of a review data file's `## <heading>` section, up to the next `## ` heading; '' when the section is absent. */
@@ -218,25 +222,26 @@ export async function green(ws: Workspace) {
 }
 
 /** The files `fakeGh` writes under its temp dir `root`, which both its gh script and its returned API use. */
-const fakeGhFiles = (root: string) => ({ log: join(root, 'calls.log'), args: join(root, 'args.log'), fail: join(root, 'fail'), garble: join(root, 'garble') });
+const fakeGhFiles = (root: string) => ({ log: join(root, 'calls.log'), args: join(root, 'args.log'), fail: join(root, 'fail'), garble: join(root, 'garble'), cause: join(root, 'cause') });
 
-/** A fake `gh` first on PATH that logs each call, prints an issue URL numbered by the call, and fails the call whose number is in `fail`. */
+/** A fake `gh` first on PATH that logs each call, prints an issue URL numbered by the call, and fails the call whose number is in `fail`, printing `HTTP 502` (or the text `failWith` set) on stderr. */
 export function fakeGh() {
   const dir = tempDir('factory-gh-', root => {
-    const { log, args, fail, garble } = fakeGhFiles(root);
+    const { log, args, fail, garble, cause } = fakeGhFiles(root);
     writeFileSync(
       join(root, 'gh'),
-      `#!/bin/sh\nif [ "$1 $2" != 'issue create' ]; then exit 0; fi\necho "$1 $2 $3 $4" >> '${log}'\necho "$@" >> '${args}'\nn=$(wc -l < '${log}' | tr -d ' ')\nif [ -f '${fail}' ] && [ "$n" = "$(cat '${fail}')" ]; then echo 'HTTP 502' >&2; exit 1; fi\nif [ -f '${garble}' ]; then echo 'created'; exit 0; fi\necho "https://github.com/o/r/issues/$n"\n`,
+      `#!/bin/sh\nif [ "$1 $2" != 'issue create' ]; then exit 0; fi\necho "$1 $2 $3 $4" >> '${log}'\necho "$@" >> '${args}'\nn=$(wc -l < '${log}' | tr -d ' ')\nif [ -f '${fail}' ] && [ "$n" = "$(cat '${fail}')" ]; then if [ -f '${cause}' ]; then cat '${cause}' >&2; else echo 'HTTP 502' >&2; fi; exit 1; fi\nif [ -f '${garble}' ]; then echo 'created'; exit 0; fi\necho "https://github.com/o/r/issues/$n"\n`,
     );
     chmodSync(join(root, 'gh'), 0o755);
   });
-  const { log, args, fail, garble } = fakeGhFiles(dir.root);
+  const { log, args, fail, garble, cause } = fakeGhFiles(dir.root);
   const path = process.env.PATH;
   process.env.PATH = `${dir.root}:${path}`;
   return {
     args: () => (existsSync(args) ? readFileSync(args, 'utf8') : ''),
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
     failOn: (n: number) => writeFileSync(fail, String(n)),
+    failWith: (stderr: string) => writeFileSync(cause, stderr),
     healed: () => writeFileSync(fail, '0'),
     garbled: () => writeFileSync(garble, ''),
     ungarbled: () => rmSync(garble),
@@ -525,4 +530,87 @@ export function legacyCarried(slice: Slice) {
 export function quietHost(): Disposable {
   const load = mock.method(os, 'loadavg', () => [0, 0, 0]);
   return { [Symbol.dispose]: () => load.mock.restore() };
+}
+
+/** One check timeout that `holdTimeouts` holds back: the command was spawned, and its timeout fires only when `fire` is called. */
+export interface HeldTimeout {
+  fire: () => void;
+}
+
+export interface TimeoutHolder extends Disposable {
+  armed: (limitMs?: number) => Promise<HeldTimeout>;
+}
+
+/**
+ * Holds every setTimeout armed with delay `ms` (the `checkTimeoutMs` a test gives its checks) until the test fires it, so a
+ * check times out only after the test has seen the command's work, and a check the test never fires cannot time out, whatever
+ * the host load. `armed()` resolves with the next held timeout in arming order: `runShell` arms its timeout right after it
+ * spawns the command, so an `armed()` that resolved means the command is running. `armed(limitMs)` rejects with 'Gave up waiting
+ * for a check timeout to be armed' after `limitMs` of real time (default 120_000, as `waitUntil`), so a run that never starts
+ * its check fails the test instead of hanging it; the limit timer is a real one that is never held, whatever `ms` is. Other
+ * setTimeout delays run as usual.
+ * setTimeout is replaced process-wide: use it only in a test that runs alone (not in a concurrent suite), and dispose it.
+ */
+export function holdTimeouts(ms: number): TimeoutHolder {
+  const realSetTimeout = globalThis.setTimeout;
+  const arrived: HeldTimeout[] = [];
+  const waiting: Array<(held: HeldTimeout) => void> = [];
+  const held = mock.method(globalThis, 'setTimeout', ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== ms) return realSetTimeout(callback, delay, ...args);
+    // A real timer that never fires on its own, so the caller's clearTimeout works on the handle it gets.
+    const handle = realSetTimeout(() => {}, 2_147_483_647);
+    handle.unref();
+    const timeout = { fire: () => callback(...args) };
+    const waiter = waiting.shift();
+    if (waiter === undefined) arrived.push(timeout);
+    else waiter(timeout);
+    return handle;
+  }) as typeof setTimeout);
+  return {
+    armed: (limitMs = 120_000) => {
+      const timeout = arrived.shift();
+      if (timeout !== undefined) return Promise.resolve(timeout);
+      return new Promise<HeldTimeout>((resolve, reject) => {
+        // Never the held delay, so the mock cannot catch its own limit timer.
+        const limit = realSetTimeout(() => {
+          waiting.splice(waiting.indexOf(arrive), 1);
+          reject(new Error('Gave up waiting for a check timeout to be armed'));
+        }, limitMs === ms ? limitMs + 1 : limitMs);
+        const arrive = (held: HeldTimeout) => {
+          clearTimeout(limit);
+          resolve(held);
+        };
+        waiting.push(arrive);
+      });
+    },
+    [Symbol.dispose]: () => held.mock.restore(),
+  };
+}
+
+/** Resolves once `ready()` is true, checking after each turn of the event loop; fails after `limitMs` of real time. */
+export async function waitUntil(ready: () => boolean, what: string, limitMs = 120_000) {
+  const start = performance.now();
+  while (!ready()) {
+    if (performance.now() - start > limitMs) throw new Error(`Gave up waiting for ${what}`);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
+/**
+ * Waits for the next held timeout (the check command is running), then for `ready()` (the command's work is on disk), then
+ * fires the timeout. When the wait fails it still fires the timeout and waits for `run` to settle, so the command is killed
+ * and reaped instead of outliving the test, and rethrows the wait's error.
+ */
+export async function fireWhenReady(timeouts: TimeoutHolder, run: Promise<unknown>, ready: () => boolean, what: string) {
+  // Marks `run` handled at once, so a run that rejects before its timeout is armed cannot surface as an unhandled rejection; the caller still awaits `run` itself.
+  run.catch(() => {});
+  const timeout = await timeouts.armed();
+  try {
+    await waitUntil(ready, what);
+  } catch (error) {
+    timeout.fire();
+    await run.catch(() => {});
+    throw error;
+  }
+  timeout.fire();
 }

@@ -10,6 +10,8 @@ const CHECK_LIKE_SCRIPT = /^(build|check|e2e|format|lint|test|type-?check|types|
 const MUTATING_SCRIPT = /watch|fix|write/;
 const INSTALL_COMMAND = /^(npm|pnpm|yarn|bun)\s+(ci|i|install)\b/;
 
+/** A `proseOnlyDirs` entry: `/`-separated segments with no empty segment and no backslash. */
+const PROSE_DIR = /^[^/\\]+(?:\/[^/\\]+)*$/;
 const text = z.string().min(1);
 const positiveInt = z.number().int().positive();
 
@@ -211,6 +213,48 @@ const configSchema = z
       .superRefine((templates, ctx) => {
         for (const [key, template] of Object.entries(templates)) {
           if (!template.includes('{files}')) ctx.addIssue({ code: 'custom', message: `testOnlyFiles "${key}" must contain {files}`, path: [key] });
+        }
+      })
+      .default({}),
+    /**
+     * Per check command, a command that runs instead of the whole check command on a prose-only slice (every changed path is a
+     * `.md` file directly in the repository root, or a lowercase `.md` file at any depth under a `proseOnlyDirs` directory;
+     * the comparison is case-sensitive).
+     */
+    proseOnlyChecks: z
+      .record(z.string(), z.string())
+      .superRefine((commands, ctx) => {
+        for (const [key, command] of Object.entries(commands)) {
+          if (command.trim() === '') ctx.addIssue({ code: 'custom', message: `proseOnlyChecks "${key}" must not be blank`, path: [key] });
+        }
+      })
+      .default({}),
+    /**
+     * Repository-relative directories whose Markdown also counts as prose for a prose-only slice: a lowercase `.md` file at any
+     * depth under a listed directory, next to the root-level `.md` files (case-sensitive). Default none, so no subdirectory counts.
+     * List only directories whose Markdown no test reads beyond what the `proseOnlyChecks` commands run (not `skills/` or
+     * `agents/` in this repository). An entry has no leading or trailing `/`, no `\`, no empty, `.` or `..` segment and does not start with `-`.
+     */
+    proseOnlyDirs: z
+      .array(z.string())
+      .superRefine((dirs, ctx) => {
+        dirs.forEach((dir, index) => {
+          if (!PROSE_DIR.test(dir) || dir.startsWith('-') || dir.split('/').some(segment => segment === '.' || segment === '..')) {
+            ctx.addIssue({ code: 'custom', message: `proseOnlyDirs entry "${dir}" must be a relative directory path with no empty, "." or ".." segment`, path: [index] });
+          }
+        });
+      })
+      .default([]),
+    /**
+     * Per check command, a command that runs as given instead of the whole check command on a comment-only slice: every changed
+     * file is modified in place and has a .ts, .mts or .cts name, and its code is the same on both sides apart from comments
+     * (the comment-only condition of the review diff rule). A test-only slice runs its `testOnlyFiles` template instead.
+     */
+    commentOnlyChecks: z
+      .record(z.string(), z.string())
+      .superRefine((commands, ctx) => {
+        for (const [key, command] of Object.entries(commands)) {
+          if (command.trim() === '') ctx.addIssue({ code: 'custom', message: `commentOnlyChecks "${key}" must not be blank`, path: [key] });
         }
       })
       .default({}),

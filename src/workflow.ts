@@ -248,7 +248,7 @@ export function renderTicket(run: Run, slice: Slice, budget: number) {
   const pinning =
     slice.noTestReason === undefined
       ? ''
-      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false. Exception: when this slice's commits change only test files (for example a slice that strengthens a test's assertion), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. Name each test file the acceptance criteria name by its path in the test field of a behavior (one test field may list several paths, for example 'test/a.test.ts, test/b.test.ts'): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report.`;
+      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false. Exception: when this slice's commits change only test files (for example a slice that strengthens a test's assertion), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. Name each test file the acceptance criteria name by its path in the test field of a behavior (one test field may list several paths, for example 'test/a.test.ts, test/b.test.ts'): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report.`;
   const seams =
     slice.seams.length > 0
       ? `${slice.seams.map(seam => `- ${seam}`).join('\n')}\n\nEach seam is the public interface the tests go through. A file named in a seam is a location hint: where that interface lived at plan time. When this slice moves the interface, test it at its new place and keep no re-export only to match the seam.${pinning}`
@@ -872,6 +872,8 @@ function submittedAfterStackReady(run: Run) {
 const reportNote = (slice: Slice) => `${reportFile(slice)} in the run directory`;
 const afterImplementer = (slice: Slice) =>
   `, then read its report file (${reportNote(slice)}) and handle any stop report in its Open list, then call factory_checks.`;
+const afterBuildImplementer = (slice: Slice) =>
+  `, then read its report file (${reportNote(slice)}) and handle any stop report or shared-helper question in its Open list (skill://software-factory section 4 step 2), then call factory_checks.`;
 
 /**
  * The one thing the orchestrator should do next, in words a model can act on. `running` names the domains of an open
@@ -901,7 +903,7 @@ export function nextAction(run: Run, running: readonly string[] = []): string {
   const where = `slice ${slice.id} "${slice.title}"`;
   switch (slice.phase) {
     case 'implement':
-      return `Spawn factory-implementer for ${where}${afterImplementer(slice)}`;
+      return `Spawn factory-implementer for ${where}${afterBuildImplementer(slice)}`;
     case 'fix':
       return `Spawn factory-implementer in fix mode with ${slice.fixPath ?? 'the fix file'} for ${where}${afterImplementer(slice)}`;
     case 'checks':

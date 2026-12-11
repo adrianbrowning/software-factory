@@ -154,7 +154,13 @@ const oneBehavior = [{ behavior: 'does it', seenRed: true, red: 'failed', test: 
 const emptyRepo = () => tempRepo('factory-index-', { 'README.md': 'base\n' });
 
 describe('implementer sessions', () => {
-  /** Starts a run on slice 01 of the empty repo at `root`, with the main and factory-implementer callers. */
+  /**
+   * Starts a run on slice 01 of the empty repo at `root`, with the main and factory-implementer callers.
+   *
+   * Slice 01's `parentBranch` is the full base commit sha that `factory_plan` pinned for baseRef 'main', not the
+   * branch name 'main', so a refusal message that names the slice's parent prints that sha. A test gets it with
+   * `String(git(root, 'rev-parse', 'HEAD')).trim()` after `startedRun` returns and before the test makes its own commits.
+   */
   const startedRun = async (root: string, checks = 'true', sliceExtra: Record<string, unknown> = {}) => {
     const handlers = new Map<string, Handler>();
     const tools = load({ handlers });
@@ -450,6 +456,231 @@ describe('implementer sessions', () => {
       });
     });
 
+    describe('the commit order of a seamed slice with a noTestReason', () => {
+      const unseen = { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [] as string[], open: [] as string[] };
+      const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
+        try {
+          await call('factory_implementer_report', args, who as never);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return 'stored';
+      };
+      const head = (root: string) => String(git(root, 'rev-parse', 'HEAD')).trim();
+      const short = (root: string) => String(git(root, 'log', '-1', '--format=%h %s')).trim();
+      const refusal = (tests: string[], production: string) =>
+        `Nothing stored. Slice 01 has test seams (cli) and a noTestReason, so its new pinning tests are committed before the production change, but these test-only commits come after the production commit ${production}:\n${tests.join('\n')}\nReorder these commits, which no stored report lists, so each test-only commit comes before the first production commit and its tests are seen green on the old code, or fold a test-only commit whose tests need the refactored code into the commit that changes that code, then submit again.`;
+      const start = (root: string, extra: Record<string, unknown> = {}) => startedRun(root, 'true', { noTestReason: 'behavior stays the same', ...extra });
+
+      it('refuses a test-only commit after a production commit with the exact text, writes no report file, and stores after the reorder remedy it names', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        const parent = head(repo.root);
+        commitFile(repo.root, 'src/a.ts', 'move a');
+        const production = short(repo.root);
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        const pinA = short(repo.root);
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        const pinB = short(repo.root);
+        assert.equal(await message(call, unseen, implementer), refusal([pinA, pinB], production));
+        assert.equal(existsSync(file(repo.root)), false);
+        // Reorder remedy: the test-only commits go before the production commit.
+        git(repo.root, 'reset', '-q', '--hard', parent);
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        commitFile(repo.root, 'src/a.ts', 'move a');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('stores after the fold remedy: the tests and the production change in one commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        const parent = head(repo.root);
+        commitFile(repo.root, 'src/a.ts', 'move a');
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        assert.match(await message(call, unseen, implementer), /^Nothing stored\. /);
+        git(repo.root, 'reset', '-q', '--soft', parent);
+        git(repo.root, 'commit', '-qm', 'move a and pin a');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('names only the test-only commits after the first production commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        commitFile(repo.root, 'src/a.ts', 'move a');
+        const production = short(repo.root);
+        commitFile(repo.root, 'src/b.ts', 'move b');
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        const late = short(repo.root);
+        assert.equal(await message(call, unseen, implementer), refusal([late], production));
+      });
+
+      it('stores a test-only commit followed by a production commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'test/a.test.ts');
+        commitFile(repo.root, 'src/a.ts');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('stores only production commits', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'src/a.ts');
+        commitFile(repo.root, 'src/b.ts');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('stores one mixed commit that changes a test file and a non-test file', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        mkdirSync(join(repo.root, 'test'), { recursive: true });
+        writeFileSync(join(repo.root, 'test/a.test.ts'), 'x\n');
+        writeFileSync(join(repo.root, 'src.ts'), 'x\n');
+        git(repo.root, 'add', '.');
+        git(repo.root, 'commit', '-qm', 'mixed');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('stores a mixed commit followed by a production commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        mkdirSync(join(repo.root, 'test'), { recursive: true });
+        writeFileSync(join(repo.root, 'test/a.test.ts'), 'x\n');
+        writeFileSync(join(repo.root, 'src.ts'), 'x\n');
+        git(repo.root, 'add', '.');
+        git(repo.root, 'commit', '-qm', 'mixed');
+        commitFile(repo.root, 'src/b.ts');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+      });
+
+      it('refuses a mixed commit followed by a test-only commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        mkdirSync(join(repo.root, 'test'), { recursive: true });
+        writeFileSync(join(repo.root, 'test/a.test.ts'), 'x\n');
+        writeFileSync(join(repo.root, 'src.ts'), 'x\n');
+        git(repo.root, 'add', '.');
+        git(repo.root, 'commit', '-qm', 'mixed');
+        const production = short(repo.root);
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        assert.equal(await message(call, unseen, implementer), refusal([short(repo.root)], production));
+        assert.equal(existsSync(file(repo.root)), false);
+      });
+
+      it('lets a commit that changes no path sit between the commits without changing the outcome', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'src/a.ts', 'move a');
+        const production = short(repo.root);
+        git(repo.root, 'commit', '-q', '--allow-empty', '-m', 'empty');
+        assert.match(await call('factory_implementer_report', unseen, implementer), /Stored the report/);
+        git(repo.root, 'commit', '-q', '--allow-empty', '-m', 'empty again');
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        const pin = short(repo.root);
+        rmSync(file(repo.root));
+        assert.equal(await message(call, unseen, implementer), refusal([pin], production));
+      });
+
+      it('classifies a merge commit by its changes against its first parent', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        const branch = String(git(repo.root, 'rev-parse', '--abbrev-ref', 'HEAD')).trim();
+        git(repo.root, 'switch', '-qc', 'side');
+        commitFile(repo.root, 'test/a.test.ts', 'pin a');
+        git(repo.root, 'switch', '-q', branch);
+        commitFile(repo.root, 'test/c.test.ts', 'pin c');
+        git(repo.root, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+        writeFileSync(join(repo.root, 'src.ts'), 'x\n');
+        git(repo.root, 'add', '.');
+        git(repo.root, 'commit', '-qm', 'merge side');
+        const production = short(repo.root);
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        assert.equal(await message(call, unseen, implementer), refusal([short(repo.root)], production));
+      });
+
+      it('stores a test-only commit that follows an empty commit and no production commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        git(repo.root, 'commit', '-q', '--allow-empty', '-m', 'empty');
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [...unseen.behaviors, behavior] }, implementer), /Stored the report/);
+      });
+
+      it('does not refuse a resubmission: the second call is stored, replaces the first, and the reply adds no note', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'test/a.test.ts');
+        commitFile(repo.root, 'src/a.ts');
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [{ behavior: 'b1', seenRed: false, test: 't' }] }, implementer), /Stored the report/);
+        commitFile(repo.root, 'test/b.test.ts', 'pin b');
+        const reply = await call('factory_implementer_report', { ...unseen, behaviors: [{ behavior: 'b2', seenRed: false, test: 't' }] }, implementer);
+        assert.match(reply, /Replaced the stored report/);
+        assert.doesNotMatch(reply, /order|reorder|production/i);
+        const stored = readFileSync(file(repo.root), 'utf8');
+        assert.match(stored, /→ b2 /);
+        assert.doesNotMatch(stored, /→ b1 /);
+      });
+
+      it('does not refuse a fix-mode report', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'src/a.ts');
+        const sha = head(repo.root);
+        commitFile(repo.root, 'test/a.test.ts');
+        await withRun({ config: loadConfig(repo.root), root: repo.root }, 'demo', run => { run.slices[0]!.fixFromSha = sha; });
+        assert.match(await call('factory_implementer_report', { ...unseen, fixItems: ['bug-f1: not a defect: x'] }, implementer), /Stored the report/);
+      });
+
+      it('does not refuse a slice with seams and no noTestReason whose test commit follows its production commit', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await startedRun(repo.root);
+        commitFile(repo.root, 'src/a.ts');
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', { behaviors: [behavior], checks: [], commits: [], open: [] }, implementer), /Stored the report/);
+      });
+
+      it('does not refuse a report whose Open names NEEDS SEAM', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'src/a.ts');
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.match(await call('factory_implementer_report', { ...unseen, open: ['NEEDS SEAM: x'] }, implementer), /Stored the report/);
+      });
+
+      it('leaves a slice whose commits all change only test files to the seen-red rule', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'test/a.test.ts');
+        commitFile(repo.root, 'test/b.test.ts');
+        assert.match(await message(call, unseen, implementer), /no behavior was seen red/);
+        assert.match(await call('factory_implementer_report', { ...unseen, behaviors: [behavior] }, implementer), /Stored the report/);
+      });
+
+      it('gives the no-behavior refusal, not the order one, when both conditions hold', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root);
+        commitFile(repo.root, 'src/a.ts');
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(
+          await message(call, { ...unseen, behaviors: [] }, implementer),
+          'Nothing stored. Slice 01 has test seams (cli) but the report lists no behavior. List the test that pins the code (an existing one is fine) in behaviors with seenRed false, or report NEEDS SEAM in Open.',
+        );
+      });
+
+      it('gives the named-test-files refusal, not the order one, when both conditions hold', async () => {
+        using repo = emptyRepo();
+        const { call, implementer } = await start(repo.root, { acceptance: ['pins test/a.test.ts'] });
+        commitFile(repo.root, 'src/a.ts');
+        commitFile(repo.root, 'test/a.test.ts');
+        assert.equal(
+          await message(call, unseen, implementer),
+          'Nothing stored. Slice 01 has test seams (cli) but its acceptance criteria name test files that no behavior names in its test field:\ntest/a.test.ts\nRun each one and list it in behaviors with its path in test (seenRed false for an existing test that pins the code), or report NEEDS SEAM in Open.',
+        );
+      });
+    });
+
     it('stores an all-unseen-red report for a slice with a noTestReason whose commits change a test file and a non-test file', async () => {
       using repo = emptyRepo();
       const { call, implementer } = await startedRun(repo.root, 'true', { noTestReason: 'docs only' });
@@ -677,7 +908,8 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const { next } = await startedRun(repo.root);
     assert.match(next, /Implementer report file: \S+\/\.scratch\/demo\/reports\/01\.md/);
-    assert.match(next, /Spawn factory-implementer for slice 01.*read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+    assert.match(next, /Spawn factory-implementer for slice 01/);
+    assert.ok(next.includes(', then read its report file (reports/01.md in the run directory) and handle any stop report or shared-helper question in its Open list (skill://software-factory section 4 step 2), then call factory_checks.'), next);
   });
 
   it('tells the implementer in the ticket that a seam file is a location hint, only for a slice with seams', async () => {
@@ -696,18 +928,18 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'behavior stays the same' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
+    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
     using plain = emptyRepo();
     const normal = await startedRun(plain.root);
     const normalTicket = readFileSync(/Ticket: ([^\\]+)/.exec(normal.next)?.[1] ?? '', 'utf8');
-    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red|change only test files/);
+    assert.doesNotMatch(normalTicket, /seenRed false|No test needs to go red|change only test files|no new commit|before the commit that changes the production code/);
   });
 
   it('renders one period after a noTestReason that already ends with a period', async () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'Behavior stays the same.' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
+    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
   });
 
   it('says in the factory_next reply that factory_checks runs the full checks and the implementer runs only what it touched', async () => {
@@ -1043,7 +1275,7 @@ describe('first-run checks dialog', () => {
   it('asks again after an empty submission and starts the run with the typed checks', async () => {
     using repo = emptyRepo();
     const reply = JSON.stringify(await start(repo.root, ['', 'make test']));
-    assert.match(reply, /Run \\"demo\\" is intake\. Checks: make test\./);
+    assert.match(reply, /Run \\"demo\\" is intake\. Mode: interactive\. Checks: make test\./);
   });
 
   it('rejects when the user cancels the dialog', async () => {
@@ -1114,11 +1346,22 @@ describe('factory_decide', () => {
     assert.equal(run.events.at(-1)?.detail, 'Plain decision.; Second builds the export. (built by slice 02 (Second))');
     const ticket = (index: number) => readFileSync(ticketPath(ws, 'demo', run.slices[index] ?? assert.fail('no slice')), 'utf8');
     assert.match(ticket(0), new RegExp(`\\n1\\. Plain decision\\.\\n2\\. Second builds the export\\. ${BUILT_BY_SECOND.replace(/[.()]/g, '\\$&')}\\n`));
-    assert.match(ticket(1), /\n1\. Plain decision\.\n2\. Second builds the export\.\n/);
+    assert.match(ticket(1), /\n1\. Plain decision\.\n2\. Second builds the export\. Built by this slice\.\n/);
 
     await withRun(ws, 'demo', run => runChecks(ws, run));
+    const opened = await withRun(ws, 'demo', run => startReview(ws, run));
+    const first = readFileSync(opened.dataFile, 'utf8');
+    await review(ws, opened.reviewId, []);
+    await withRun(ws, 'demo', run => recordReview(ws, run));
+    assert.ok(first.includes(`\n2. Second builds the export. ${BUILT_BY_SECOND}\n`));
+    assert.ok(!first.includes('Built by this slice.'));
+
+    await withRun(ws, 'demo', run => completeSlice(ws, run));
+    await withRun(ws, 'demo', run => nextSlice(ws, run));
+    commit(ws, 'two');
+    await withRun(ws, 'demo', run => runChecks(ws, run));
     const { dataFile } = await withRun(ws, 'demo', run => startReview(ws, run));
-    assert.ok(readFileSync(dataFile, 'utf8').includes(`2. Second builds the export. ${BUILT_BY_SECOND}\n`));
+    assert.ok(readFileSync(dataFile, 'utf8').includes('\n2. Second builds the export. Built by this slice.\n'));
   });
 
   it('lists a decision recorded for a slice as an acceptance line in its ticket and in the review data ticket copy', async () => {
@@ -1393,7 +1636,7 @@ describe('used-up fix budget', () => {
       const result = await resumeWith('none', true, true, { phase: 'fix' });
       assert.equal(result.phase, 'fix');
       assert.match(result.text, /fix mode/);
-      assert.match(result.text, /read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+      assert.match(result.text, /read its report file \(reports\/01\.md in the run directory\) and handle any stop report in its Open list, then call factory_checks\./);
     });
   });
 
@@ -1606,7 +1849,7 @@ describe('used-up fix budget', () => {
     const { call, ws } = await budgetRun(repo.root, ['Feature']);
     await withRun(ws, 'demo', current => { current.slices[0]!.phase = 'fix'; });
     const text = (await call('factory_next', {})).content[0]?.text ?? '';
-    assert.match(text, /Spawn factory-implementer in fix mode.*read its report file \(reports\/01\.md.*handle any stop report in its Open list, then call factory_checks/);
+    assert.match(text, /Spawn factory-implementer in fix mode.*, then read its report file \(reports\/01\.md in the run directory\) and handle any stop report in its Open list, then call factory_checks\./);
   });
 
   it('resumes a paused run that is not stalled when factory_start is called as factory_status says', async () => {

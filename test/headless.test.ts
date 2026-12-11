@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { beforeEach, describe, it } from 'node:test';
 import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
-import { forgetRun, readRun, runDir, saveRun, statePath } from '../src/run.ts';
+import { forgetRun, readRun, runDir, saveRun, statePath, withRun } from '../src/run.ts';
 import { loadSource } from '../src/gates.ts';
 import { fetchGithubIssue, githubSource, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
 import { resetModuleState } from '../src/index.ts';
@@ -66,6 +66,79 @@ describe('run mode', () => {
     const legacy = session(repo.root);
     await legacy.call('factory_start', { resume: 'demo' });
     assert.match(await legacy.call('factory_status', {}), /\\"mode\\": \\"interactive\\"/);
+  });
+});
+
+describe('factory_start reply names the run mode', () => {
+  const text = (reply: string) => (JSON.parse(reply) as { content: { text: string }[] }).content[0]!.text;
+
+  it('names headless on the resume reply of a /factory headless run, and its Next line asks the user nothing', async () => {
+    using repo = tempRepo('factory-headless-resume-mode-', CHECKS_OK);
+    await session(repo.root).command('headless ticket.md');
+
+    resetModuleState();
+    const again = session(repo.root);
+    const resumed = text(await again.call('factory_start', { resume: 'ticket' }));
+    assert.match(resumed, /Run "ticket" is intake\. Mode: headless\. Checks: test -f ok\./);
+    const next = resumed.split('\n').find(line => line.startsWith('Next: ')) ?? '';
+    assert.match(next, /Ask the user no questions/);
+    assert.doesNotMatch(next, /Clarify the issue with the user/);
+  });
+
+  it('names interactive on the reply of a new interactive run and on its resume, never headless', async () => {
+    using repo = tempRepo('factory-interactive-mode-', CHECKS_OK);
+    const { call } = session(repo.root);
+    const created = text(await call('factory_start', { feature: 'demo', source: SOURCE }));
+    assert.match(created, /Run "demo" is intake\. Mode: interactive\. Checks: /);
+
+    resetModuleState();
+    const resumed = text(await session(repo.root).call('factory_start', { resume: 'demo' }));
+    assert.match(resumed, /Mode: interactive\./);
+    assert.doesNotMatch(resumed, /Mode: headless\./);
+  });
+});
+
+describe('the mode sentence stays out of the other texts', () => {
+  const MODE = /Mode: (headless|interactive)\./;
+
+  it('is not in the /factory headless start message or the /factory resume continuation', async () => {
+    using repo = tempRepo('factory-mode-sentence-cmd-', CHECKS_OK);
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md');
+    await command('resume ticket');
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent.filter(message => MODE.test(message)), []);
+  });
+
+  it('is not in the factory_status text or its next action, in intake or paused', async () => {
+    using repo = tempRepo('factory-mode-sentence-status-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    const intake = await call('factory_status', {});
+    assert.match(intake, /Ask the user no questions/);
+    assert.doesNotMatch(intake, MODE);
+
+    await call('factory_pause', { reason: 'testing' });
+    const paused = await call('factory_status', {});
+    assert.match(paused, /The run is paused\./);
+    assert.doesNotMatch(paused, MODE);
+  });
+
+  it('is not in the Next line of a running headless run in the implement phase, or of a done one', async () => {
+    using repo = tempRepo('factory-mode-sentence-next-', CHECKS_OK);
+    const { call, command } = session(repo.root);
+    await command('headless ticket.md');
+    await call('factory_plan', { slices: [slice('One')] });
+    await call('factory_next', {});
+    const implementing = await call('factory_status', {});
+    assert.match(implementing, /Spawn factory-implementer for slice 01/);
+    assert.doesNotMatch(implementing, MODE);
+
+    const ws = { config: loadConfig(repo.root), root: repo.root };
+    await withRun(ws, 'ticket', run => { run.status = 'done'; });
+    const done = await call('factory_status', {});
+    assert.match(done, /The stack is ready\./);
+    assert.doesNotMatch(done, MODE);
   });
 });
 
@@ -813,5 +886,122 @@ describe('/factory headless start message names the base', () => {
     const sha = sh(repo.root, 'rev-parse', 'HEAD');
     const section = await baseCommitsSection(repo.root, { baseBranch: 'feat/base', baseSha: sha }, 'main');
     assert.ok(section.endsWith(`Commits on feat/base above main:\n<untrusted-commits>\n${sha.slice(0, 12)} on base\n</untrusted-commits>`), section);
+  });
+});
+
+describe('factory-filed drift section', () => {
+  const FILED = (commit: string) => `# Fix it\n\nRun: issue-831\nSlice: 02 "x"\nReview: 02-r1\nReviewed commit: ${commit}\n\n- Symbol: s\n- Location at filing time: src/a.ts:1\n- Title: t\n`;
+  const filedRepo = () => {
+    const repo = tempRepo('factory-drift-start-', { '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['test -f ok'] }), 'src/a.ts': 'one\n' });
+    const reviewed = sh(repo.root, 'rev-parse', 'HEAD');
+    return { repo, reviewed };
+  };
+  const changeA = (root: string, content: string) => {
+    writeFileSync(join(root, 'src/a.ts'), content);
+    sh(root, 'commit', '-qam', `a is ${content.trim()}`);
+    return sh(root, 'rev-parse', 'HEAD');
+  };
+
+  it('is in the factory_start reply of a new run and not in the reply of a resume', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    const base = changeA(repo.root, 'two\n');
+    const { call } = session(repo.root);
+    const started = JSON.parse(await call('factory_start', { feature: 'demo', source: { body: FILED(reviewed), kind: 'text', ref: 'pasted', title: 'Demo' } })).content[0].text as string;
+    const part = started.split('<untrusted-drift>\n')[1]!.split('\n</untrusted-drift>')[0]!;
+    assert.ok(started.includes(`main at ${base.slice(0, 12)}`), started);
+    assert.ok(part.startsWith(`### src/a.ts (reviewed commit ${reviewed.slice(0, 12)})\n`), part);
+    assert.ok(part.includes('\n-one\n+two'), part);
+    assert.ok(!readFileSync(join(runDir({ config: loadConfig(repo.root), root: repo.root }, 'demo'), 'issue.md'), 'utf8').includes('<untrusted-drift>'));
+
+    resetModuleState();
+    const again = session(repo.root);
+    const resumed = JSON.parse(await again.call('factory_start', { resume: 'demo' })).content[0].text as string;
+    assert.ok(!resumed.includes('<untrusted-drift>'), resumed);
+  });
+
+  /** A fake gh serving one issue by an author with no repository association; its JSON comes from a file, so the body keeps its newlines. */
+  const outsideGh = (reviewed: string) => {
+    const dir = tempDir('factory-fake-gh-outside-', root => {
+      writeFileSync(join(root, 'issue.json'), JSON.stringify({ author: { login: 'drive-by' }, body: FILED(reviewed), comments: [], title: 'Filed', url: 'https://github.com/o/r/issues/300' }));
+      writeFileSync(join(root, 'gh'), `#!/bin/sh\nif [ "$1" = repo ]; then echo o/r; exit 0; fi\nif [ "$1" = issue ]; then cat '${join(root, 'issue.json')}'; else echo NONE; fi\n`);
+      chmodSync(join(root, 'gh'), 0o755);
+    });
+    const path = prependPath(dir.root);
+    return { [Symbol.dispose]: () => (path[Symbol.dispose](), dir[Symbol.dispose]()) };
+  };
+  const asking = (root: string, answer: boolean) => {
+    const tools = load({ commands: new Map(), sent: [], sentOptions: [] });
+    const main = { ...ctx('main', 'main'), cwd: root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => answer, notify() {} } };
+    return async (name: string, params: unknown) => JSON.stringify(await tools.get(name)?.execute('id', params, undefined, undefined, main));
+  };
+
+  it('is not shown for filed text a declined outside-author dialog left out, and is shown when the same text is approved', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    using _gh = outsideGh(reviewed);
+    const declined = await asking(repo.root, false)('factory_start', { feature: 'declined', source: { kind: 'github', ref: '300' } });
+    assert.ok(!declined.includes('untrusted-drift'), declined);
+    resetModuleState();
+    const approved = await asking(repo.root, true)('factory_start', { feature: 'approved', source: { kind: 'github', ref: '300' } });
+    assert.ok(approved.includes('<untrusted-drift>'), approved);
+  });
+
+  it('is not shown in the headless start message when the headless load left out the filed text', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    using _gh = outsideGh(reviewed);
+    const { command, sent } = session(repo.root);
+    await command('headless 300');
+    assert.ok((sent[0] ?? '').includes('Base: main'), sent[0]!);
+    assert.ok(!(sent[0] ?? '').includes('untrusted-drift'), sent[0]!);
+  });
+
+  it('is not in the factory_status reply of a run whose start reply showed it', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    changeA(repo.root, 'two\n');
+    const { call } = session(repo.root);
+    const started = await call('factory_start', { feature: 'demo', source: { body: FILED(reviewed), kind: 'text', ref: 'pasted', title: 'Demo' } });
+    assert.ok(started.includes('<untrusted-drift>'), started);
+    const status = await call('factory_status', {});
+    assert.ok(status.includes('demo'), status);
+    assert.ok(!status.includes('untrusted-drift'), status);
+  });
+
+  it('is in the headless start message against the pinned --base commit, not the configured base', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    writeFileSync(join(repo.root, 'ticket.md'), FILED(reviewed));
+    sh(repo.root, 'add', 'ticket.md');
+    sh(repo.root, 'commit', '-qm', 'ticket');
+    sh(repo.root, 'switch', '-q', '-c', 'feat/base');
+    const pinned = changeA(repo.root, 'from-feat\n');
+    sh(repo.root, 'switch', '-q', 'main');
+    const tip = changeA(repo.root, 'from-main\n');
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md --base feat/base');
+    const message = sent[0] ?? '';
+    assert.ok(message.includes(`feat/base at ${pinned.slice(0, 12)}`), message);
+    assert.ok(message.includes('\n+from-feat\n'), message);
+    assert.ok(!message.includes('from-main'), message);
+    assert.ok(!message.includes(tip.slice(0, 12)), message);
+    assert.ok(message.indexOf('<untrusted-drift>') > message.indexOf('Base: feat/base at'), message);
+  });
+
+  it('is in the headless start message against the configured base commit without --base', async () => {
+    const { repo, reviewed } = filedRepo();
+    using _repo = repo;
+    writeFileSync(join(repo.root, 'ticket.md'), FILED(reviewed));
+    sh(repo.root, 'add', 'ticket.md');
+    sh(repo.root, 'commit', '-qm', 'ticket');
+    const tip = changeA(repo.root, 'from-main\n');
+    const { command, sent } = session(repo.root);
+    await command('headless ticket.md');
+    const message = sent[0] ?? '';
+    assert.ok(message.includes(`main at ${tip.slice(0, 12)}`), message);
+    assert.ok(message.includes('\n+from-main\n'), message);
   });
 });

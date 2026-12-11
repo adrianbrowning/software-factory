@@ -32,7 +32,7 @@ describe('a test file that imports git-env-guard.ts', () => {
   let file: string;
 
   before(() => {
-    dir = mkdtempSync(join(tmpdir(), 'git-env-guard-'));
+    dir = mkdtempSync(join(tmpdir(), 'git-env-guard-')); // allow-bare-mkdtemp: removed in after()
     file = join(dir, 'fixture.test.ts');
     writeFileSync(file, `import ${JSON.stringify(join(here, 'git-env-guard.ts'))};\nimport { test } from 'node:test';\ntest('fixture-body-ran', () => {});\n`);
   });

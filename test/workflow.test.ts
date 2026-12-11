@@ -177,7 +177,7 @@ describe('planSlices', () => {
     assert.deepEqual(run.slices.map(item => item.ownsDecisions), [[], [2]]);
     const ticket = (index: number) => readFileSync(ticketPath(ws, 'demo', run.slices[index] ?? assert.fail('no slice')), 'utf8');
     assert.ok(ticket(0).includes('\n2. Export is built by API. Built by slice 02 (API): this slice need not build it; report only code that contradicts it.\n'));
-    assert.ok(ticket(1).includes('\n2. Export is built by API.\n'));
+    assert.ok(ticket(1).includes('\n2. Export is built by API. Built by this slice.\n'));
   });
 
   describe('owned-decision acceptance lines', () => {
@@ -245,10 +245,84 @@ describe('planSlices', () => {
       assert.equal(criteria(run, 0), '- [ ] Only works');
     });
 
-    it('keeps the owned decision unmarked in the Decisions section of the owner ticket', async () => {
+    const decisionLines = (run: Run, index: number) => {
+      const ticket = renderTicket(run, run.slices[index] ?? assert.fail('no slice'), 1000);
+      const start = ticket.indexOf('## Decisions the user already made\n\n') + '## Decisions the user already made\n\n'.length;
+      return `\n${ticket.slice(start, ticket.indexOf('\n## ', start))}\n`;
+    };
+
+    it('marks the owned decision as built by this slice in the Decisions section of a slice with seams and no noTestReason', async () => {
       using ws = workspace();
       const run = await planned(ws, [slice('API', [], { ownsDecisions: [1] })]);
-      assert.ok(renderTicket(run, run.slices[0] ?? assert.fail('no slice'), 1000).includes('\n## Decisions the user already made\n\n1. Rule A.\n2. It does not'));
+      assert.ok(decisionLines(run, 0).includes('\n1. Rule A. Built by this slice.\n'));
+      assert.ok(decisionLines(run, 0).includes('\n2. It does not refuse a slice with a noTestReason.\n'));
+    });
+
+    it('marks the owned decision as built by this slice on a slice with seams and a noTestReason', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Refactor', [], { noTestReason: 'behavior stays the same', ownsDecisions: [1] })]);
+      assert.ok(decisionLines(run, 0).includes('\n1. Rule A. Built by this slice.\n'));
+    });
+
+    it('marks the owned decision as built by this slice on a slice with no seams', async () => {
+      using ws = workspace();
+      const run = await planned(ws, [slice('Docs', [], { noTestReason: 'docs only', ownsDecisions: [1], seams: [] })]);
+      assert.ok(decisionLines(run, 0).includes('\n1. Rule A. Built by this slice.\n'));
+    });
+
+    it('puts the mark after the AUTONOMOUS mark of an owned decision', async () => {
+      using ws = workspace();
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, ['Auto rule.']));
+      await step(ws, run => {
+        const [decision] = run.decisions;
+        if (decision !== undefined) decision.author = 'autonomous';
+      });
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Owner', [], { ownsDecisions: [1] })])));
+      const run = readRun(ws, 'demo');
+      assert.ok(decisionLines(run, 0).includes('\n1. Auto rule. [AUTONOMOUS: made by a headless run without the user; check the code against it, it is not a waiver] Built by this slice.\n'));
+    });
+
+    it('puts the mark before the REPLACED mark of an owned decision a later decision replaces', async () => {
+      using ws = workspace();
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, ['Old.']));
+      await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'New.' }]));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Owner', [], { ownsDecisions: [1] })])));
+      const run = readRun(ws, 'demo');
+      assert.ok(decisionLines(run, 0).includes('\n1. Old. Built by this slice. [REPLACED by decision 2: no longer in force; do not check the code against it or ask for what it said]\n'));
+    });
+
+    it('puts the mark before the replaces mark of an owned decision that replaces another', async () => {
+      using ws = workspace();
+      await start(ws);
+      await step(ws, run => recordDecisions(ws, run, ['Old.']));
+      await step(ws, run => recordDecisions(ws, run, [{ supersedes: [1], text: 'New.' }]));
+      await step(ws, run => approvePlan(ws, run, planSlices(ws, run, [slice('Owner', [], { ownsDecisions: [2] })])));
+      const run = readRun(ws, 'demo');
+      assert.ok(decisionLines(run, 0).includes('\n2. New. Built by this slice. (replaces decision 1)\n'));
+    });
+
+    const twoSlices = (ws: Workspace) =>
+      planned(ws, [slice('First', [], { ownsDecisions: [1] }), slice('Second', ['First'], { ownsDecisions: [2] })], ['Rule A.', 'Rule B.', 'Rule C.']);
+
+    it('lists a decision owned by an earlier slice without the mark in the ticket of a later slice', async () => {
+      using ws = workspace();
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 1).includes('\n1. Rule A.\n'));
+    });
+
+    it('lists a decision owned by no slice without the mark', async () => {
+      using ws = workspace();
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 0).includes('\n3. Rule C.\n'));
+      assert.ok(decisionLines(run, 1).includes('\n3. Rule C.\n'));
+    });
+
+    it('keeps the later-slice mark on a decision a later slice owns, without the built-by-this-slice mark', async () => {
+      using ws = workspace();
+      const run = await twoSlices(ws);
+      assert.ok(decisionLines(run, 0).includes('\n2. Rule B. Built by slice 02 (Second): this slice need not build it; report only code that contradicts it.\n'));
     });
   });
 
@@ -494,9 +568,9 @@ describe('re-slice', () => {
     assert.ok(ticket.includes('\n1. Big builds the export. Built by slice 02 (Part two): this slice need not build it; report only code that contradicts it.\n'));
     assert.ok(ticket.includes('\n2. After builds the import. Built by slice 03 (After): this slice need not build it; report only code that contradicts it.\n'));
     const later = (index: number) => readFileSync(ticketPath(ws, 'demo', run.slices[index] ?? assert.fail('no slice')), 'utf8');
-    assert.ok(later(1).includes('\n1. Big builds the export.\n'));
+    assert.ok(later(1).includes('\n1. Big builds the export. Built by this slice.\n'));
     assert.ok(later(1).includes('\n2. After builds the import. Built by slice 03 (After): this slice need not build it; report only code that contradicts it.\n'));
-    assert.ok(later(2).includes('\n1. Big builds the export.\n2. After builds the import.\n'));
+    assert.ok(later(2).includes('\n1. Big builds the export.\n2. After builds the import. Built by this slice.\n'));
     assert.ok(!later(2).includes('Built by slice'));
   });
 
@@ -1837,21 +1911,19 @@ describe('intake next action', () => {
 });
 
 describe('nextAction in implementer phases', () => {
-  const reportAssertions = (text: string) => {
-    assert.match(text, /read its report file \(reports\/01\.md/);
-    assert.match(text, /stop report in its Open list.*then call factory_checks/);
-  };
+  const implementClause = ', then read its report file (reports/01.md in the run directory) and handle any stop report or shared-helper question in its Open list (skill://software-factory section 4 step 2), then call factory_checks.';
+  const fixClause = ', then read its report file (reports/01.md in the run directory) and handle any stop report in its Open list, then call factory_checks.';
 
-  it('implement: names the report file and says to handle a stop report before factory_checks', async () => {
+  it('implement: names the report file and says to handle a stop report or shared-helper question before factory_checks', async () => {
     using ws = workspace();
     await newRun(ws, [slice('Feature')]);
     await step(ws, run => nextSlice(ws, run));
     const text = nextAction(readRun(ws, 'demo'));
     assert.match(text, /^Spawn factory-implementer for slice 01/);
-    reportAssertions(text);
+    assert.ok(text.endsWith(implementClause), text);
   });
 
-  it('fix: says the same together with the fix file', async () => {
+  it('fix: keeps the stop-report clause with the fix file and names no shared-helper question', async () => {
     using ws = workspace();
     await newRun(ws, [slice('Feature')]);
     await step(ws, run => nextSlice(ws, run));
@@ -1864,7 +1936,8 @@ describe('nextAction in implementer phases', () => {
     const text = nextAction(run);
     assert.equal(run.slices[0]!.phase, 'fix');
     assert.ok(text.includes(fixPath));
-    reportAssertions(text);
+    assert.ok(text.endsWith(fixClause), text);
+    assert.ok(!text.includes('shared-helper'), text);
   });
 });
 

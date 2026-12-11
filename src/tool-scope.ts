@@ -52,6 +52,64 @@ type ToolDefinition<S extends z.ZodType, Scope> = {
   schema: S;
 };
 
+const FLAGGED_UNION = '$flaggedUnion';
+/** JSON Schema keywords whose value is data, not a schema: the walk never reads a node under them. */
+const DATA_KEYWORDS = new Set(['const', 'default', 'enum', 'examples']);
+/** JSON Schema keywords whose value maps names to schemas, so its own keys are names, not keywords. */
+const NAME_MAPS = new Set(['$defs', 'definitions', 'dependentSchemas', 'patternProperties', 'properties']);
+
+/**
+ * The JSON Schema of `schema` as a tool advertises it (the plain `z.toJSONSchema`), and one line per zod union with a custom `error` that this JSON Schema renders as anyOf or oneOf, in depth-first order.
+ * Each line is two spaces, the JSON pointer of the union's node ('(root)' for the root), one space and the keyword.
+ */
+function advertise(schema: z.ZodType) {
+  const parameters = z.toJSONSchema(schema) as Record<string, unknown>;
+  // A second conversion marks each union with a custom error. The mark can change how zod compacts an enclosing union or folds an intersection, so only the plain schema decides what is rendered as anyOf or oneOf: the walk follows the marked one and reads the plain node at the same place.
+  const marked = z.toJSONSchema(schema, {
+    override({ zodSchema, jsonSchema }) {
+      const { type, error } = zodSchema._zod.def;
+      // A wrapper (optional, default, ...) copies the properties of the node it wraps, the mark included; a nullable adds its own anyOf around the union, so the union is the node that carries the mark.
+      if (type === 'union' && error !== undefined) jsonSchema[FLAGGED_UNION] = true;
+      else if (type === 'nullable') delete jsonSchema[FLAGGED_UNION];
+    },
+  }) as Record<string, unknown>;
+  const found = new Map<string, string>();
+  const walk = (markedNode: unknown, plainNode: unknown, pointer: string, names = false) => {
+    if (typeof markedNode !== 'object' || markedNode === null || typeof plainNode !== 'object' || plainNode === null) return;
+    const record = markedNode as Record<string, unknown>;
+    const plain = plainNode as Record<string, unknown>;
+    const keyword = names ? undefined : 'anyOf' in plain ? 'anyOf' : 'oneOf' in plain ? 'oneOf' : undefined;
+    if (record[FLAGGED_UNION] === true && keyword !== undefined) found.set(pointer, keyword);
+    for (const [key, child] of Object.entries(record)) {
+      // Under a name map a key is a property name, even one spelled like a keyword.
+      if (!names && DATA_KEYWORDS.has(key)) continue;
+      if (!names && key === 'allOf' && Array.isArray(child) && !('allOf' in plain)) {
+        // The mark keeps zod from folding an intersection into its union, so the marked tree can hold allOf where the plain node is folded. A member that holds the union stands for the plain node itself; any other member was folded into each branch of the plain union, at the same index.
+        const members = child.filter((member): member is Record<string, unknown> => typeof member === 'object' && member !== null);
+        const holdsUnion = (member: Record<string, unknown>) => Array.isArray(member.anyOf) || Array.isArray(member.oneOf);
+        const branches = keyword === undefined ? undefined : plain[keyword];
+        for (const member of members) {
+          if (holdsUnion(member) || !Array.isArray(branches)) walk(member, plain, pointer);
+          else branches.forEach((branch, index) => walk(member, branch, `${pointer}/${keyword}/${index}`));
+        }
+      } else walk(child, plain[key], `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, !names && NAME_MAPS.has(key));
+    }
+  };
+  walk(marked, parameters, '');
+  // Walking folded members can reach a union out of order, so the lines follow the position of each union node in the plain schema, depth-first.
+  const order = new Map<string, number>();
+  const position = (node: unknown, pointer: string) => {
+    if (typeof node !== 'object' || node === null) return;
+    order.set(pointer, order.size);
+    for (const [key, child] of Object.entries(node)) position(child, `${pointer}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+  };
+  position(parameters, '');
+  const lines = [...found]
+    .sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+    .map(([pointer, keyword]) => `  ${pointer || '(root)'} ${keyword}`);
+  return { lines, parameters };
+}
+
 /** Registers a tool that works on the bound run; what `toolRegistrar` returns as `tool`. */
 export type RunTool = <S extends z.ZodType>(definition: ToolDefinition<S, { feature: string; ws: Workspace }>) => void;
 
@@ -59,19 +117,23 @@ export function toolRegistrar(pi: ExtensionAPI) {
   /** The tool whose call is in progress for each checkout's repository root, among the tools the main agent calls. In memory, one map per loaded extension. */
   const inProgress = new Map<string, string>();
 
-  /** Registers a tool whose parameters are the JSON Schema of `schema`; `schema` is also the only runtime parse. `scopeOf` builds what `run` receives from the checkout's cache entry. */
+  /** Registers a tool whose parameters are the JSON Schema of `schema`; `schema` is also the only runtime parse. `scopeOf` builds what `run` receives from the checkout's cache entry. Refuses a `schema` that holds a zod union with a custom error rendered as anyOf or oneOf, before calling `pi.registerTool`: the omp host refuses arguments that fail the advertised schema with its own message before that error can run. */
   function register<S extends z.ZodType, Scope>(
     definition: Omit<ToolDefinition<S, Scope>, 'run'>,
     scopeOf: (entry: RootEntry) => Scope,
     run: ToolDefinition<S, Scope>['run'],
   ) {
+    const { lines, parameters } = advertise(definition.schema);
+    if (lines.length > 0) {
+      throw new Error(`${definition.name} advertises a zod union with a custom error as anyOf or oneOf, and omp refuses arguments that fail the advertised schema with its own message before that error can run. Advertise a permissive schema and let the zod parse in execute refuse the bad input (CODING_STANDARDS.md, Permissive tool parameter schemas):\n${lines.join('\n')}`);
+    }
     pi.registerTool({
       defaultInactive: definition.essential !== true,
       description: definition.description,
       label: definition.label,
       loadMode: 'essential',
       name: definition.name,
-      parameters: z.toJSONSchema(definition.schema) as Record<string, unknown>,
+      parameters,
       async execute(_id, raw, signal, _onUpdate, ctx) {
         const caller = callerOf(ctx);
         if (caller !== definition.caller) throw new Error(`Only the ${definition.caller} agent may call this tool (caller: ${caller}).`);
