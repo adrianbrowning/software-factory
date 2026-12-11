@@ -11,7 +11,7 @@ import { commit, finding, fixItems, greenWithObservation, listInReport, newRun, 
 
 describe('fix items', { concurrency: 4 }, () => {
   describe('sibling-comment note', () => {
-    const note = /search src\/, README\.md, agents\/ and skills\/ for key words of the fact the comment states and fix in this round every other comment the diff makes false for that fact/;
+    const note = "- Sibling comments: search the repository's source files, its README, and any agent and skill prompt files for key words of the fact the comment states and fix in this round every other comment the diff makes false for that fact, not only the one at this location.";
 
     it('is in the fix file section of a blocking comments finding and not of a bug finding', async () => {
       using ws = workspace({ maxRounds: 2 });
@@ -24,9 +24,10 @@ describe('fix items', { concurrency: 4 }, () => {
       const blocked = await step(ws, run => recordReview(ws, run));
       assert.ok(blocked.kind === 'fix');
       const fix = readFileSync(blocked.fixPath, 'utf8');
-      const comments = /### \[high\] comments-stale\n[\s\S]*?(?=\n### |$)/.exec(fix)?.[0] ?? assert.fail('no comments section');
-      const bug = /### \[high\] bug-crash\n[\s\S]*?(?=\n### |$)/.exec(fix)?.[0] ?? assert.fail('no bug section');
-      assert.match(comments, note);
+      const comments = /### \[high\] comments-stale\n[\s\S]*?(?=\n### |\n## |$)/.exec(fix)?.[0] ?? assert.fail('no comments section');
+      const bug = /### \[high\] bug-crash\n[\s\S]*?(?=\n### |\n## |$)/.exec(fix)?.[0] ?? assert.fail('no bug section');
+      assert.equal(comments.trimEnd().split('\n').at(-1), note);
+      assert.ok(comments.trimEnd().endsWith(`\n${note}`));
       assert.doesNotMatch(bug, /sibling|every other comment/);
     });
 
@@ -34,12 +35,12 @@ describe('fix items', { concurrency: 4 }, () => {
       using ws = workspace({ maxRounds: 2 });
       await greenWithObservation(ws, [finding('comments', 'observation', 'stale')]);
       const fixed = await step(ws, run => fixAfterGreen(ws, run, { observations: ['comments-stale'] }, 'Fix now.'));
-      assert.match(readFileSync(fixed.fixPath, 'utf8'), note);
+      assert.ok(readFileSync(fixed.fixPath, 'utf8').split('\n').includes(note));
     });
   });
 
   describe('documented-behavior note', () => {
-    const note = '- Documented behavior: if the fix changes behavior that prose states, search src/, README.md, agents/ and skills/ for key words of that behavior and fix in this round every doc comment and README, agent or skill statement the fix makes false, not only the code.';
+    const note = "- Documented behavior: if the fix changes behavior that prose states, search the repository's source files, its README, and any agent and skill prompt files for key words of that behavior and fix in this round every doc comment and README, agent or skill statement the fix makes false, not only the code.";
 
     it('ends the section of a blocking bug finding, and not the sections of comments or thermo findings', async () => {
       using ws = workspace({ maxRounds: 2 });
@@ -53,6 +54,7 @@ describe('fix items', { concurrency: 4 }, () => {
       assert.ok(blocked.kind === 'fix');
       const fix = readFileSync(blocked.fixPath, 'utf8');
       const section = (id: string) => new RegExp(`### \\[high\\] ${id}\\n[\\s\\S]*?(?=\\n### |\\n## |$)`).exec(fix)?.[0] ?? assert.fail(`no ${id} section`);
+      assert.equal(section('bug-crash').trimEnd().split('\n').at(-1), note);
       assert.ok(section('bug-crash').trimEnd().endsWith(`\n${note}`));
       assert.ok(!section('comments-stale').includes('Documented behavior'));
       assert.match(section('comments-stale'), /Sibling comments/);
@@ -64,7 +66,7 @@ describe('fix items', { concurrency: 4 }, () => {
       using ws = workspace({ maxRounds: 2 });
       await greenWithObservation(ws, [finding('bug', 'observation', 'edge')]);
       const fixed = await step(ws, run => fixAfterGreen(ws, run, { observations: ['bug-edge'] }, 'Fix now.'));
-      assert.ok(readFileSync(fixed.fixPath, 'utf8').includes(note));
+      assert.ok(readFileSync(fixed.fixPath, 'utf8').split('\n').includes(note));
     });
   });
 
