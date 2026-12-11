@@ -53,7 +53,7 @@ describe('headless submit', () => {
     assert.doesNotMatch(completed.content[0]?.text ?? '', /pull/);
     const text = (await call('factory_retro', { findings: [] })).content[0]?.text ?? '';
     assert.equal(readRun(ws, 'demo').status, 'done');
-    assert.deepEqual(gh.calls(), [`stack checkout ${branches[0]}`, `stack init --base main ${branches[0]}`, 'stack submit --auto', 'stack view --json', ...prCalls(1)]);
+    assert.deepEqual(gh.calls(), [`stack checkout ${branches[0]}`, 'stack view --json', `stack init --base main ${branches[0]}`, 'stack submit --auto', 'stack view --json', ...prCalls(1)]);
     assert.match(text, /https:\/\/example\.test\/pull\/101/);
     assert.match(gh.bodies().get(101) ?? '', /S1/);
     const submitEvents = readRun(ws, 'demo').events;

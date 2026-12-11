@@ -98,6 +98,7 @@ describe('submit: a run on a base branch', () => {
     await step(ws, run => submitStack(ws, run, message => steps.push(message)));
     assert.deepEqual(gh.calls(), [
       `stack checkout ${branches[0]}`,
+      'stack view --json',
       'stack checkout B',
       'stack view --json',
       'stack top',
@@ -148,7 +149,7 @@ describe('submit: a run on a base branch', () => {
     const branches = await baseRun(ws, 2, 'B');
     using gh = fakeGh({ stack: undefined });
     await assert.rejects(step(ws, run => submitStack(ws, run)), /base branch B is in no gh stack/);
-    assert.deepEqual(gh.calls(), [`stack checkout ${branches[0]}`, 'stack checkout B']);
+    assert.deepEqual(gh.calls(), [`stack checkout ${branches[0]}`, 'stack view --json', 'stack checkout B', 'stack view --json']);
     assert.equal(sh(ws.root, 'branch', '--show-current'), 'main');
   });
 

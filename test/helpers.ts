@@ -311,6 +311,8 @@ export function submitFakeGh({ stack, checkoutFailure = NO_STACK, unstacked = []
     }
     const loose = join(dir, 'unstacked');
     writeFileSync(loose, unstacked.map(name => `${name}\n`).join(''));
+    const tracked = join(dir, 'tracked');
+    writeFileSync(tracked, '');
     // `stack add <branch>` appends the branch to the served stack, as gh-stack does, and the stack top moves to it.
     const append = `const f=require('fs');try{const v=JSON.parse(f.readFileSync('${view}','utf8'));v.branches.push({name:process.argv[1]});f.writeFileSync('${view}',JSON.stringify(v));f.writeFileSync('${join(dir, 'top')}',process.argv[1])}catch{}`;
     const after = join(dir, 'submitted.json');
@@ -318,13 +320,14 @@ export function submitFakeGh({ stack, checkoutFailure = NO_STACK, unstacked = []
       const items = submitted.map(({ name, pr }) => (pr === undefined ? { name } : { name, pr: { number: pr, url: `https://example.test/pull/${pr}`, state: 'OPEN' } }));
       writeFileSync(after, JSON.stringify({ branches: items, currentBranch: submitted.at(-1)?.name, trunk: 'main' }));
     }
+    const isDefaultFailure = checkoutFailure.code === NO_STACK.code && checkoutFailure.stderr === NO_STACK.stderr;
     const script = [
       '#!/bin/sh',
       // A newline in an argument (a PR body) is logged as \\036, so each call stays one line.
       `printf '%s\\n' "$(printf '%s' "$*" | tr '\\n' '\\036')" >> '${log}'`,
-      `if [ "$1 $2" = "stack checkout" ] && { [ ! -f '${view}' ] || grep -qx "$3" '${loose}'; }; then echo "${checkoutFailure.stderr}" >&2; exit ${checkoutFailure.code}; fi`,
-      `if [ "$1 $2" = "stack checkout" ]; then git switch -q "$3" || exit 1; fi`,
-      `if [ "$1 $2" = "stack view" ]; then cat '${view}' || exit 1; fi`,
+      `if [ "$1 $2" = "stack checkout" ] && { [ ! -f '${view}' ] || grep -qx "$3" '${loose}'; }; then ${isDefaultFailure ? `printf '%s' "$3" > '${tracked}'; exit 0` : `echo "${checkoutFailure.stderr}" >&2; exit ${checkoutFailure.code}`}; fi`,
+      `if [ "$1 $2" = "stack checkout" ]; then git switch -q "$3" || exit 1; printf '%s' "$3" > '${tracked}'; fi`,
+      `if [ "$1 $2" = "stack view" ]; then tb="$(cat '${tracked}' 2>/dev/null)"; if [ ! -f '${view}' ] || grep -qx "$tb" '${loose}'; then echo "✗ current branch \\"$tb\\" is not part of a stack" >&2; exit 1; fi; cat '${view}' || exit 1; fi`,
       `if [ "$1 $2" = "stack init" ]; then eval "git switch -q \\"\\\${$#}\\"" || exit 1; fi`,
       `if [ "$1 $2" = "stack top" ]; then git switch -q "$(cat '${join(dir, 'top')}')" || exit 1; fi`,
       `if [ "$1 $2" = "stack add" ]; then git switch -q "$3" || exit 1; node -e "${append}" "$3"; grep -vx "$3" '${loose}' > '${loose}.tmp'; mv '${loose}.tmp' '${loose}'; fi`,
