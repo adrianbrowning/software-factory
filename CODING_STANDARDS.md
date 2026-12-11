@@ -2,6 +2,8 @@
 
 Reviewers check every change against these rules. `test/structure.test.ts` checks that the backticked `src/` paths and camelCase names in this file still exist, and that a camelCase name in a sentence that names a `src/` .ts file is declared in one of the `src/` files that sentence names; a paragraph marked "past history" is exempt.
 
+An example drawn from a past run (what a run, slice, review or fix round did) goes in its own paragraph, placed after the rule paragraph it illustrates and never inside the rule paragraph. That paragraph opens with an `Example (…, past history):` label, for example "Example (issue-831 slice 04, past history):", or "Example (past history):" when no run is named. The marker "past history" is written in lower case, because `test/structure.test.ts` matches only the lower-case phrase, so a paragraph marked with a capital P is still checked. The rule paragraph holds no marker, so the check keeps reading the rule. This is a reviewer judgement rule; no test enforces it.
+
 ## omp event hooks
 
 The handlers for `before_subagent_spawn`, `turn_end`, `tool_result` and `session_stop` run in every omp session, not only in a factory run.
@@ -20,7 +22,9 @@ Tests never call `mock.module` (or `t.mock.module`), and `scripts/test.sh` never
 
 ## Refusal messages
 
-A refusal or error message that names a next step must name a step that works in the state that produced the refusal, and a test runs that step once after the refusal. Example (past history): the ambiguity refusal in `resolveObservations` told the orchestrator to carry the items as a free-text note, but a note-only `factory_carry` needs an active slice with a green review, and the refusal happened with no active slice.
+A refusal or error message that names a next step must name a step that works in the state that produced the refusal, and a test runs that step once after the refusal.
+
+Example (past history): the ambiguity refusal in `resolveObservations` told the orchestrator to carry the items as a free-text note, but a note-only `factory_carry` needs an active slice with a green review, and the refusal happened with no active slice.
 
 ## Review data sections in tests
 
@@ -42,7 +46,9 @@ When a change alters a default or a branch condition, search the tests for the i
 
 ## Negative type tests
 
-A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Past history: in issue-858 slice 01 a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. test/structure.test.ts enforces that each @ts-expect-error directive in a test/*.test.ts file sits in an it() or test() callback that also holds a typed variable declaration with no directive on the line before it. Whether the value after the directive is otherwise complete, and whether the control is the same value without the part under test, stays a reviewer judgement.
+A `@ts-expect-error` test must fail only for the behavior its name gives. The value on the line after the directive is otherwise complete and valid, so the one type error is the one under test. The test also holds a positive control: the same value without the part under test, typed with no directive, which compiles. Copy the pattern of 'has no state with both decision and criterion' in test/review-record.test.ts. test/structure.test.ts enforces that each @ts-expect-error directive in a test/*.test.ts file sits in an it() or test() callback that also holds a typed variable declaration with no directive on the line before it. Whether the value after the directive is otherwise complete, and whether the control is the same value without the part under test, stays a reviewer judgement.
+
+Example (issue-858 slice 01, past history): a `Validation` literal omitted the required `downgrade` key, so the expected error came from the missing key and the test could never fail on the behavior it named.
 
 ## Non-null assertions in tests
 
@@ -50,13 +56,17 @@ Non-null assertions `!` are allowed in test files under `test/`, for example on 
 
 ## Zod union errors and strictness
 
-In a zod schema in `src/`, a custom `error` function on a `z.union` returns its message text only for the input case the message describes and returns `undefined` for every other case, so zod's default issue still reports a wrong-typed field or an unknown key. A change to a schema's shape does not change its object strictness (`z.object` versus `z.strictObject`) as a side effect. Copy the escalate union in `validationSchema` in `src/review-record.ts`. Past history: in issue-858 slice 01 a union error fired for every `invalid_union` issue, which hid wrong-typed fields and unknown keys behind one message, and the schema switched to `z.strictObject` along the way. This is a reviewer judgement rule; no test enforces it.
+In a zod schema in `src/`, a custom `error` function on a `z.union` returns its message text only for the input case the message describes and returns `undefined` for every other case, so zod's default issue still reports a wrong-typed field or an unknown key. A change to a schema's shape does not change its object strictness (`z.object` versus `z.strictObject`) as a side effect. Copy the escalate union in `validationSchema` in `src/review-record.ts`. This is a reviewer judgement rule; no test enforces it.
+
+Example (issue-858 slice 01, past history): a union error fired for every `invalid_union` issue, which hid wrong-typed fields and unknown keys behind one message, and the schema switched to `z.strictObject` along the way.
 
 ## Permissive tool parameter schemas
 
 When a change touches a zod schema that a tool registers as `parameters` (through `toolRegistrar` in `src/tool-scope.ts`), review the JSON schema that the schema exposes (`z.toJSONSchema`). The omp host refuses arguments that fail the exposed JSON schema with its own generic message, before execute runs. A rule whose error message matters (for example a message that names the finding id) is enforced in execute, by the zod parse, and not in the exposed JSON schema. Advertise a permissive item, and let the zod parse in execute refuse the bad input. Copy `escalateInputSchema` in `src/review-record.ts`, which `validateSchema` in `src/review-tools.ts` advertises. The test 'advertises an escalate item with decision and criterion both optional, so the tool argument check cannot refuse a neither-or-both entry before the factory names the finding' in test/index.test.ts asserts that the advertised escalate item has no anyOf, oneOf or `not`.
 
-Past history: in issue-858 slice 01 the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item. `checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. `toolRegistrar` in `src/tool-scope.ts` refuses to register a tool whose advertised schema holds a zod union with a custom error rendered as anyOf or oneOf, and every test that loads the extension registers every tool, so such a tool fails the suite. Choosing which rules to advertise stays a reviewer judgement.
+`checkToolArguments` in test/extension.ts runs every tool call a test makes through `load()` against the advertised schema first, so a test that asserts a factory message on input the advertised schema refuses fails. The check does not emulate the omp repairs of type coercion, null or empty-string stripping of optional fields, whitespace trimming, and JSON-string parsing. `toolRegistrar` in `src/tool-scope.ts` refuses to register a tool whose advertised schema holds a zod union with a custom error rendered as anyOf or oneOf, and every test that loads the extension registers every tool, so such a tool fails the suite. Choosing which rules to advertise stays a reviewer judgement.
+
+Example (issue-858 slice 01, past history): the advertised escalate item had a union, so omp refused a neither-or-both entry with its generic message and the factory could not name the finding. Fix round r1 changed the advertised item to the plain item.
 
 ## Script env in tests
 
