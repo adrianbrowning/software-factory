@@ -415,6 +415,22 @@ export function submitWordingProblems(agents: string, tracked: Map<string, strin
   }).filter(Boolean);
 }
 
+const EXIT_SUFFIX_TEXT = '; echo "exit $?"';
+
+/**
+ * One message when the Running checks section of agents/factory-implementer.md (`implementer` is its text) is missing or does
+ * not hold the literal suffix `; echo "exit $?"`. The section is the lines after the first line equal to `## Running checks`,
+ * up to the next line starting with `## `, or to the end of the text.
+ */
+export function exitSuffixProblems(implementer: string) {
+  const lines = implementer.split('\n');
+  const start = lines.indexOf('## Running checks');
+  if (start === -1) return ['agents/factory-implementer.md: Running checks section not found'];
+  const next = lines.findIndex((line, index) => index > start && line.startsWith('## '));
+  const section = lines.slice(start + 1, next === -1 ? lines.length : next).join('\n');
+  return section.includes(EXIT_SUFFIX_TEXT) ? [] : [`agents/factory-implementer.md: Running checks section does not hold \`${EXIT_SUFFIX_TEXT}\``];
+}
+
 const STALE_SPAN = /`([^`\n]+)`/g;
 const CAMEL_NAME = /^([a-z][a-zA-Z0-9]*)(\(\))?$/;
 
@@ -1422,6 +1438,82 @@ describe('submitWordingProblems', () => {
     const problems = submitWordingProblems(agentsMd, new Map(tracked).set('src/submit.ts', drifted));
     assert.deepEqual(problems, [`src/submit.ts: listed in AGENTS.md but does not hold "${phrase}"`]);
     assert.equal(tracked.get('src/submit.ts'), submit);
+  });
+});
+
+describe('exitSuffixProblems', () => {
+  const SUFFIX = '; echo "exit $?"';
+  const notFound = ['agents/factory-implementer.md: Running checks section not found'];
+  const notHeld = ['agents/factory-implementer.md: Running checks section does not hold `; echo "exit $?"`'];
+
+  it('returns nothing when the Running checks section holds the suffix', () => {
+    const text = ['## Fix mode', 'x', '## Running checks', `Append \`${SUFFIX}\` to a command.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('refuses a Running checks section without the suffix even when earlier and later sections hold it', () => {
+    const text = ['## Fix mode', `Use \`${SUFFIX}\`.`, '## Running checks', 'Run the checks.', '## Final report', `The \`${SUFFIX}\` suffix.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('reports the section as not found when no line equals the heading', () => {
+    const text = ['### Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notFound);
+  });
+
+  it('accepts a Running checks section that is the last section and holds the suffix', () => {
+    const text = ['## Fix mode', 'x', '## Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('ends the section at the next `## ` line, so a suffix only after it is refused', () => {
+    const text = ['## Running checks', 'Run the checks.', '## Final report', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('does not pin the wording of the Running checks paragraph: other prose around the suffix passes', () => {
+    const text = ['## Running checks', `Reworded: finish with \`${SUFFIX}\`, then read the number.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('does not check the Final report section: a text whose only suffix is in Running checks passes', () => {
+    const text = ['## Running checks', `Append \`${SUFFIX}\`.`, '## Final report', 'No mention of the suffix here.'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('requires the exact heading: a longer `## Running checks extra` heading is not the section', () => {
+    const text = ['## Running checks extra', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notFound);
+  });
+
+  it('uses the first `## Running checks` heading: a suffix only under a duplicate later heading is not held', () => {
+    const text = ['## Running checks', 'Run the checks.', '## Final report', 'y', '## Running checks', `Append \`${SUFFIX}\`.`].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), notHeld);
+  });
+
+  it('ends the section only at a `## ` line: a `### ` sub-heading does not end it', () => {
+    const text = ['## Running checks', 'Intro.', '### Details', `Append \`${SUFFIX}\`.`, '## Final report', 'y'].join('\n');
+    assert.deepEqual(exitSuffixProblems(text), []);
+  });
+
+  it('holds for the git-tracked agents/factory-implementer.md', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const tracked = contentsOfFiles(root, ['agents/factory-implementer.md']);
+    assert.deepEqual(exitSuffixProblems(tracked.get('agents/factory-implementer.md') ?? ''), []);
+  });
+
+  it('reports a real implementer file whose Running checks section lost the suffix', () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const text = contentsOfFiles(root, ['agents/factory-implementer.md']).get('agents/factory-implementer.md') ?? '';
+    const lines = text.split('\n');
+    const start = lines.indexOf('## Running checks');
+    assert.notEqual(start, -1, 'the real file has a Running checks heading');
+    const next = lines.findIndex((line, index) => index > start && line.startsWith('## '));
+    const end = next === -1 ? lines.length : next;
+    const drifted = lines.map((line, index) => (index > start && index < end ? line.split(SUFFIX).join('') : line)).join('\n');
+    assert.ok(text.split('\n').slice(start + 1, end).join('\n').includes(SUFFIX), 'the real Running checks section holds the suffix');
+    assert.ok(drifted.includes(SUFFIX), 'the Final report section keeps the suffix');
+    assert.deepEqual(exitSuffixProblems(drifted), notHeld);
   });
 });
 

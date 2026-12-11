@@ -43,4 +43,6 @@ README.md prose lines and `scripts/*.sh` comment lines stay at most 120 characte
 
 `test/structure.test.ts` also checks that each file in the submit list above holds the key phrase its bullet gives, so a wording change that drops a phrase in one place fails the test.
 
+`test/structure.test.ts` also checks that the Running checks section of `agents/factory-implementer.md` holds the suffix `; echo "exit $?"`.
+
 `test/structure.test.ts` also fails for a backtick-quoted span in a tracked file under `skills/` or `agents/` that equals a tracked file path under `src/`, `test/`, `scripts/` or `docs/`.
