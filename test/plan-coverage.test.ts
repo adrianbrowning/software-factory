@@ -58,6 +58,13 @@ describe('planCoverageWarning', () => {
       `${COVERAGE_WARNING}\n- Slice 01 "Gates": Call gate() from src/gates.ts before saving.`,
     );
   });
+
+  it('keeps the flagged sentence as written, with only its whitespace runs collapsed', () => {
+    assert.equal(
+      planCoverageWarning([proposed('01', 'Keys', 'Log the result. Add a basic auth loop\n  where each finding gets a stable key=value id.', ['Log the result'])]),
+      `${COVERAGE_WARNING}\n- Slice 01 "Keys": Add a basic auth loop where each finding gets a stable key=value id.`,
+    );
+  });
 });
 
 const FLAGGED = slice('Event body', [], { acceptance: ['The event holds the title line and the body.'], whatToBuild: BUILD });
