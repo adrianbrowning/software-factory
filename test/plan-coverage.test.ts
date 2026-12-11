@@ -59,11 +59,38 @@ describe('planCoverageWarning', () => {
     );
   });
 
-  it('keeps the flagged sentence as written, with only its whitespace runs collapsed', () => {
+  it('keeps the flagged sentence as written, with its whitespace runs collapsed', () => {
     assert.equal(
       planCoverageWarning([proposed('01', 'Keys', 'Log the result. Add a basic auth loop\n  where each finding gets a stable key=value id.', ['Log the result'])]),
       `${COVERAGE_WARNING}\n- Slice 01 "Keys": Add a basic auth loop where each finding gets a stable key=value id.`,
     );
+  });
+
+  it('keeps a flagged sentence longer than 1000 characters whole', () => {
+    const long = `Emit ${'metrics '.repeat(150)}now.`;
+    assert.equal(planCoverageWarning([proposed('01', 'Long', `Log the result. ${long}`, ['Log the result'])]), `${COVERAGE_WARNING}\n- Slice 01 "Long": ${long}`);
+  });
+
+  it('matches key words in lowercased text', () => {
+    assert.equal(planCoverageWarning([proposed('01', 'Metrics', 'Emit Metrics.', ['emit metrics'])]), undefined);
+    assert.equal(planCoverageWarning([proposed('01', 'Metrics', 'Emit Metrics.', ['Log errors'])]), `${COVERAGE_WARNING}\n- Slice 01 "Metrics": Emit Metrics.`);
+  });
+
+  it('splits sentences after a question mark and an exclamation mark', () => {
+    assert.equal(
+      planCoverageWarning([proposed('01', 'Split', 'Retry the upload? Emit metrics!', ['Log errors'])]),
+      `${COVERAGE_WARNING}\n- Slice 01 "Split": Retry the upload?\n- Slice 01 "Split": Emit metrics!`,
+    );
+  });
+
+  it('counts a 4-character word as a key word', () => {
+    assert.equal(planCoverageWarning([proposed('01', 'Panel', 'Show the gizmo.', ['Show it'])]), undefined);
+  });
+
+  it('takes a distinctive key word within its own slice\'s whatToBuild, not across the plan', () => {
+    const first = proposed('01', 'Retry', 'Add retry logic to the fetch client.', ['Add retry logic to the fetch client']);
+    const second = proposed('02', 'Report', 'Write the report file. Add retry logic to the fetch client.', ['Write the report file']);
+    assert.equal(planCoverageWarning([first, second]), `${COVERAGE_WARNING}\n- Slice 02 "Report": Add retry logic to the fetch client.`);
   });
 });
 
@@ -153,5 +180,24 @@ describe('factory_plan coverage warning', () => {
     const ws = { config: loadConfig(repo.root), root: repo.root };
     const event = readRun(ws, 'ticket').events.find(item => item.kind === 'autonomous' && item.detail.startsWith('gate plan (auto)')) ?? assert.fail('no gate plan event');
     assert.ok(event.detail.includes(`\n${COVERAGE_WARNING}\n- Slice 01 "Event body": An empty body adds nothing after the title line.\n`), event.detail);
+  });
+
+  it('factory_follow_up and factory_reslice show no coverage warning for a flagged sentence', async () => {
+    using repo = tempRepo('factory-coverage-followup-', CHECKS_OK);
+    const confirms: string[] = [];
+    const call = interactive(repo.root, confirms);
+    await call('factory_start', { feature: 'demo', source: source('Plain') });
+    await call('factory_plan', { slices: [slice('Plain')] });
+    const flaggedInput = { acceptance: FLAGGED.acceptance, whatToBuild: BUILD };
+    const followUp = await call('factory_follow_up', { ...flaggedInput, estimateTokens: 500, seams: ['cli'], title: 'Event body later' });
+    assert.match(followUp, /^Slice 02 "Event body later" is added on /);
+    const followUpDialog = confirms.at(-1) ?? '';
+    assert.ok(followUpDialog.includes(BUILD), followUpDialog);
+    await call('factory_next', {});
+    const resliced = await call('factory_reslice', { slices: [slice('Part one', [], flaggedInput), slice('Part two', ['Part one'])] });
+    assert.match(resliced, /^Now on slice 01 "Part one"/);
+    const resliceDialog = confirms.at(-1) ?? '';
+    assert.ok(resliceDialog.startsWith('01. Part one'), resliceDialog);
+    for (const shown of [followUpDialog, followUp, resliceDialog, resliced]) assert.ok(!shown.includes('whatToBuild sentences share no distinctive key word'), shown);
   });
 });

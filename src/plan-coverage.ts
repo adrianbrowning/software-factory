@@ -27,8 +27,8 @@ function uncoveredSentences({ acceptance, whatToBuild }: Pick<Slice, 'acceptance
 /**
  * The factory_plan warning for whatToBuild sentences that may name a behavior with no acceptance criterion: the warning
  * line, then one `- Slice <id> "<title>": <sentence>` line per flagged sentence in plan and sentence order, the sentence
- * as written with only its whitespace runs collapsed to one space. Undefined when no sentence is flagged. Each slice is
- * matched against its own criteria only. It refuses nothing.
+ * as written with its whitespace runs collapsed to one space and its leading and trailing whitespace removed. Undefined
+ * when no sentence is flagged. Each slice is matched against its own criteria only. It refuses nothing.
  */
 export function planCoverageWarning(slices: readonly Pick<Slice, 'acceptance' | 'id' | 'title' | 'whatToBuild'>[]) {
   const lines = slices.flatMap(slice => uncoveredSentences(slice).map(sentence => `- Slice ${slice.id} "${slice.title}": ${sentence.text.replace(/\s+/g, ' ').trim()}`));
