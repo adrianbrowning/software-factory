@@ -53,6 +53,7 @@ export function decisionCitations(file: string, source: string) {
 // - unmatchedAsserts and someEveryAsserts: the whole `assert.…(...)` call expression, so a call split across lines is reported at the line of the `assert` receiver.
 // - mockModuleCalls: the `module` property name, so `t\n  .mock.module(...)` is reported at the `.mock.module` line.
 // - reExportsOf: the `export … from` declaration.
+// - shortIncludesOf: the first argument of the `.includes(...)` call (its string or template literal), so a call split across lines is reported at the line the literal starts on.
 // - objectLiteralAssertions: the assertion expression: the literal's opening brace (or the opening parenthesis around it) for an `as` assertion, the `<` of an angle-bracket assertion.
 // A rule added to this file that reports a node's line adds its own entry to this list.
 /** One message per assert.throws / assert.rejects call with no second argument or only the bare `Error` class as it. */
@@ -136,6 +137,50 @@ export function bareMkdtemps(file: string, source: string) {
 /** The bareMkdtemps messages for each {name, source} file whose name ends in `.test.ts`, prefixed `test/<name>`. */
 export function bareMkdtempsOf(files: { name: string; source: string }[]) {
   return files.filter(file => file.name.endsWith('.test.ts')).flatMap(file => bareMkdtemps(`test/${file.name}`, file.source));
+}
+
+const SHORT_INCLUDES_ALLOW = /allow-short-includes:\s*[^\s*/"'`]/;
+const SHORT_INCLUDES_MAX_CODE_POINTS = 3;
+
+/**
+ * The `.includes(<string literal>)` calls inside the error predicate of each `assert.throws` / `assert.rejects` call: an arrow function or function
+ * expression given as the second argument of the call on the plain `assert` identifier. `found` holds `test/<name>:<line>` for every such call
+ * whose first argument is a string or substitution-free template literal, whatever its length, at the line the literal starts on. `problems`
+ * holds one message for each of them whose literal has at most 3 code points, unless that same line carries `allow-short-includes: <reason>`.
+ */
+export function shortIncludesOf(files: { name: string; source: string }[]) {
+  const found: string[] = [];
+  const problems: string[] = [];
+  for (const file of files) {
+    const sf = ts.createSourceFile('x.ts', file.source, ts.ScriptTarget.Latest, true);
+    const lines = file.source.split('\n');
+    const seen = new Set<ts.Node>();
+    const scanPredicate = (node: ts.Node, method: string) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'includes') {
+        const literal = node.arguments[0];
+        if (literal !== undefined && (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && !seen.has(literal)) {
+          seen.add(literal);
+          const line = sf.getLineAndCharacterOfPosition(literal.getStart(sf)).line;
+          const entry = `test/${file.name}:${line + 1}`;
+          found.push(entry);
+          if ([...literal.text].length <= SHORT_INCLUDES_MAX_CODE_POINTS && !SHORT_INCLUDES_ALLOW.test(lines[line] ?? '')) {
+            problems.push(`${entry}: .includes(${literal.getText(sf)}) in an assert.${method} predicate can match fixed message text; match a fragment only this cause produces, or mark the line with allow-short-includes: <reason>`);
+          }
+        }
+      }
+      ts.forEachChild(node, child => scanPredicate(child, method));
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'assert') {
+        const method = node.expression.name.text;
+        const predicate = node.arguments[1];
+        if ((method === 'throws' || method === 'rejects') && predicate !== undefined && (ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) scanPredicate(predicate, method);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return { found, problems };
 }
 
 const EXPECT_ERROR_LINE = /^\/\/\/?\s*@ts-expect-error/;
@@ -862,6 +907,110 @@ describe('reading every listed file for the test-scope check, binary files inclu
   });
 });
 
+describe('shortIncludesOf', () => {
+  const message = (line: number, literal: string, method: 'throws' | 'rejects' = 'throws', file = 'x.test.ts') =>
+    `test/${file}:${line}: .includes(${literal}) in an assert.${method} predicate can match fixed message text; match a fragment only this cause produces, or mark the line with allow-short-includes: <reason>`;
+  const scan = (source: string, name = 'x.test.ts') => shortIncludesOf([{ name, source }]);
+  const throwing = (predicate: string) => `assert.throws(() => f(), ${predicate});`;
+
+  const flagged: { title: string; source: string; literal: string; method?: 'throws' | 'rejects' }[] = [
+    { title: 'a short literal in an assert.throws arrow predicate', source: throwing("(e: Error) => e.message.includes('id')"), literal: "'id'" },
+    { title: 'a short literal in an assert.rejects arrow predicate', source: "await assert.rejects(f(), (e: Error) => e.message.includes('id'));", literal: "'id'", method: 'rejects' },
+    { title: 'an empty double-quoted literal', source: throwing('(e: Error) => e.message.includes("")'), literal: '""' },
+    { title: 'a substitution-free template literal of 2 characters', source: throwing('(e: Error) => e.message.includes(`ab`)'), literal: '`ab`' },
+    { title: 'a literal of 2 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ ')"), literal: "'✖ '" },
+    { title: 'a literal of 3 code points holding a multi-byte character', source: throwing("(e: Error) => e.message.includes('✖ x')"), literal: "'✖ x'" },
+    { title: 'a literal of exactly 3 code points', source: throwing("(e: Error) => e.message.includes('abc')"), literal: "'abc'" },
+    { title: 'a literal of 2 astral code points holding 4 UTF-16 units', source: throwing("(e: Error) => e.message.includes('😀😀')"), literal: "'😀😀'" },
+    { title: 'a negated call', source: throwing("(e: Error) => !e.message.includes('x')"), literal: "'x'" },
+    { title: 'an optional-chaining call', source: throwing("(e: Error) => e.message?.includes('id')"), literal: "'id'" },
+    { title: 'a function-expression predicate', source: throwing("function (e: Error) { return e.message.includes('id'); }"), literal: "'id'" },
+    { title: 'a call inside a nested callback of the predicate', source: throwing("(e: Error) => keys.every(k => e.message.includes('ab'))"), literal: "'ab'" },
+  ];
+  for (const { title, source, literal, method } of flagged) {
+    it(`reports ${title} with its exact message`, () => {
+      assert.deepEqual(scan(source).problems, [message(1, literal, method)]);
+    });
+  }
+
+  const unflagged: { title: string; source: string }[] = [
+    { title: 'a literal of 4 code points', source: throwing("(e: Error) => e.message.includes('name')") },
+    { title: 'an identifier argument', source: throwing('(e: Error) => e.message.includes(bad)') },
+    { title: 'a template literal with a substitution', source: throwing('(e: Error) => e.message.includes(`${bad} `)') },
+    { title: 'an includes call outside any predicate', source: "assert.ok(x.includes('id'));" },
+    { title: 'an includes call in the first argument of assert.rejects', source: "await assert.rejects(opened.domains.includes('id') ? f() : g(), /boom/);" },
+    { title: 'a predicate passed by name', source: 'assert.throws(() => f(), isBoom);' },
+    { title: 'a regex second argument', source: 'assert.throws(() => f(), /id/);' },
+    { title: 'a regex test in a predicate', source: throwing('(e: Error) => /id/.test(e.message)') },
+    { title: 'a startsWith call in a predicate', source: throwing("(e: Error) => e.message.startsWith('id')") },
+    { title: 'a predicate of a call on a receiver other than assert', source: "expect.throws(() => f(), (e: Error) => e.message.includes('id'));" },
+    { title: 'a short includes in the predicate of assert.doesNotThrow', source: 'assert.doesNotThrow(() => f(), (e: Error) => e.message.includes(\'id\'));' },
+  ];
+  for (const { title, source } of unflagged) {
+    it(`reports nothing for ${title}`, () => {
+      assert.deepEqual(scan(source).problems, []);
+    });
+  }
+
+  it('reports the line the literal starts on for a call split over several lines, and found uses the same line', () => {
+    const source = ['assert.throws(', '  () => f(),', '  (e: Error) =>', '    e.message.includes(', "      'id',", '    ),', ');'].join('\n');
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:5'], problems: [message(5, "'id'")] });
+  });
+
+  it('reports a literal once when an assert.throws is nested in the predicate of another', () => {
+    const source = "assert.throws(f, (e: Error) => { assert.throws(g, (i: Error) => i.message.includes('id')); return true; });";
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:1'], problems: [message(1, "'id'")] });
+  });
+
+  it('does not take a marker on the line of the call when the literal starts on a later line', () => {
+    const source = ['assert.throws(f, (e: Error) =>', "  e.message.includes( // allow-short-includes: why", "    'id'));"].join('\n');
+    assert.deepEqual(scan(source).problems, [message(3, "'id'")]);
+  });
+
+  const predicateLine = "assert.throws(f, (e: Error) => e.message.includes('id'));";
+  const accepted: { title: string; line: string }[] = [
+    { title: 'a line comment with a reason', line: `${predicateLine} // allow-short-includes: the message has no fixed prefix` },
+    { title: 'a block comment with a reason', line: `${predicateLine} /* allow-short-includes: why */` },
+    { title: 'a line comment whose reason is parenthesised', line: `${predicateLine} // allow-short-includes: (why)` },
+  ];
+  for (const { title, line } of accepted) {
+    it(`allows a literal on a line carrying the marker: ${title}`, () => {
+      assert.deepEqual(scan(line).problems, []);
+    });
+  }
+
+  const rejected: { title: string; line: string }[] = [
+    { title: 'a line comment with no reason', line: `${predicateLine} // allow-short-includes:` },
+    { title: 'a line comment with whitespace only', line: `${predicateLine} // allow-short-includes:   ` },
+    { title: 'a block comment with no reason', line: `${predicateLine} /* allow-short-includes: */` },
+    { title: 'a block comment with only a star', line: `${predicateLine} /* allow-short-includes: **/` },
+    { title: 'a quoted marker with no reason', line: `${predicateLine} "allow-short-includes:"` },
+  ];
+  for (const { title, line } of rejected) {
+    it(`does not accept a marker without reason text: ${title}`, () => {
+      assert.deepEqual(scan(line).problems, [message(1, "'id'")]);
+    });
+  }
+
+  it('does not accept a valid marker on the line before the literal', () => {
+    assert.deepEqual(scan(`// allow-short-includes: why\n${predicateLine}`).problems, [message(2, "'id'")]);
+  });
+
+  it('lists every literal includes call of a predicate in found whatever the literal length, and no call outside a predicate', () => {
+    const source = [
+      "assert.throws(f, (e: Error) => e.message.includes('id'));",
+      "assert.rejects(g(), (e: Error) => e.message.includes('finding.id'));",
+      "assert.ok(x.includes('id'));",
+    ].join('\n');
+    assert.deepEqual(scan(source), { found: ['test/x.test.ts:1', 'test/x.test.ts:2'], problems: [message(1, "'id'")] });
+  });
+
+  it('prefixes each entry with the name of its file', () => {
+    const result = shortIncludesOf([{ name: 'a.test.ts', source: throwing("(e: Error) => e.message.includes('a')") }, { name: 'b.ts', source: "\n" + throwing("(e: Error) => e.message.includes('bb')") }]);
+    assert.deepEqual(result, { found: ['test/a.test.ts:1', 'test/b.ts:2'], problems: [message(1, "'a'", 'throws', 'a.test.ts'), message(2, "'bb'", 'throws', 'b.ts')] });
+  });
+});
+
 describe('expectErrorControlsOf', () => {
   const noControl = (line: number, file = 'a.test.ts') =>
     `test/${file}:${line}: @ts-expect-error has no positive control in its test; add the same value typed with no directive (Negative type tests in CODING_STANDARDS.md)`;
@@ -986,6 +1135,14 @@ describe('structure of test/', () => {
 
   it('has no bare mkdtempSync without an allow-bare-mkdtemp marker', () => {
     assert.deepEqual(bareMkdtempsOf(testFiles), []);
+  });
+
+  it('has no short includes literal in an assert.throws or assert.rejects predicate without an allow-short-includes marker', () => {
+    const { found, problems } = shortIncludesOf(testFiles);
+    assert.deepEqual(problems, []);
+    for (const file of ['check-tool-arguments', 'save-run']) {
+      assert.ok(found.find(entry => entry.startsWith(`test/${file}.test.ts:`)), `no includes call in a predicate found in test/${file}.test.ts: ${found.join(', ')}`);
+    }
   });
 
   it('has a positive control in the test of each @ts-expect-error directive', () => {

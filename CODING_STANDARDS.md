@@ -196,7 +196,7 @@ Copy the test 'rejects a withRun mutation that leaves an invalid value and keeps
 
 Example (issue-735 slice 01, past history): `includes('id')` also matched 'invalid' in the `saveRun` message prefix 'Refusing to save invalid factory state', so the assertion passed whatever the cause.
 
-This is a reviewer judgement rule; no test enforces it.
+`test/structure.test.ts` fails with a file:line message for an `includes` call with a string literal of 3 or fewer characters in an `assert.throws` or `assert.rejects` predicate. Mark a call that has no longer fragment with `allow-short-includes: <reason>` on the line of the literal. Other error-text assertions stay a reviewer judgement rule.
 
 ## Object-literal type assertions
 
