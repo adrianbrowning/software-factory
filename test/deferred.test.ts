@@ -49,7 +49,7 @@ async function sinkRun(root: string, deferred: unknown, stage: 'active' | 'green
 
 const text = (reply: Reply) => reply.content[0]?.text ?? '';
 
-const NOTE = 'Ids, paths and line numbers below are as of the reviewed commit and may have moved since.';
+const NOTE = 'Ids, paths and line numbers below are as of the reviewed commit and may have moved since.\nCheck this item against the current code first: later commits may have changed or fixed part of it.';
 
 describe('deferred config', () => {
   it('parses a file sink with a default path, a file sink with a path, and a github sink', () => {
@@ -87,7 +87,7 @@ describe('deferred item from a finding names symbol, location at filing time and
     assert.match(style?.body ?? '', /\nReview: [^\n]+\nCategory: style\nReviewed commit: /);
     assert.match(style?.body ?? '', /- Location at filing time: ok:1\n/);
     assert.doesNotMatch(style?.body ?? '', /Symbol:/);
-    assert.doesNotMatch(note?.body ?? '', /Category:|Reviewed commit|Location|Symbol|as of the reviewed commit/);
+    assert.doesNotMatch(note?.body ?? '', /Category:|Reviewed commit|Location|Symbol|as of the reviewed commit|Check this item against the current code first/);
   });
 
   it('file: factory_defer queues an item with the same symbol, location and commit lines', async () => {
@@ -301,7 +301,7 @@ describe('factory_defer', () => {
     using repo = tempRepo('factory-defer-', CHECKS_OK);
     const { call, ws } = await sinkRun(repo.root, { kind: 'github' });
     gh.failOn(2);
-    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /HTTP 502[\s\S]*only the rest: thermo-style/);
+    await assert.rejects(call('factory_defer', { observations: ['thermo-naming', 'thermo-style'] }), /The deferred sink failed: Command failed: gh issue create[\s\S]*only the rest: thermo-style/);
     assert.deepEqual(readRun(ws, 'demo').deferred.map(item => item.id), ['thermo-naming']);
     const entry = (name: string) => ({ id: `thermo-${name}`, key: `01-r1:thermo-${name}`, location: name === 'naming' ? 'the factory_carry handler (ok:1)' : 'ok:1', placement: 'deferred', problem: 'wrong', review: '01-r1', slice: '01', title: name });
     assert.deepEqual(readRun(ws, 'demo').observations, [entry('naming')], 'only the observation whose issue was filed is in the ledger');
