@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { REVIEW_ADVISOR_SECTION } from './advisor-note.ts';
 import { type CheckRun, writeFirstAttemptLogs } from './check-log.ts';
 import { changedTestFiles, changesOnlyTestPaths, describeCheck, describeHost, isProseOnlySlice, outsideDiffFiles, overloadRefusal, rerunFailedChecks, runFirstCheck, testOnlyHint } from './check-rerun.ts';
+import { isCommentOnlySlice } from './comment-only.ts';
 import { giveBackRounds, markRedChecks } from './given-back.ts';
 import { evidence, redact } from './evidence.ts';
 import { deferItems, draftOf, isRecordSlice, itemKey } from './deferred.ts';
@@ -202,17 +203,19 @@ export async function runChecks(ws: Workspace, run: Run, signal?: AbortSignal) {
   const testPathsOnly = testFiles === undefined && await changesOnlyTestPaths(ws.root, slice.parentBranch);
   // A prose-only slice (every changed path is a root-level .md file or a lowercase .md file under a `proseOnlyDirs` directory, case-sensitive) runs a check's `proseOnlyChecks` command first; the diff is read only when that key is set.
   const proseSlice = testFiles === undefined && Object.keys(ws.config.proseOnlyChecks).length > 0 && await isProseOnlySlice(ws.root, slice.parentBranch, ws.config.proseOnlyDirs);
+  // A comment-only slice (see `isCommentOnlySlice`) runs a check's `commentOnlyChecks` command first, unless the test-only rules apply (a test-only slice or the test-only hint); the diff is read only when that key is set.
+  const commentSlice = testFiles === undefined && !testPathsOnly && Object.keys(ws.config.commentOnlyChecks).length > 0 && await isCommentOnlySlice(ws.root, `${slice.parentBranch}...HEAD`);
   for (const command of run.checks) {
     signal?.throwIfAborted();
-    results.push(await runFirstCheck(ws, command, testFiles, env, signal, undefined, proseSlice));
+    results.push(await runFirstCheck(ws, command, testFiles, env, signal, undefined, proseSlice, commentSlice));
   }
   signal?.throwIfAborted();
   // A shell that cannot find a command exits 127 and prints `sh: <cmd>: command not found` (dash: `sh: 1: <cmd>: not
   // found`). A wrapper such as a package manager can print the shell's line and exit with another code. Either way a
   // command is missing from the environment (PATH, or an uninstalled dependency), which a code fix cannot change.
-  // A test-only or prose-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
+  // A test-only, prose-only or comment-only run that exited 0 in time decided its check as passed, so its stderr is not scanned.
   const missing = results.filter(
-    ({ proseOnly, result, testOnly }) => testOnly?.passed !== true && proseOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
+    ({ commentOnly, proseOnly, result, testOnly }) => testOnly?.passed !== true && proseOnly?.passed !== true && commentOnly?.passed !== true && !result.timedOut && (result.exitCode === 127 || COMMAND_NOT_FOUND.test(result.stderr)),
   );
   if (missing.length > 0) {
     const listed = missing.map(({ command, result }) => `- ${command}:\n${evidence(result.stderr, 500)}`).join('\n');

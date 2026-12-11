@@ -466,7 +466,7 @@ summary line reads `<command>: passed in <ms>ms on the changed test files only (
 most 10 files and then ` and <M> more`. A test-only run that fails, times out or cannot start is discarded: the whole
 command runs and decides the check as described below, and its summary line ends with
 ` (after a failed test-only run of the changed test files)`. With `testOnlyFiles` unset, for a check without a
-template, or for a slice that is not test-only, every check runs as before.
+template, or for a slice that is not test-only, a check runs its whole command unless another rule below narrows it.
 
 The `factory_checks` reply of a run that ran the checks (passed or failed; not the reply that reuses stored results)
 holds one line right after the summary lines that starts `Test-only slice:` in two cases. On a test-only slice (the
@@ -502,8 +502,31 @@ a slice edits only `CODING_STANDARDS.md`. A pass decides the check and the whole
 line reads `<command>: passed in <ms>ms on a prose-only slice by its proseOnlyChecks command: <entry command>`. A
 prose-only run that fails, times out or cannot start is discarded: the whole command runs and decides the check as
 described below, and its summary line ends with ` (after a failed prose-only run)`. With `proseOnlyChecks` unset, for
-a check without an entry, or for a slice that is not prose-only, every check runs as before. A prose-only slice gets
-no hint line.
+a check without an entry, or for a slice that is not prose-only, a check runs its whole command unless another rule
+narrows it. A prose-only slice gets no hint line.
+
+`factory_checks` can also run a narrower command on a comment-only slice. A slice is comment-only when `git diff
+<parent branch>...HEAD` changes only files modified in place (no added, deleted, renamed, copied or mode-changed file)
+whose names end in `.ts`, `.mts` or `.cts`, both sides of each file are UTF-8 text with no NUL byte that parse with no
+syntax error and print the same code once comments are removed, and no added or removed line holds a directive comment
+or shebang (`@ts-`, `eslint-`, `/// <`, `#!`, `c8 ignore`, `istanbul ignore`, `v8 ignore`, `prettier-ignore`,
+`biome-ignore`, `@jsx`). This is the condition of the review diff rule for a comment-only diff. A slice that rewords one
+JSDoc line in `src/report.ts` is comment-only. Not comment-only: a changed string literal, an added, deleted or renamed
+`.ts` file, a comment change in a `.js` file, a `.ts` comment change together with a `README.md` change, an added
+`// eslint-disable-next-line` line, a `.ts` file with a syntax error, a file with a NUL byte, and an empty commit. When
+`commentOnlyChecks` has an entry for a check (key equal to the check command after trimming both; the value is a
+non-blank command that runs as given, with no `{files}` placeholder and no substitution) and the slice is
+comment-only, `factory_checks` runs that command instead of the whole check command. For example `"pnpm run test": "sh
+scripts/test.sh test/structure.test.ts"` runs only the structure test, because that test reads the comments in `src/`.
+A pass decides the check and the whole command does not run. The summary line reads `<command>: passed in <ms>ms on a
+comment-only slice by its commentOnlyChecks command: <entry command>`. A comment-only run that fails, times out or
+cannot start is discarded: the whole command runs and decides the check as described below, and its summary line ends
+with ` (after a failed comment-only run)`. The test-only rules take precedence: on a test-only slice a `testOnlyFiles`
+template runs for its check and a check without one runs its whole command (the `Test-only slice:` line lists those),
+on a slice that gets the line for every check each check runs its whole command, and in both cases the
+`commentOnlyChecks` entry never runs.
+With `commentOnlyChecks` unset, for a check without an entry, or for a slice that is not comment-only, a check runs its
+whole command unless another rule narrows it.
 
 `factory_checks` reruns each failed check command as a whole command, after an optional targeted run of only its failed
 test files. When `rerunFiles` has a template for the check (key equal to the check command after trimming both; the
@@ -559,6 +582,7 @@ none), as evidence for the orchestrator that an untouched test failed; it change
 | `testOnlyFiles` | `{}` | Per check command, a command template that runs only the changed test files of a test-only slice instead of the whole check command; a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must contain `{files}` |
 | `proseOnlyChecks` | `{}` | Per check command, a command that runs as given instead of the whole check command on a prose-only slice (every changed path is a root-level `.md` file, or a lowercase `.md` file under a `proseOnlyDirs` directory); a failed run falls back to the whole command. Keys are check commands (matched after trimming); every value must be non-blank |
 | `proseOnlyDirs` | `[]` | Repository-relative directories whose Markdown counts as prose on a prose-only slice: a lowercase `.md` file at any depth under a listed directory, case-sensitive. An entry has no leading or trailing `/`, no `\`, no empty, `.` or `..` segment and does not start with `-`. List only directories whose Markdown no test reads beyond what the `proseOnlyChecks` commands run (not `skills/` in this repository) |
+| `commentOnlyChecks` | `{}` | Per check command, a command that runs as given instead of the whole check command on a comment-only slice (every changed file is a modified `.ts`, `.mts` or `.cts` file whose code is the same on both sides apart from comments); a failed run falls back to the whole command, and the test-only rules take precedence. Keys are check commands (matched after trimming); every value must be non-blank |
 | `rerunFilesTries` | `3` | Most targeted runs per failed check |
 | `maxRounds` | `3` | Fix rounds per slice before the user decides to continue or pause; each continue, and each yes to the `/factory resume` question on a stalled run, adds this many |
 | `headlessMaxRounds` | `3` | Fix rounds per slice in a headless run (`/factory headless`), unless `--max-rounds` sets them. The run keeps the value from its start. A headless run never raises them: when a slice uses them up, its open items go on record as accepted-unresolved, or the run pauses when its checks are red; a red checks run that would take the last round (with 2 or more rounds) does not count it and pauses the run, so the last round stays for review findings; `/factory resume` of a run paused on red checks reruns the checks on the same commit without raising them, and other headless stalls stay paused. A fix round that red checks counted is given back when the checks pass on the same commit |

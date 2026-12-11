@@ -81,6 +81,7 @@ export function workspace(overrides: Partial<FactoryConfig> = {}): Workspace & D
       // The production default: a test that does not time out a check on purpose gets no
       // load-sensitive timeout; a test that does sets its own checkTimeoutMs.
       checkTimeoutMs: parseConfig({}).checkTimeoutMs,
+      commentOnlyChecks: {},
       factoryRepo: 'acme/factory',
       headless: parseConfig({}).headless,
       headlessMaxRounds: 3,

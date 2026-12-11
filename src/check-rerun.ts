@@ -122,19 +122,23 @@ const NESTED_MARKDOWN = /^(?:[^/]+\/)*[^/]+\.md$/;
 /**
  * The first run of a check. For a check with a `testOnlyFiles` template on a test-only slice (`testFiles` is the slice's
  * `changedTestFiles`) that is the template run on those files. Else, for a check with a `proseOnlyChecks` command on a
- * prose-only slice (`proseOnly`, the slice's `isProseOnlySlice`) it is that command, run as given. A run of either that
- * exits 0 in time decides the check as passed, and any other outcome (a failure, a timeout, a start that throws) is
+ * prose-only slice (`proseOnly`, the slice's `isProseOnlySlice`) it is that command, run as given. Else, for a check with a
+ * `commentOnlyChecks` command on a comment-only slice (`commentOnly`, the slice's `isCommentOnlySlice`) it is that command,
+ * run as given. A run of any of these that exits 0 in time decides the check as passed, and any other outcome (a failure, a timeout, a start that throws) is
  * discarded and the whole command runs instead. Otherwise it is the whole command. `shell` is the runner of every command
  * (a test passes a spy).
  */
-export async function runFirstCheck(ws: Workspace, command: string, testFiles: string[] | undefined, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell: typeof runShell = runShell, proseOnly = false): Promise<CheckRun> {
-  const { checkTimeoutMs, proseOnlyChecks, testOnlyFiles } = ws.config;
+export async function runFirstCheck(ws: Workspace, command: string, testFiles: string[] | undefined, env: NodeJS.ProcessEnv, signal?: AbortSignal, shell: typeof runShell = runShell, proseOnly = false, commentOnly = false): Promise<CheckRun> {
+  const { checkTimeoutMs, commentOnlyChecks, proseOnlyChecks, testOnlyFiles } = ws.config;
   const template = testFiles === undefined ? undefined : templateFor(testOnlyFiles, command);
   const proseCommand = proseOnly ? templateFor(proseOnlyChecks, command) : undefined;
-  const narrower: { run: string; mark: (passed: boolean) => Pick<CheckRun, 'proseOnly' | 'testOnly'> } | undefined =
+  const commentCommand = commentOnly ? templateFor(commentOnlyChecks, command) : undefined;
+  const narrower: { run: string; mark: (passed: boolean) => Pick<CheckRun, 'commentOnly' | 'proseOnly' | 'testOnly'> } | undefined =
     testFiles !== undefined && template !== undefined
       ? { run: targetedCommand(template, testFiles), mark: passed => ({ testOnly: { files: testFiles, passed } }) }
-      : proseCommand === undefined ? undefined : { run: proseCommand, mark: passed => ({ proseOnly: { command: proseCommand, passed } }) };
+      : proseCommand !== undefined
+        ? { run: proseCommand, mark: passed => ({ proseOnly: { command: proseCommand, passed } }) }
+        : commentCommand === undefined ? undefined : { run: commentCommand, mark: passed => ({ commentOnly: { command: commentCommand, passed } }) };
   if (narrower === undefined) return { command, result: await shell(command, ws.root, checkTimeoutMs, signal, env) };
   try {
     const run = await shell(narrower.run, ws.root, checkTimeoutMs, signal, env);
@@ -204,12 +208,14 @@ function listFiles(files: string[]) {
  * `on the changed test files only (test-only slice): <files>`, and when it failed the whole command's line ends
  * ` (after a failed test-only run of the changed test files)`. A check whose `proseOnlyChecks` command ran says so the same
  * way: ` on a prose-only slice by its proseOnlyChecks command: <command>` when it decided the check, and
- * ` (after a failed prose-only run)` after the whole command's line when it failed. */
+ * ` (after a failed prose-only run)` after the whole command's line when it failed. A check whose `commentOnlyChecks` command ran
+ * says so likewise: ` on a comment-only slice by its commentOnlyChecks command: <command>` and ` (after a failed comment-only run)`. */
 export function describeCheck(entry: CheckRun) {
-  const { command, proseOnly, result, testOnly } = entry;
+  const { command, commentOnly, proseOnly, result, testOnly } = entry;
   if (testOnly?.passed) return `${describeRun(command, result)} on the changed test files only (test-only slice): ${listFiles(testOnly.files)}`;
   if (proseOnly?.passed) return `${describeRun(command, result)} on a prose-only slice by its proseOnlyChecks command: ${redact(proseOnly.command)}`;
-  const fallback = testOnly === undefined ? proseOnly === undefined ? '' : ' (after a failed prose-only run)' : ' (after a failed test-only run of the changed test files)';
+  if (commentOnly?.passed) return `${describeRun(command, result)} on a comment-only slice by its commentOnlyChecks command: ${redact(commentOnly.command)}`;
+  const fallback = testOnly !== undefined ? ' (after a failed test-only run of the changed test files)' : proseOnly !== undefined ? ' (after a failed prose-only run)' : commentOnly !== undefined ? ' (after a failed comment-only run)' : '';
   return `${describeWholeCheck(entry)}${fallback}`;
 }
 

@@ -3,8 +3,8 @@ import type { CommandResult } from './exec.ts';
 import { redact } from './evidence.ts';
 import { runDir, type Run, type Slice, type Workspace, writeAtomic } from './run.ts';
 
-/** A check command and its runs: `first` is the failed first attempt of a check that ran again, `result` the last run. `testOnly` marks a check of a test-only slice that ran its `testOnlyFiles` template on the changed test files: `passed` when that run decided the check, else it failed and `result` is the whole command's run. `proseOnly` is the same for a prose-only slice and the check's `proseOnlyChecks` command (`command`). */
-export type CheckRun = { command: string; first?: CommandResult; result: CommandResult; targeted?: { files: string[]; passedOn: number; tries: number }; testOnly?: { files: string[]; passed: boolean }; proseOnly?: { command: string; passed: boolean } };
+/** A check command and its runs: `first` is the failed first attempt of a check that ran again, `result` the last run. `testOnly` marks a check of a test-only slice that ran its `testOnlyFiles` template on the changed test files: `passed` when that run decided the check, else it failed and `result` is the whole command's run. `proseOnly` is the same for a prose-only slice and the check's `proseOnlyChecks` command (`command`), and `commentOnly` for a comment-only slice and its `commentOnlyChecks` command. */
+export type CheckRun = { command: string; first?: CommandResult; result: CommandResult; targeted?: { files: string[]; passedOn: number; tries: number }; testOnly?: { files: string[]; passed: boolean }; proseOnly?: { command: string; passed: boolean }; commentOnly?: { command: string; passed: boolean } };
 
 /**
  * Keeps the first attempt's output of each check that failed and then passed on its rerun, in

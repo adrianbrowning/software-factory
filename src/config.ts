@@ -245,6 +245,19 @@ const configSchema = z
         });
       })
       .default([]),
+    /**
+     * Per check command, a command that runs as given instead of the whole check command on a comment-only slice: every changed
+     * file is modified in place and has a .ts, .mts or .cts name, and its code is the same on both sides apart from comments
+     * (the comment-only condition of the review diff rule). A test-only slice runs its `testOnlyFiles` template instead.
+     */
+    commentOnlyChecks: z
+      .record(z.string(), z.string())
+      .superRefine((commands, ctx) => {
+        for (const [key, command] of Object.entries(commands)) {
+          if (command.trim() === '') ctx.addIssue({ code: 'custom', message: `commentOnlyChecks "${key}" must not be blank`, path: [key] });
+        }
+      })
+      .default({}),
     /** Most targeted runs per failed check. */
     rerunFilesTries: positiveInt.default(3),
     /** Sink for review observations and accepted-unresolved findings the run defers. Unset: nothing can be deferred. */

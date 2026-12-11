@@ -70,6 +70,25 @@ describe('parseConfig proseOnlyChecks', () => {
   }
 });
 
+describe('parseConfig commentOnlyChecks', () => {
+  it('accepts commands and returns them unchanged', () => {
+    const config = parseConfig({ commentOnlyChecks: { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' } });
+    assert.deepEqual(config.commentOnlyChecks, { 'pnpm run test': 'sh scripts/test.sh test/structure.test.ts' });
+  });
+
+  it('defaults to no entries', () => {
+    assert.deepEqual(parseConfig({}).commentOnlyChecks, {});
+  });
+
+  for (const value of ['', '   ']) {
+    it(`rejects the blank value ${JSON.stringify(value)} with the issue message at the key's path`, () => {
+      assert.throws(() => parseConfig({ commentOnlyChecks: { 'pnpm run test': value } }), {
+        message: '.omp/factory.json: ✖ commentOnlyChecks "pnpm run test" must not be blank\n  → at commentOnlyChecks["pnpm run test"]',
+      });
+    });
+  }
+});
+
 describe('parseConfig proseOnlyDirs', () => {
   it('defaults to no directories', () => {
     assert.deepEqual(parseConfig({}).proseOnlyDirs, []);
