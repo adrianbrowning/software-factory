@@ -21,7 +21,7 @@ const SLICES = [slice('Feature'), slice('Later', [], { acceptance: ['Old criteri
 
 /**
  * Starts the interactive run 'demo' with the slices 01 "Feature" and 02 "Later" and takes slice 01, unless `start` is
- * false. `confirm` answers each dialog; `asked` holds each dialog's title and body.
+ * false. `answer` is the reply to each dialog (default true); `asked` holds each dialog's title and body.
  */
 async function amendRun(root: string, { answer = true, start = true }: { answer?: boolean; start?: boolean } = {}) {
   const tools = load();
