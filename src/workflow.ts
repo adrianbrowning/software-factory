@@ -20,7 +20,7 @@ import { reviewAction } from './reviewer-sessions.ts';
 import { rerunChecksAfterStall } from './given-back.ts';
 import { moveCarried } from './legacy-observations.ts';
 import { copyPauseCause } from './pause-cause.ts';
-import { clearReport, moveReportedToChecks, reportNamesOnly } from './report.ts';
+import { clearReport, moveReportedToChecks, reportCommitsAreCurrent } from './report.ts';
 import { alignToSliceBranch, head, ownCommits, requireClean, requireOnBranchClean, snapshot, switchCheckout } from './repo.ts';
 
 export const UNTRUSTED_NOTE =
@@ -673,7 +673,7 @@ export async function restartSlice(ws: Workspace, run: Run, slice: Slice) {
   slice.fixPath = undefined;
   slice.fixFromSha = undefined;
   slice.redReview = undefined;
-  if (!reportNamesOnly(ws, run, slice, own.map(commit => commit.sha))) clearReport(ws, run.feature, slice);
+  if (!reportCommitsAreCurrent(ws, run, slice, own.map(commit => commit.sha))) clearReport(ws, run.feature, slice);
   writeTicket(ws, run, slice);
 }
 
