@@ -1692,6 +1692,23 @@ describe('used-up fix budget', () => {
       });
     });
 
+    it('factory_checks accepts fix-round commits the report lists by uppercase hex prefixes of 12 and 7 characters, and runs the checks', async () => {
+      await resumeFix({
+        checks: counted,
+        report: 'round',
+        then: async (call, ws) => {
+          commit(ws, 'late.txt');
+          const [late, round] = sh(ws.root, 'log', '-2', '--format=%H').split('\n');
+          writeFileSync(
+            reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!),
+            `Implementer report:\nCommits:\n- ${round!.slice(0, 12).toUpperCase()} c\n- ${late!.slice(0, 7).toUpperCase()} late\nBehaviors:\n- none\nOpen:\n- none\n`,
+          );
+          await call('factory_checks', {});
+          assert.equal(runCount(ws), 1);
+        },
+      });
+    });
+
     it('factory_checks runs the checks once after the resume move when no commit was added', async () => {
       await resumeFix({ checks: counted, report: 'round', then: async (call, ws) => { await call('factory_checks', {}); assert.equal(runCount(ws), 1); } });
     });
