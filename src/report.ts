@@ -208,7 +208,7 @@ async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: Im
     const changed = await changedPaths(ws.root, `${slice.parentBranch}...refs/heads/${slice.branch}`);
     if (changed.length > 0 && changed.every(file => TEST_PATH.test(file))) {
       throw new Error(
-        `${prefix} its commits past ${slice.parentBranch} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`,
+        `${prefix} its commits past ${slice.parentBranch} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), save the change, run \`git restore --source=<slice parent> -- <file>\` to restore that one file, run the test, watch it fail, restore the saved change, run the test green again, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`,
       );
     }
     return;
@@ -219,7 +219,7 @@ async function refuseUntestedSeamedSlice(ws: Workspace, slice: Slice, report: Im
   }
   if (!seenRed) {
     throw new Error(
-      `${prefix} no behavior was seen red. To see a test red honestly: revert the production change for that test, run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red.`,
+      `${prefix} no behavior was seen red. To see a test red honestly: save the production change for that test, run \`git restore --source=<slice parent> -- <file>\` to restore that one file to its pre-change state, run the test, watch it fail, restore the saved change, run the test green again, and report the failing run as seenRed true with a one-line red. Do not use git stash: it can pick up or restore unrelated changes from other branches.`,
     );
   }
 }
