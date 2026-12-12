@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
-import { type Command, ctx, load } from './extension.ts';
+import { type Command, ctx, load, loadWithActiveTools } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
+import { followUpOverlap } from '../src/follow-up-overlap.ts';
 import { resetModuleState } from '../src/index.ts';
+import { carriedKeysLine } from '../src/legacy-observations.ts';
 import { readRun, statePath, ticketPath, withRun, type Workspace } from '../src/run.ts';
 import { runChecks } from '../src/review.ts';
 import { approvePlan, nextSlice, planSlices } from '../src/workflow.ts';
@@ -106,10 +108,19 @@ describe('factory_amend_slice', () => {
     writeFileSync(join(repo.root, 'docs/greeting.md'), 'The retry budget wording for reviewers.\n');
     sh(repo.root, 'add', 'docs/greeting.md');
     sh(repo.root, 'commit', '-qm', 'docs');
-    await withRun(ws, 'demo', run => { run.slices[0]!.status = 'done'; });
+    // A waiting carried item whose ledger observation of done slice 01 points at a file slice 01 changed, as factory_follow_up would report as overlap.
+    const key = '01-r1:thermo-greeting';
+    await withRun(ws, 'demo', run => {
+      run.slices[0]!.status = 'done';
+      run.observations = [{ id: 'thermo-greeting', key, location: 'docs/greeting.md:1', placement: 'carried', problem: 'p', to: 'end', review: '01-r1', slice: '01', title: 't' }];
+      run.waiting = [`### From green review 01-r1 of slice 01 "Feature"\n\nobservation\n\n${carriedKeysLine([key])}`];
+    });
+    assert.match(await followUpOverlap(repo.root, readRun(ws, 'demo')), /^Overlap with done slices \(file-level\):\n- 01-r1:thermo-greeting \(docs\/greeting\.md\)/);
     const reply = await call('factory_amend_slice', { acceptance: ['New criterion', 'Second'], slice: '02', whatToBuild: DOC_BUILD });
     assert.deepEqual(asked, [{ body: `What to build:\n${DOC_BUILD}\n\nAcceptance:\n- New criterion\n- Second`, title: 'Amend slice 02 "Later"?' }]);
     assert.match(reply, new RegExp(`^Slice 02 "Later" amended: whatToBuild, acceptance\\.\\nTicket updated: ${ticketPath(ws, 'demo', later()).replaceAll(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\nNext: [^\\n]+$`));
+    assert.doesNotMatch(reply, /Overlap with done slices/);
+    assert.doesNotMatch(asked[0]?.body ?? '', /Overlap with done slices/);
   });
 
   it('shows only the new acceptance list when only acceptance is given', async () => {
@@ -145,6 +156,12 @@ describe('factory_amend_slice', () => {
       const { call, later } = await refused(repo.root, { slice: '02' }, 'Give whatToBuild, acceptance or both to amend slice 02.');
       await call('factory_amend_slice', { slice: '02', whatToBuild: NEW_BUILD });
       assert.equal(later().whatToBuild, NEW_BUILD);
+    });
+
+    it('when acceptance is an empty list, by the tool\'s advertised schema', async () => {
+      using repo = tempRepo('factory-amend-', CHECKS_OK);
+      const { later } = await refused(repo.root, { acceptance: [], slice: '02' }, 'Validation failed for tool "factory_amend_slice":\n  - acceptance: Too small: expected array to have >=1 items');
+      assert.deepEqual(later().acceptance, ['Old criterion one', 'Old criterion two']);
     });
 
     it('when no slice has the id', async () => {
@@ -184,6 +201,17 @@ describe('factory_amend_slice', () => {
       };
       await refused(repo.root, { slice: '02', whatToBuild: NEW_BUILD }, 'Slice 01 is in review: its review data lists the later slices\' whatToBuild and acceptance, so no slice is amended while that review is open.', toReview);
     });
+  });
+});
+
+describe('factory_amend_slice activation', () => {
+  it('is active once factory_start starts a run', async () => {
+    using repo = tempRepo('factory-amend-', CHECKS_OK);
+    const { activeTools, tools } = loadWithActiveTools({ initialActive: ['factory_start'] });
+    const caller = { ...ctx('main', 'main'), cwd: repo.root, hasUI: true, sessionManager: { getSessionId: () => 'session' }, ui: { confirm: async () => true, notify() {} } };
+    assert.ok(!activeTools().includes('factory_amend_slice'));
+    await tools.get('factory_start')?.execute('id', { feature: 'demo', source: { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' } }, undefined, undefined, caller);
+    assert.ok(activeTools().includes('factory_amend_slice'));
   });
 });
 
