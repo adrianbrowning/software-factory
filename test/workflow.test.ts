@@ -1538,7 +1538,7 @@ describe('reopen', () => {
     assert.doesNotMatch(stored, /No implementer report was submitted/);
   });
 
-  /** Slice 02 active with one commit and a hand-written report; reopening 01 restarts 02 at checks, and `commits` renders the report's Commits items from that commit's short sha. */
+  /** Slice 02 active with one commit and a hand-written report; reopening 01 restarts 02 at checks, and `commits` renders the report's Commits items from that commit's short sha, which the commit is amended until it holds a letter a-f so case changes to it are real. */
   async function reopenWithReport(ws: Workspace, commits: (sha: string) => string[]) {
     await newRun(ws, [slice('First'), slice('Second', ['First'])]);
     await step(ws, run => nextSlice(ws, run));
@@ -1547,6 +1547,8 @@ describe('reopen', () => {
     await step(ws, run => completeSlice(ws, run));
     await step(ws, run => nextSlice(ws, run));
     commit(ws, 'second.test.ts');
+    const subject = sh(ws.root, 'log', '--format=%s', '-1');
+    for (let attempt = 1; !/[a-f]/.test(sh(ws.root, 'rev-parse', '--short=12', 'HEAD')); attempt++) sh(ws.root, 'commit', '--amend', '-q', '-m', subject, '-m', `attempt ${attempt}`);
     const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[1] ?? assert.fail('no slice'));
     writeAtomic(path, `Implementer report:\nCommits:\n${commits(sh(ws.root, 'rev-parse', '--short=12', 'HEAD')).map(item => `- ${item}`).join('\n')}\nBehaviors:\n- none\nOpen:\n- none\n`);
     assert.ok(existsSync(path));
@@ -1558,6 +1560,21 @@ describe('reopen', () => {
   it('removes the report with no Commits items of a slice that restarts at checks', async () => {
     using ws = workspace({ maxRounds: 2 });
     assert.ok(!existsSync(await reopenWithReport(ws, () => ['none'])));
+  });
+
+  it('keeps the report of a slice that restarts at checks when its only Commits item starts with an uppercase 12-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    let upper = '';
+    let sha = '';
+    const path = await reopenWithReport(ws, short => [`${(upper = (sha = short).toUpperCase())} 02: second.test.ts`]);
+    assert.equal(upper.length, 12);
+    assert.notEqual(upper, sha);
+    assert.equal(readFileSync(path, 'utf8'), `Implementer report:\nCommits:\n- ${upper} 02: second.test.ts\nBehaviors:\n- none\nOpen:\n- none\n`);
+  });
+
+  it('removes the report of a slice that restarts at checks when its only Commits item starts with a 6-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha.slice(0, 6)} 02: second.test.ts`])));
   });
 
   it('removes the report of a slice that restarts at checks when one Commits item names no current own commit', async () => {

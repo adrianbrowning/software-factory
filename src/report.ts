@@ -317,21 +317,21 @@ export function storedBehaviors(ws: Workspace, run: Run, slice: Slice) {
   return reportSection(ws, run, slice, 'Behaviors');
 }
 
+/** Whether a Commits item names one of `shas`: it starts with a hex prefix (at least 7 characters, any case) of it. */
+function itemNamesSha(item: string, shas: string[]) {
+  const prefix = commitPrefix(item);
+  return prefix !== undefined && shas.some(sha => sha.startsWith(prefix));
+}
+
 /** Whether the stored report's Commits section lists `sha`: an item starting with a hex prefix of it, at least 7 characters. */
 export function reportListsCommit(ws: Workspace, run: Run, slice: Slice, sha: string) {
-  return (reportSection(ws, run, slice, COMMITS) ?? []).some(item => {
-    const prefix = commitPrefix(item);
-    return prefix !== undefined && sha.startsWith(prefix);
-  });
+  return (reportSection(ws, run, slice, COMMITS) ?? []).some(item => itemNamesSha(item, [sha]));
 }
 
 /** Whether the stored report has at least one Commits item and every Commits item starts with a hex prefix (at least 7 characters) of one of `shas`. */
-export function reportNamesOnly(ws: Workspace, run: Run, slice: Slice, shas: string[]) {
+export function reportCommitsAreCurrent(ws: Workspace, run: Run, slice: Slice, shas: string[]) {
   const items = reportSection(ws, run, slice, COMMITS) ?? [];
-  return items.length > 0 && items.every(item => {
-    const prefix = commitPrefix(item);
-    return prefix !== undefined && shas.some(sha => sha.startsWith(prefix));
-  });
+  return items.length > 0 && items.every(item => itemNamesSha(item, shas));
 }
 
 /** Whether the stored report lists every sha in `shas` (at least one) in Commits and names no stop report in Open. */
