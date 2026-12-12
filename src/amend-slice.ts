@@ -4,9 +4,9 @@ import { activeSlice, addEvent, type Run, sliceIdSchema, type Workspace } from '
 import { writeTicket } from './workflow.ts';
 
 export const amendSliceSchema = z.object({
-  acceptance: z.array(z.string().min(1)).min(1).optional().describe('The new acceptance criteria; they replace the whole stored list'),
+  acceptance: z.array(z.string().min(1).max(500)).min(1).optional().describe('The new acceptance criteria; they replace the whole stored list'),
   slice: sliceIdSchema.describe('Id of the pending slice, for example "03"'),
-  whatToBuild: z.string().min(1).optional().describe('The new whatToBuild, replacing the stored one'),
+  whatToBuild: z.string().min(1).max(2000).optional().describe('The new whatToBuild, replacing the stored one'),
 });
 export type AmendSliceInput = z.infer<typeof amendSliceSchema>;
 

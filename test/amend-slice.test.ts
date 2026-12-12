@@ -164,6 +164,32 @@ describe('factory_amend_slice', () => {
       assert.deepEqual(later().acceptance, ['Old criterion one', 'Old criterion two']);
     });
 
+    it('when whatToBuild exceeds the schema upper bound', async () => {
+      using repo = tempRepo('factory-amend-', CHECKS_OK);
+      await refused(repo.root, { slice: '02', whatToBuild: 'x'.repeat(2001) }, 'Validation failed for tool "factory_amend_slice":\n  - whatToBuild: Too big: expected string to have <=2000 characters');
+    });
+
+    it('when whatToBuild is at the schema upper bound', async () => {
+      using repo = tempRepo('factory-amend-', CHECKS_OK);
+      const { call, later } = await amendRun(repo.root);
+      const atLimit = 'x'.repeat(2000);
+      await call('factory_amend_slice', { slice: '02', whatToBuild: atLimit });
+      assert.equal(later().whatToBuild, atLimit);
+    });
+
+    it('when an acceptance item exceeds the schema upper bound', async () => {
+      using repo = tempRepo('factory-amend-', CHECKS_OK);
+      await refused(repo.root, { acceptance: ['x'.repeat(501)], slice: '02' }, 'Validation failed for tool "factory_amend_slice":\n  - acceptance.0: Too big: expected string to have <=500 characters');
+    });
+
+    it('when an acceptance item is at the schema upper bound', async () => {
+      using repo = tempRepo('factory-amend-', CHECKS_OK);
+      const { call, later } = await amendRun(repo.root);
+      const atLimit = 'x'.repeat(500);
+      await call('factory_amend_slice', { acceptance: [atLimit], slice: '02' });
+      assert.deepEqual(later().acceptance, [atLimit]);
+    });
+
     it('when no slice has the id', async () => {
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       await refused(repo.root, { slice: '09', whatToBuild: NEW_BUILD }, 'No slice has id "09".');
