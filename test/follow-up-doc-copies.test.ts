@@ -88,6 +88,37 @@ describe('factory_follow_up doc-copy warning', () => {
     for (const text of [asked[0] ?? '', reply]) assert.doesNotMatch(text, /Warning: done slices/);
   });
 
+  it('counts a base name inside a longer name in an acceptance criterion as naming the file', async () => {
+    using repo = tempRepo('factory-doc-copies-', FILES);
+    const { asked, call } = await docRun(repo.root, [{ files: { 'docs/README.md': 'Each retry budget wording line stays.\n' }, title: 'Feature' }]);
+    const reply = await call('factory_follow_up', followUp({ acceptance: ['XREADME.md says it'] }));
+    for (const text of [asked[0] ?? '', reply]) assert.doesNotMatch(text, /Warning: done slices/);
+  });
+
+  it('does not compare key words of the follow-up\'s title and acceptance', async () => {
+    using repo = tempRepo('factory-doc-copies-', FILES);
+    const { asked, call } = await docRun(repo.root, [{ files: { 'docs/rules.md': 'Each retry budget wording line stays.\n' }, title: 'Feature' }]);
+    const reply = await call('factory_follow_up', followUp({ acceptance: ['The reply says the wording'], title: 'Wording', whatToBuild: 'Change the retry budget for reviewers.' }));
+    for (const text of [asked[0] ?? '', reply]) assert.doesNotMatch(text, /Warning: done slices/);
+  });
+
+  it('does not count the key words of the +++ file header', async () => {
+    using repo = tempRepo('factory-doc-copies-', FILES);
+    const { asked, call } = await docRun(repo.root, [{ files: { 'docs/retry-budget-wording.md': 'Something else entirely.\n' }, title: 'Feature' }]);
+    const reply = await call('factory_follow_up', followUp());
+    for (const text of [asked[0] ?? '', reply]) assert.doesNotMatch(text, /Warning: done slices/);
+  });
+
+  it('still lists the file when the user\'s git config colours diffs', async () => {
+    using repo = tempRepo('factory-doc-copies-', FILES);
+    sh(repo.root, 'config', 'color.diff', 'always');
+    const { asked, call } = await docRun(repo.root, [{ files: { 'docs/rules.md': 'Each retry budget wording line stays.\n' }, title: 'Feature' }]);
+    const reply = await call('factory_follow_up', followUp());
+    const block = `${WARNING}\n${line('docs/rules.md', '01', 'Feature', 'budget, retry, wording')}`;
+    assert.ok((asked[0] ?? '').includes(`\n\n${block}\n\nThe slice branches from `), asked[0] ?? '');
+    assert.ok(reply.includes(`.\n${block}\nNext: `), reply);
+  });
+
   it('does not list a file whose name does not end in .md', async () => {
     using repo = tempRepo('factory-doc-copies-', FILES);
     const { asked, call } = await docRun(repo.root, [{ files: { 'docs/rules.txt': 'Each retry budget wording line stays.\n', 'docs/rules.MD': 'Each retry budget wording line stays.\n' }, title: 'Feature' }]);

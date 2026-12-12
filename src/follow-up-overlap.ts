@@ -65,9 +65,10 @@ function addedLines(diff: string) {
 /**
  * The doc-copy warning line, then one `- <path>: slice <id> "<title>" added lines with the key words <w1>, <w2>, ...`
  * line per (done slice, `.md` file) pair, done slices in run order and paths in `git diff --name-only` order, where the
- * lines the slice's own commits add to the file (`git diff <parentBranch>..<branch> -- <path>`) share at least 3 distinct
- * key words (keyWords) with `proposed.whatToBuild`, listed alphabetically, and no acceptance criterion holds the path or
- * its base name. `''` when no pair is listed. It refuses nothing.
+ * lines the slice's own commits add to the file (`git diff <parentBranch>..<branch> -- <path>`, run with colour, external
+ * diff tools, textconv drivers and pathspec magic off so the user's git config cannot change its format) share at least 3
+ * distinct key words (keyWords) with `proposed.whatToBuild`, listed alphabetically, and no acceptance criterion holds the
+ * path or its base name. `''` when no pair is listed. It refuses nothing.
  */
 export async function followUpDocCopies(root: string, run: Run, proposed: Pick<SliceInput, 'acceptance' | 'whatToBuild'>) {
   const wanted = keyWords(proposed.whatToBuild);
@@ -76,7 +77,7 @@ export async function followUpDocCopies(root: string, run: Run, proposed: Pick<S
     const range = `${slice.parentBranch}..${slice.branch}`;
     const paths = (await git(root, 'diff', '--name-only', '-z', range)).split('\0').filter(path => path.endsWith('.md') && !proposed.acceptance.some(criterion => criterion.includes(path) || criterion.includes(basename(path))));
     for (const path of paths) {
-      const words = [...keyWords(addedLines(await git(root, 'diff', range, '--', path)).join('\n'))].filter(word => wanted.has(word)).sort();
+      const words = [...keyWords(addedLines(await git(root, '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', range, '--', path)).join('\n'))].filter(word => wanted.has(word)).sort();
       if (words.length >= 3) lines.push(`- ${path}: slice ${slice.id} "${slice.title}" added lines with the key words ${words.join(', ')}`);
     }
   }
