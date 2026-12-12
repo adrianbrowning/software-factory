@@ -1560,6 +1560,19 @@ describe('reopen', () => {
     assert.ok(!existsSync(await reopenWithReport(ws, () => ['none'])));
   });
 
+  it('keeps the report of a slice that restarts at checks when its only Commits item starts with an uppercase 12-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    let upper = '';
+    const path = await reopenWithReport(ws, sha => [`${(upper = sha.toUpperCase())} 02: second.test.ts`]);
+    assert.equal(upper.length, 12);
+    assert.equal(readFileSync(path, 'utf8'), `Implementer report:\nCommits:\n- ${upper} 02: second.test.ts\nBehaviors:\n- none\nOpen:\n- none\n`);
+  });
+
+  it('removes the report of a slice that restarts at checks when its only Commits item starts with a 6-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha.slice(0, 6)} 02: second.test.ts`])));
+  });
+
   it('removes the report of a slice that restarts at checks when one Commits item names no current own commit', async () => {
     using ws = workspace({ maxRounds: 2 });
     assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha} 02: second.test.ts`, 'deadbeef1234 02: stale'])));
