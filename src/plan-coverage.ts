@@ -10,7 +10,7 @@ const STOP_WORDS = new Set([
 ]);
 
 /** The lowercased tokens of `text` with 4 or more characters that are not stop-list words. */
-function keyWords(text: string) {
+export function keyWords(text: string) {
   return new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => word.length >= 4 && !STOP_WORDS.has(word)));
 }
 

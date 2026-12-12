@@ -10,7 +10,7 @@ import { filedDriftSection } from './filed-drift.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
-import { followUpOverlap } from './follow-up-overlap.ts';
+import { followUpDocCopies, followUpOverlap } from './follow-up-overlap.ts';
 import { carriedItemKeys } from './legacy-observations.ts';
 import { deferItems } from './deferred.ts';
 import { evidenceLine, redact } from './evidence.ts';
@@ -579,10 +579,11 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const planned = planFollowUp(ws, current, params);
       const carried = current.waiting.length === 0 ? '' : `\n\nThe slice also takes the carried items waiting on the run (${current.waiting.length}).`;
       const overlap = await followUpOverlap(ws.root, current);
+      const docCopies = await followUpDocCopies(ws.root, current, params);
       const head = `${params.whatToBuild}\n\nAcceptance:\n${params.acceptance.map(item => `- ${item}`).join('\n')}`;
-      // A headless gate event holds the whole overlap block: only the free text is clipped to the room left under GATE_BODY_LIMIT (none when the block fills it), and the gate gets no event limit.
+      // A headless gate event holds the whole overlap block and the whole doc-copy warning block, however long: only the free text is clipped to the room left under GATE_BODY_LIMIT (none when the blocks fill it), and the gate gets no event limit.
       const tail = `\n\nThe slice branches from ${planned.parentBranch}. The slices below it are not changed. The run needs a new retro before /factory submit.`;
-      const overlapPart = overlap === '' ? '' : `\n\n${overlap}`;
+      const overlapPart = `${overlap === '' ? '' : `\n\n${overlap}`}${docCopies === '' ? '' : `\n\n${docCopies}`}`;
       const room = Math.max(0, GATE_BODY_LIMIT - carried.length - overlapPart.length - tail.length - 1);
       // Redact before clipping, as the gate does, so a credential cut at the clip leaves no prefix below the redactor's length threshold.
       const safeHead = current.mode === 'headless' ? redact(head) : head;
@@ -594,7 +595,8 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       return withRun(ws, feature, run => {
         const slice = addFollowUp(ws, run, params);
         const taken = slice.carried.length === 0 ? '' : `, with the waiting carried items (${slice.carried.length})`;
-        return reply(`Slice ${slice.id} "${slice.title}" is added on ${slice.branch}${taken}.${overlap === '' ? '' : `\n${overlap}`}\nNext: ${nextAction(run)}`);
+        const notes = [overlap, docCopies].filter(Boolean).map(note => `\n${note}`).join('');
+        return reply(`Slice ${slice.id} "${slice.title}" is added on ${slice.branch}${taken}.${notes}\nNext: ${nextAction(run)}`);
       });
     },
   });

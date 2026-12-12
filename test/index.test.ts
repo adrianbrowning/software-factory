@@ -2290,6 +2290,21 @@ describe('used-up fix budget', () => {
       assert.ok(ticket.includes(changedKey) && ticket.includes(otherKey));
     });
 
+    it('puts the doc-copy warning after the overlap block in the dialog and the reply', async () => {
+      using repo = budgetRepo();
+      const { call, ws } = await budgetRun(repo.root, ['Feature']);
+      await queued(ws, call, ['ok']);
+      assert.equal(sh(ws.root, 'rev-parse', '--abbrev-ref', 'HEAD'), readRun(ws, 'demo').slices[0]?.branch);
+      commit(ws, 'rules.md', 'The retry budget wording.\n');
+      const asked: string[] = [];
+      const added = await call('factory_follow_up', { ...followUp, whatToBuild: 'Change the retry budget wording.' }, { confirm: async (_title: string, body: string) => (asked.push(body), true) });
+      const key = `${readRun(ws, 'demo').observations.find(entry => entry.id === 'thermo-ok')?.key}`;
+      const overlap = `Overlap with done slices (file-level):\n- ${key} (ok): slice 01 "Feature" changed this file; a factory_reopen of slice 01 that changes the same lines conflicts when this slice restacks onto it.`;
+      const docCopies = 'Warning: done slices of the run changed these Markdown files with key words of this slice\'s whatToBuild, and no acceptance criterion names them, so a copy of the rule this slice changes may be left unchanged. Name each copy in an acceptance criterion, or say why it stays unchanged. The warning refuses nothing.\n- rules.md: slice 01 "Feature" added lines with the key words budget, retry, wording';
+      assert.ok((asked[0] ?? '').includes(`(1).\n\n${overlap}\n\n${docCopies}\n\nThe slice branches from `), asked[0] ?? '');
+      assert.ok((added.content[0]?.text ?? '').includes(`(1).\n${overlap}\n${docCopies}\nNext: `), added.content[0]?.text ?? '');
+    });
+
     it('records the overlap block in the followUp gate event of a headless run', async () => {
       using repo = budgetRepo();
       const { call, ws } = await budgetRun(repo.root, ['Feature']);
