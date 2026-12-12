@@ -154,6 +154,7 @@ const gatePolicy = z.enum(['auto', 'stop']).default('auto');
 /** What a headless run does at each confirmation gate: proceed alone (auto) or pause the run (stop). Interactive runs never read it. `submission` is the exception: `stop` pauses nothing, it only keeps `submitHeadless` from opening PRs (see the README on `headless.submission`). */
 const headlessSchema = z
   .object({
+    amend: gatePolicy,
     carry: gatePolicy,
     checks: gatePolicy,
     decide: gatePolicy,

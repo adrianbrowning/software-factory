@@ -11,6 +11,7 @@ import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
 import { followUpDocCopies, followUpOverlap } from './follow-up-overlap.ts';
+import { amendBody, amendSlice, amendSliceSchema, planAmend } from './amend-slice.ts';
 import { carriedItemKeys } from './legacy-observations.ts';
 import { deferItems } from './deferred.ts';
 import { evidenceLine, redact } from './evidence.ts';
@@ -95,6 +96,7 @@ export const ORCHESTRATION_TOOLS = [
   'factory_place',
   'factory_reopen',
   'factory_follow_up',
+  'factory_amend_slice',
   'factory_status',
   'factory_retro',
 ];
@@ -597,6 +599,26 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
         const taken = slice.carried.length === 0 ? '' : `, with the waiting carried items (${slice.carried.length})`;
         const notes = [overlap, docCopies].filter(Boolean).map(note => `\n${note}`).join('');
         return reply(`Slice ${slice.id} "${slice.title}" is added on ${slice.branch}${taken}.${notes}\nNext: ${nextAction(run)}`);
+      });
+    },
+  });
+
+  tool({
+    caller: 'main',
+    description:
+      'Replace the whatToBuild, the whole acceptance list, or both, of one pending slice whose branch does not exist yet, after the user agreed. Refused when neither field is given, for an unknown, active or done slice, for a slice whose branch exists, and while the active slice is in review. No other field of the slice changes.',
+    label: 'Factory: amend slice',
+    name: 'factory_amend_slice',
+    schema: amendSliceSchema,
+    async run(params, { feature, ws }, ctx) {
+      // Every refusal comes before the dialog, so the dialog only offers an amend that can be applied.
+      const { slice } = await planAmend(ws, readRun(ws, feature), params);
+      if (!(await gate(ctx, ws, feature, 'amend', `Amend slice ${slice.id} "${slice.title}"?`, amendBody(params)))) {
+        return reply(`The user kept slice ${slice.id} unchanged. Ask how to word the change.`);
+      }
+      return withRun(ws, feature, async run => {
+        const amended = await amendSlice(ws, run, params);
+        return reply(`Slice ${amended.slice.id} "${amended.slice.title}" amended: ${amended.fields.join(', ')}.\nTicket updated: ${ticketPath(ws, run.feature, amended.slice)}\nNext: ${nextAction(run)}`);
       });
     },
   });

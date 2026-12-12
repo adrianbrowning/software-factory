@@ -18,7 +18,7 @@ beforeEach(() => resetModuleState());
 const SOURCE = { body: 'Do it', kind: 'text', ref: 'pasted', title: 'Demo' };
 const TICKET = { 'demo.md': '# Demo\n\nDo it.\n' };
 const CHECKS_OK = { ...TICKET, '.omp/factory.json': JSON.stringify({ baseRef: 'main', checks: ['test -f ok'] }) };
-const GATES = ['resume', 'plan', 'reslice', 'decide', 'seams', 'fix', 'carry', 'reopen', 'followUp', 'retro', 'checks', 'submission'] as const;
+const GATES = ['resume', 'plan', 'reslice', 'decide', 'seams', 'fix', 'carry', 'reopen', 'followUp', 'amend', 'retro', 'checks', 'submission'] as const;
 
 type Stage = 'intake' | 'active' | 'green' | 'done';
 type Reply = { content: { text: string }[] };
@@ -63,6 +63,7 @@ const GATED: { effect: (run: Run) => boolean; gate: (typeof GATES)[number]; para
   { effect: run => run.waiting.length === 1, gate: 'carry', params: { observations: ['thermo-naming'], to: 'end' }, stage: 'green', tool: 'factory_carry' },
   { effect: run => run.slices[0]?.status === 'active' && run.slices[0].doneSha !== undefined, gate: 'reopen', params: { reason: 'bug', slice: '01' }, stage: 'done', tool: 'factory_reopen' },
   { effect: run => run.slices.some(item => item.title === 'Polish'), gate: 'followUp', params: { acceptance: ['logged'], estimateTokens: 500, seams: ['cli'], title: 'Polish', whatToBuild: 'Polish' }, stage: 'done', tool: 'factory_follow_up' },
+  { effect: run => run.slices[1]?.whatToBuild === 'Amended', gate: 'amend', params: { slice: '02', whatToBuild: 'Amended' }, stage: 'active', titles: ['Feature', 'Later'], tool: 'factory_amend_slice' },
   {
     effect: run => run.retroRecorded,
     gate: 'retro',
@@ -85,10 +86,10 @@ describe('headless config', () => {
 });
 
 describe('headless gates', () => {
-  for (const { effect, gate, params, stage, tool } of GATED) {
+  for (const { effect, gate, params, stage, titles, tool } of GATED) {
     it(`${tool}: auto proceeds with no dialog and records an autonomous event naming "${gate}"`, async () => {
       using repo = tempRepo('factory-gate-', CHECKS_OK);
-      const { call, dialogs, ws } = await headlessRun(repo.root, stage, {});
+      const { call, dialogs, ws } = await headlessRun(repo.root, stage, {}, titles);
       await call(tool, params);
       assert.ok(effect(readRun(ws, 'demo')), `${tool} did not take effect`);
       assert.deepEqual(dialogs, []);
@@ -99,7 +100,7 @@ describe('headless gates', () => {
 
     it(`${tool}: stop pauses the run with a reason naming "${gate}" and throws`, async () => {
       using repo = tempRepo('factory-gate-', CHECKS_OK);
-      const { call, dialogs, ws } = await headlessRun(repo.root, stage, { [gate]: 'stop' });
+      const { call, dialogs, ws } = await headlessRun(repo.root, stage, { [gate]: 'stop' }, titles);
       const before = readRun(ws, 'demo');
       await assert.rejects(call(tool, params), new RegExp(`\\b${gate}\\b`));
       assert.deepEqual(dialogs, []);
