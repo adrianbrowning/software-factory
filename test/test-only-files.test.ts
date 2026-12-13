@@ -164,7 +164,7 @@ describe('factory_checks test-only mode: accepted test file names', () => {
 
 describe('factory_checks test-only mode: the whole command runs and never the template', () => {
   for (const file of ['test/fixtures/a.json', '__tests__/setup.js', 'src/index.ts', 'README.md']) {
-    it(`when the slice also changes ${file}`, async () => {
+    it(`when the slice also changes ${file}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup();
       commitFile(t.ws, 'test/a.test.ts');
       commitFile(t.ws, file);
@@ -172,7 +172,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
       await assertWholeCommandOnly(t);
     });
 
-    it(`when the slice changes only ${file}`, async () => {
+    it(`when the slice changes only ${file}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup();
       commitFile(t.ws, file);
       using _ws = t.ws;
@@ -180,7 +180,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     });
   }
 
-  it('when the slice also changes a non-test path', async () => {
+  it('when the slice also changes a non-test path', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'test/a.test.ts');
     commitFile(t.ws, 'work.txt');
@@ -195,7 +195,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     assert.equal((await assertWholeCommandOnly(t)).hint, '');
   });
 
-  it('when the slice deletes a test file', async () => {
+  it('when the slice deletes a test file', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ base: ['test/a.test.ts'] });
     sh(t.ws.root, 'rm', '-q', 'test/a.test.ts');
     sh(t.ws.root, 'commit', '-qm', 'remove test');
@@ -203,7 +203,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice renames a test file', async () => {
+  it('when the slice renames a test file', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ base: ['test/a.test.ts'] });
     sh(t.ws.root, 'mv', 'test/a.test.ts', 'test/c.test.ts');
     sh(t.ws.root, 'commit', '-qm', 'rename test');
@@ -211,7 +211,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes a test file whose name starts with a dash', async () => {
+  it('when the slice changes a test file whose name starts with a dash', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     writeFileSync(join(t.ws.root, '-a.test.ts'), 'x\n');
     sh(t.ws.root, 'add', '--', '-a.test.ts');
@@ -220,7 +220,7 @@ describe('factory_checks test-only mode: the whole command runs and never the te
     await assertWholeCommandOnly(t);
   });
 
-  it('when testOnlyFiles is unset', async () => {
+  it('when testOnlyFiles is unset', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ testOnly: {} });
     commitFile(t.ws, 'test/a.test.ts');
     using _ws = t.ws;

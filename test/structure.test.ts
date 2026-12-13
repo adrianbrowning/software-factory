@@ -105,6 +105,38 @@ export function someEveryAssertsOf(files: { name: string; source: string }[]) {
   return files.flatMap(file => someEveryAsserts(`test/${file.name}`, file.source));
 }
 
+const NO_ASSERTION_ALLOW = /allow-no-assertion:\s*[^\s*/"'`]/;
+
+/** The assertionFreeTestProblems messages for each {name, source} file whose name ends in `.test.ts`, prefixed `test/<name>`. */
+export function assertionFreeTestProblems(files: { name: string; source: string }[]) {
+  const found: string[] = [];
+  for (const file of files.filter(f => f.name.endsWith('.test.ts'))) {
+    const sf = ts.createSourceFile('x.ts', file.source, ts.ScriptTarget.Latest, true);
+    const lines = file.source.split('\n');
+    const hasAssertion = (body: ts.Node) => {
+      let holds = false;
+      const visit = (node: ts.Node) => {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'assert') holds = true;
+        ts.forEachChild(node, visit);
+      };
+      visit(body);
+      return holds;
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === 'it' || node.expression.text === 'test')) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+        const callback = node.arguments.find(arg => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+        if (callback !== undefined && !NO_ASSERTION_ALLOW.test(lines[line] ?? '') && !hasAssertion(callback.body)) {
+          found.push(`test/${file.name}:${line + 1}: it/test callback with no assertion call; add at least one assert call, or mark the it/test line with allow-no-assertion: <reason>`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return found;
+}
+
 const SUB_SECOND_SLEEP = /\bsleep +0\.[0-9]/;
 const SUB_SECOND_ALLOW = /allow-sub-second-sleep:\s*[^\s*/"'`]/;
 
@@ -858,6 +890,69 @@ describe('structure checks: the helpers', () => {
     const agents = 'The implementer test-scope wording sits in two places:\n\n- plain bullet\n\n- `other.md`: x.\n';
     assert.deepEqual(testScopeProblems(agents, new Map()), ['AGENTS.md: implementer test-scope wording list not found']);
   });
+
+  describe('assertionFreeTestProblems', () => {
+    const message = (line: number, name = 'x.test.ts') => `test/${name}:${line}: it/test callback with no assertion call; add at least one assert call, or mark the it/test line with allow-no-assertion: <reason>`;
+    const scan = (source: string, name = 'x.test.ts') => assertionFreeTestProblems([{ name, source }]);
+
+    it('flags an assertion-free it callback at the line of the it call', () => {
+      assert.deepEqual(scan("it('a', () => {\n  const x = 1;\n});"), [message(1)]);
+    });
+
+    it('flags a callback whose only statement is a call that is not on assert', () => {
+      assert.deepEqual(scan("it('a', () => {\n  run();\n});"), [message(1)]);
+    });
+
+    it('flags an assertion-free test callback at the line of the test call', () => {
+      assert.deepEqual(scan("test('a', () => {\n  const x = 1;\n});"), [message(1)]);
+    });
+
+    it('reports each offending callback in source order, each at its own line', () => {
+      const source = ["it('a', () => {", '  const x = 1;', '});', "it('b', () => {", '  assert.ok(x);', '});', "it('c', () => {", '  run();', '});'].join('\n');
+      assert.deepEqual(scan(source), [message(1), message(7)]);
+    });
+
+    it('passes a callback with assert.ok(...)', () => {
+      assert.deepEqual(scan("it('a', () => {\n  assert.ok(true);\n});"), []);
+    });
+
+    it('passes a callback with await assert.rejects(...)', () => {
+      assert.deepEqual(scan("it('a', async () => {\n  await assert.rejects(async () => {\n    throw new Error('boom');\n  });\n});"), []);
+    });
+
+    it('passes a callback with assert.throws(...) without await', () => {
+      assert.deepEqual(scan("it('a', () => {\n  assert.throws(() => {\n    throw new Error('boom');\n  });\n});"), []);
+    });
+
+    it('passes a callback whose assertion sits in a nested callback, and the outer callback when the assertion is nested too', () => {
+      const source = ["it('outer', () => {", "  it('inner', () => {", '    assert.ok(true);', '  });', '});'].join('\n');
+      assert.deepEqual(scan(source), []);
+      const nested = ["it('outer', () => {", '  run();', "  it('inner', () => {", '    assert.ok(true);', '  });', '});'].join('\n');
+      assert.deepEqual(scan(nested), []);
+    });
+
+    it('skips a callback whose it line holds allow-no-assertion: <reason>', () => {
+      assert.deepEqual(scan("it('a', () => { // allow-no-assertion: setup only\n  const x = 1;\n});"), []);
+      assert.deepEqual(scan("it('a', () => { /* allow-no-assertion: setup only */\n  const x = 1;\n});"), []);
+    });
+
+    it('does not skip a callback whose it line holds a marker with no reason', () => {
+      assert.deepEqual(scan("it('a', () => {\n  const x = 1;\n}); // allow-no-assertion:"), [message(1)]);
+      assert.deepEqual(scan("it('a', () => {\n  const x = 1;\n}); // allow-no-assertion:   "), [message(1)]);
+    });
+
+    it('does not skip a callback whose marker sits on the line above the it call', () => {
+      assert.deepEqual(scan("// allow-no-assertion: setup only\nit('a', () => {\n  const x = 1;\n});"), [message(2)]);
+    });
+
+    it('ignores member forms such as it.skip and non-test calls', () => {
+      assert.deepEqual(scan("it.skip('a', () => {\n  const x = 1;\n});\nrun('b', () => {\n  const y = 2;\n});"), []);
+    });
+
+    it('skips a file whose name does not end in .test.ts', () => {
+      assert.deepEqual(scan("it('a', () => {\n  const x = 1;\n});", 'helpers.ts'), []);
+    });
+  });
 });
 
 describe('module mocking ban: the helpers', () => {
@@ -1193,6 +1288,14 @@ describe('structure of test/', () => {
 
   it('has no mock.module call', () => {
     assert.deepEqual(testFiles.flatMap(file => mockModuleCalls(`test/${file.name}`, file.source)), []);
+  });
+
+  it('has no it/test callback without an assertion call, and still finds one in a fixture file in a temp dir', () => {
+    assert.deepEqual(assertionFreeTestProblems(testFiles), []);
+    using temp = tempDir('no-assertion-');
+    const fixture = join(temp.root, 'no-assertion.test.ts');
+    writeFileSync(fixture, "it('a', () => {\n  const x = 1;\n});\n");
+    assert.deepEqual(assertionFreeTestProblems([{ name: 'no-assertion.test.ts', source: readFileSync(fixture, 'utf8') }]), ['test/no-assertion.test.ts:1: it/test callback with no assertion call; add at least one assert call, or mark the it/test line with allow-no-assertion: <reason>']);
   });
 
   it('has no module-mocks flag in scripts/test.sh', () => {

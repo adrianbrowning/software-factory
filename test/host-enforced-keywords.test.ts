@@ -89,7 +89,7 @@ describe('hostEnforcedKeywords', () => {
     assert.throws(() => compare(actual.slice(1), INVENTORY), new RegExp(`in the inventory but not in the schemas: ${render(actual[0]!).replaceAll('/', '\\/')}`));
   });
 
-  it('matches the audited inventory for every registered tool', () => {
+  it('matches the audited inventory for every registered tool', () => { // allow-no-assertion: compare asserts by throwing on a mismatch
     compare(hostEnforcedKeywords([...load().values()]), INVENTORY);
   });
 });

@@ -526,7 +526,7 @@ describe('model routing', () => {
   it('records nothing, without throwing, for a scout turn outside any factory run', async () => {
     using repo = routedRepo(undefined);
     writeFileSync(join(repo.root, '.omp/factory.json'), '{not json');
-    await repo.child('scout', 'x/e', 'low').turn();
+    assert.equal(await repo.child('scout', 'x/e', 'low').turn(), undefined);
   });
 
   it('records nothing, without throwing, for a scout turn outside any git repo while a run is active', async () => {

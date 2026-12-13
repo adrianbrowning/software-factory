@@ -182,14 +182,14 @@ describe('factory_checks prose-only mode: an entry run that does not pass falls 
 });
 
 describe('factory_checks prose-only mode: a slice that is not prose-only runs the whole command and never the entry', () => {
-  it('when the slice changes only docs/guide.md', async () => {
+  it('when the slice changes only docs/guide.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'docs/guide.md');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes README.md together with src/a.ts', async () => {
+  it('when the slice changes README.md together with src/a.ts', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'README.md');
     commitFile(t.ws, 'src/a.ts');
@@ -197,7 +197,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes only README.MD', async () => {
+  it('when the slice changes only README.MD', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     // Through the index, not the working tree: on a case-insensitive file system README.MD would overwrite the committed README.md.
     const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
@@ -209,28 +209,28 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes only skills/software-factory/SKILL.md', async () => {
+  it('when the slice changes only skills/software-factory/SKILL.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'skills/software-factory/SKILL.md');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes only notes.markdown', async () => {
+  it('when the slice changes only notes.markdown', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'notes.markdown');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes only test_notes.md', async () => {
+  it('when the slice changes only test_notes.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'test_notes.md');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice changes only a.test.md', async () => {
+  it('when the slice changes only a.test.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     commitFile(t.ws, 'a.test.md');
     using _ws = t.ws;
@@ -238,7 +238,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
   });
 
   for (const name of ['test_notes.md', 'a.test.md']) {
-    it(`when the slice changes README.md together with ${name}`, async () => {
+    it(`when the slice changes README.md together with ${name}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup();
       commitFile(t.ws, 'README.md');
       commitFile(t.ws, name);
@@ -247,7 +247,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     });
   }
 
-  it('when the slice changes a root .md file whose name starts with a dash', async () => {
+  it('when the slice changes a root .md file whose name starts with a dash', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     writeFileSync(join(t.ws.root, '-x.md'), 'x\n');
     sh(t.ws.root, 'add', '--', '-x.md');
@@ -256,7 +256,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice deletes a committed root OLD.md', async () => {
+  it('when the slice deletes a committed root OLD.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ base: ['OLD.md'] });
     sh(t.ws.root, 'rm', '-q', 'OLD.md');
     sh(t.ws.root, 'commit', '-qm', 'remove OLD.md');
@@ -264,7 +264,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice renames a root .md file, which lists its deleted old path', async () => {
+  it('when the slice renames a root .md file, which lists its deleted old path', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ base: ['OLD.md'] });
     sh(t.ws.root, 'mv', 'OLD.md', 'NEW.md');
     sh(t.ws.root, 'commit', '-qm', 'rename OLD.md');
@@ -272,7 +272,7 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     await assertWholeCommandOnly(t);
   });
 
-  it('when the slice has an empty diff (an empty commit)', async () => {
+  it('when the slice has an empty diff (an empty commit)', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup();
     sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty');
     using _ws = t.ws;
@@ -305,7 +305,7 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
   }
 
   for (const file of ['docs/guide.txt', 'docsx/guide.md', 'skills/software-factory/SKILL.md', 'docs/test_notes.md', 'docs/a.test.md']) {
-    it(`runs the whole command only when the slice changes only ${file}`, async () => {
+    it(`runs the whole command only when the slice changes only ${file}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup({ dirs: DOCS });
       commitFile(t.ws, file);
       using _ws = t.ws;
@@ -314,7 +314,7 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
   }
 
   for (const path of ['docs/guide.MD', 'Docs/guide.md']) {
-    it(`runs the whole command only when the slice changes only ${path}`, async () => {
+    it(`runs the whole command only when the slice changes only ${path}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup({ dirs: DOCS });
       // Through the index, not the working tree: on a case-insensitive file system the path would collide with a committed one.
       const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
@@ -326,7 +326,7 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
     });
   }
 
-  it('runs the whole command only when the slice changes a directory that differs from the listed one only by Unicode normalization', async () => {
+  it('runs the whole command only when the slice changes a directory that differs from the listed one only by Unicode normalization', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ dirs: ['caf\u00e9'] });
     const path = 'cafe\u0301/guide.md';
     // Through the index, with git's macOS precomposition off: otherwise git itself would rewrite the NFD spelling to NFC.
@@ -339,7 +339,7 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
     await assertWholeCommandOnly(t);
   });
 
-  it('runs the whole command only when the slice deletes a committed docs/old.md', async () => {
+  it('runs the whole command only when the slice deletes a committed docs/old.md', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ dirs: DOCS, base: ['docs/old.md'] });
     sh(t.ws.root, 'rm', '-q', 'docs/old.md');
     sh(t.ws.root, 'commit', '-qm', 'remove docs/old.md');
@@ -347,7 +347,7 @@ describe('factory_checks prose-only mode: proseOnlyDirs counts Markdown under a 
     await assertWholeCommandOnly(t);
   });
 
-  it('runs the whole command only when docs/guide.md changes together with src/a.ts', async () => {
+  it('runs the whole command only when docs/guide.md changes together with src/a.ts', async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
     const t = await setup({ dirs: DOCS });
     commitFile(t.ws, 'docs/guide.md');
     commitFile(t.ws, 'src/a.ts');
