@@ -1292,6 +1292,7 @@ describe('structure of test/', () => {
 
   it('has no it/test callback without an assertion call, and still finds one in a fixture file in a temp dir', () => {
     assert.deepEqual(assertionFreeTestProblems(testFiles), []);
+    assert.ok(testFiles.length > 0, `no test files scanned: ${TESTS}`);
     using temp = tempDir('no-assertion-');
     const fixture = join(temp.root, 'no-assertion.test.ts');
     writeFileSync(fixture, "it('a', () => {\n  const x = 1;\n});\n");

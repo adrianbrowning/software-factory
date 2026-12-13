@@ -36,7 +36,7 @@ Never wrap `.some()` or `.every()` in `assert.ok`: it prints only `false`. Use `
 
 ## Tests with no assertion
 
-Every `it()` or `test()` callback in a top-level `test/*.ts` file holds at least one assertion call: a call on the plain `assert` identifier at any depth of the body, `await assert.rejects(...)` included. A callback whose `it()` or `test()` line carries `allow-no-assertion: <reason>` is exempt; the marker belongs on the line of the call, not on the closing `});` line. `test/structure.test.ts` enforces it with a `file:line` message.
+Every `it()` or `test()` callback in a top-level `test/*.test.ts` file holds at least one assertion call: a call on the plain `assert` identifier at any depth of the body, `await assert.rejects(...)` included. A callback whose `it()` or `test()` line carries `allow-no-assertion: <reason>` is exempt; the marker belongs on the line of the call, not on the closing `});` line. `test/structure.test.ts` enforces it with a `file:line` message.
 
 Example (issue-970 slice 01, past history): slice 01 committed the test 'accepts fixWarnings for a kept blocking and an escalated finding, and without fixWarnings' with no assertion call. The testing reviewer caught it as high, the validator downgraded it to a missing-test observation, and it cost follow-up slice 02.
 
