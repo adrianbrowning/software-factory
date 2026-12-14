@@ -8,7 +8,7 @@ import { type Command, ctx, load } from './extension.ts';
 import { loadConfig } from '../src/config.ts';
 import { forgetRun, readRun, runDir, saveRun, statePath, withRun } from '../src/run.ts';
 import { loadSource } from '../src/gates.ts';
-import { fetchGithubIssue, githubSource, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
+import { fetchGithubIssue, githubSource, type GithubIssue, sourceAdvertisedSchema, sourceInputSchema } from '../src/source.ts';
 import { resetModuleState } from '../src/index.ts';
 import { baseCommitsSection, headlessTarget } from '../src/headless-target.ts';
 import { issueGh, prependPath, sh, slice, tempDir, tempRepo } from './helpers.ts';
@@ -353,10 +353,11 @@ describe('factory_start filing time', () => {
 
   it('githubSource stores createdAt on the primary and each related item, and omits it when absent', async () => {
     const approve = async () => true;
-    const withTime = await githubSource('242', { ...issue('242'), authorAssociation: 'OWNER', createdAt: 'A' } as never, approve, [{ issue: { ...issue('126'), authorAssociation: 'OWNER', createdAt: 'B' } as never, ref: '126' }], 'o/r');
+    const mkIssue = (n: string): GithubIssue => ({ author: 'owner', authorAssociation: 'OWNER', body: `Text ${n}.`, comments: [], title: `T${n}`, url: `https://github.com/o/r/issues/${n}` });
+    const withTime = await githubSource('242', { ...mkIssue('242'), createdAt: 'A' }, approve, [{ issue: { ...mkIssue('126'), createdAt: 'B' }, ref: '126' }], 'o/r');
     assert.equal(withTime.createdAt, 'A');
     assert.equal(withTime.related?.[0]?.createdAt, 'B');
-    const without = await githubSource('242', { ...issue('242'), authorAssociation: 'OWNER' } as never, approve, [{ issue: { ...issue('126'), authorAssociation: 'OWNER' } as never, ref: '126' }], 'o/r');
+    const without = await githubSource('242', mkIssue('242'), approve, [{ issue: mkIssue('126'), ref: '126' }], 'o/r');
     assert.equal('createdAt' in without, false);
     assert.equal('createdAt' in (without.related?.[0] ?? {}), false);
   });
