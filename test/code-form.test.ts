@@ -45,14 +45,14 @@ describe('codeHashes', () => {
       assert.notEqual(hash('src/x.ts', a), hash('src/x.ts', b), `${a} vs ${b}`);
     };
 
-    it('ignores a change in string or template text that holds a space', () => {
+    it('ignores a change in string or template text that holds a space', () => { // allow-no-assertion: the same helper asserts through assert.equal
       same("const m = 'Run the checks.';", "const m = 'Run every check.';");
       same('const m = `Review ${id} is open.`;', 'const m = `Review ${id} opened.`;');
       same('const m = `a ${x} b ${y} c`;', 'const m = `d ${x} e ${y} f`;');
       same('const m = `one two`;', 'const m = `three four`;');
     });
 
-    it('ignores prose in call arguments, new Error arguments, object values, returns, array elements, assignments and non-comparison operands', () => {
+    it('ignores prose in call arguments, new Error arguments, object values, returns, array elements, assignments and non-comparison operands', () => { // allow-no-assertion: the differ helper asserts through assert.notEqual
       const wrap: ((t: string) => string)[] = [
         (t) => `f(${t});`,
         (t) => `throw new Error(${t});`,
@@ -69,27 +69,27 @@ describe('codeHashes', () => {
       }
     });
 
-    it('keeps the key of a destructuring pattern and the property name of an import or export specifier', () => {
+    it('keeps the key of a destructuring pattern and the property name of an import or export specifier', () => { // allow-no-assertion: the differ helper asserts through assert.notEqual
       differ("declare const o: any; const { 'a b': x } = o; export const v = x;", "declare const o: any; const { 'a c': x } = o; export const v = x;");
       differ("import { 'a b' as x } from './m.ts'; export const v = x;", "import { 'a c' as x } from './m.ts'; export const v = x;");
       differ("const x = 1; export { x as 'a b' };", "const x = 1; export { x as 'a c' };");
     });
 
-    it('ignores a change in a literal type or import type argument that holds a space', () => {
+    it('ignores a change in a literal type or import type argument that holds a space', () => { // allow-no-assertion: the same helper asserts through assert.equal
       same("type M = 'Run the checks.';", "type M = 'Run every check.';");
       same("type M = 'a b' | 'c d';", "type M = 'a x' | 'c y';");
       same("type T = import('./a b.ts').X;", "type T = import('./a c.ts').X;");
       same("type T = U['a b'];", "type T = U['a c'];");
     });
 
-    it('keeps text without a space, a changed substitution, and a space added or removed', () => {
+    it('keeps text without a space, a changed substitution, and a space added or removed', () => { // allow-no-assertion: the differ helper asserts through assert.notEqual
       differ("const m = 'warning';", "const m = 'warn';");
       differ("const m = '--no-renames';", "const m = '-M';");
       differ("const m = 'Run it';", "const m = 'Run';");
       differ('const m = `Review ${id} is open.`;', 'const m = `Review ${run} is open.`;');
     });
 
-    it('keeps the text of a template that is a comparison operand, case label or element access, and tells prose from an empty literal', () => {
+    it('keeps the text of a template that is a comparison operand, case label or element access, and tells prose from an empty literal', () => { // allow-no-assertion: the differ helper asserts through assert.notEqual
       const wrap: ((t: string) => string)[] = [
         (t) => `const v = x === ${t};`,
         (t) => `const v = ${t} !== x;`,
@@ -108,7 +108,7 @@ describe('codeHashes', () => {
       differ('const m = `a ${x} b`;', 'const m = `${x}`;');
     });
 
-    it('keeps literal text in module specifiers, property names, element access, comparisons and case labels', () => {
+    it('keeps literal text in module specifiers, property names, element access, comparisons and case labels', () => { // allow-no-assertion: the differ helper asserts through assert.notEqual
       differ("import { a } from './a b.ts';", "import { a } from './a c.ts';");
       differ("export * from './a b.ts';", "export * from './a c.ts';");
       differ("const m = import('./a b.ts');", "const m = import('./a c.ts');");

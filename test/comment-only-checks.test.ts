@@ -329,7 +329,7 @@ describe('factory_checks comment-only mode: a slice that is not comment-only run
     'an empty diff (an empty commit)': [{}, t => sh(t.ws.root, 'commit', '--allow-empty', '-qm', 'empty')],
   };
   for (const [name, [base, change]] of Object.entries(cases)) {
-    it(`when the slice has ${name}`, async () => {
+    it(`when the slice has ${name}`, async () => { // allow-no-assertion: assertWholeCommandOnly asserts the reply
       const t = await setup({ base });
       using _ws = t.ws;
       change(t);

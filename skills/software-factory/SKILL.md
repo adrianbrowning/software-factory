@@ -180,6 +180,11 @@ Never commit on a done slice's branch: no check or review sees that commit, and 
 
 ## 5. Retro
 
+When a retro finding or the retro's own text names a claim about which agent produced a text
+(for example 'the stricter text came from the validator'), the retro cites the transcript line
+that shows which agent produced that text, naming the agent (its label) and the tool call, from
+the run's own session or from a factory subagent transcript through `history://<id>`.
+
 Read `skill://retro` and apply it to this run. Primary sources: this session, `history://<id>` for the factory subagents, `factory_status` (fix rounds, check failures, findings by domain, peak implementer context, compactions, re-slices, and the actual model and thinking level of each spawned agent in each slice's `agents` and in `agentsOutsideSlices`: compare them with the run's snapshot `models`, and a record's `thinking` with the run's recorded `spawnThinking`, to spot a fallback or a mismatch: a `thinking` that differs from the recorded level means omp clamped it or the child's own thinking pin did not take), and the run directory (`fixes/`, `reviews/`).
 
 A 'warning' run event about stale `src/` or `agents/` files names the slices not done when it was recorded; those slices ran with the loaded gates, so the retro counts a gate that their loaded code lacked as not exercised on them. The warning sorts the stale files into loaded gate code, loaded agent definitions and files not loaded through static imports; a file it lists as not loaded through static imports ran on those slices only if loaded code imported it by a computed `import()` specifier, so its stale copy did not affect them otherwise. This holds for interactive and headless retros alike.

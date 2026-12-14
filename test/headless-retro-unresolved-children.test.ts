@@ -41,7 +41,7 @@ describe('headless retro: a split Record slice accepted unresolved', () => {
     assert.match(readFileSync(ticketPath(ws, 'demo', run.slices[3] ?? assert.fail('no retry slice')), 'utf8'), /naming/);
   }
 
-  it('a later child of a resliced Record slice accepted unresolved sends its items to the one retry Record slice; the clean first child alone does not', () => failSecondChild(false));
+  it('a later child of a resliced Record slice accepted unresolved sends its items to the one retry Record slice; the clean first child alone does not', () => failSecondChild(false)); // allow-no-assertion: failSecondChild asserts through assert.equal and assert.match
 
-  it('the same holds when the split Record slice came from a state file with no batch label', () => failSecondChild(true));
+  it('the same holds when the split Record slice came from a state file with no batch label', () => failSecondChild(true)); // allow-no-assertion: failSecondChild asserts through assert.equal and assert.match
 });

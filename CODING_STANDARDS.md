@@ -34,6 +34,18 @@ Tests that assert on a section of a review data file extract it with `dataSectio
 
 Never wrap `.some()` or `.every()` in `assert.ok`: it prints only `false`. Use `assert.deepEqual(arr.filter(x => !pred(x)), [])` for `every`, `assert.ok(arr.find(pred), message with the array)` or `assert.match` on the found item for `some`, and `assert.deepEqual(arr.filter(pred), [])` for `!some`. `test/structure.test.ts` enforces it.
 
+## Tests with no assertion
+
+Every `it()` or `test()` callback in a top-level `test/*.test.ts` file holds at least one assertion call: a call on the plain `assert` identifier at any depth of the body, `await assert.rejects(...)` included. A callback whose `it()` or `test()` line carries `allow-no-assertion: <reason>` is exempt; the marker belongs on the line of the call, not on the closing `});` line. `test/structure.test.ts` enforces it with a `file:line` message.
+
+Example (issue-970 slice 01, past history): slice 01 committed the test 'accepts fixWarnings for a kept blocking and an escalated finding, and without fixWarnings' with no assertion call. The testing reviewer caught it as high, the validator downgraded it to a missing-test observation, and it cost follow-up slice 02.
+
+## Order assertions with indexOf
+
+When a test compares the positions of two texts to verify their order, it first asserts that each searched text is present: every `indexOf` used in the comparison must return a value `>= 0`, and the test asserts that before it compares the positions. Without the presence check, a missing text (where `indexOf` returns `-1`) can pass the order comparison by accident. This is a reviewer judgement rule; no test enforces it.
+
+Example (issue-970 slice 01, past history): the ordering test compared `indexOf` positions without asserting each index is `>= 0`, so a missing `- Breaks decision` line still passed the order check. The review observation id is `test-validity-order-assertion-passes-when-decision-line-missing`.
+
 ## Reply lines in tests
 
 A test outside the feature that owns a reply or summary line matches only that line's stable part, for example the command and the exit code. Only the owning feature's tests pin the full wording, so a wording change breaks one test file.

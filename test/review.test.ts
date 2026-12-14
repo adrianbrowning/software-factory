@@ -625,7 +625,8 @@ describe('autonomous decisions', { concurrency: 4 }, () => {
     for (const domain of REVIEW_DOMAINS) {
       await step(ws, run => submitDomain(ws, run, { agentId: domain, domain, findings: domain === 'react-ts' ? [cited] : [], reviewId, ...noFixItems(domain) }));
     }
-    await step(ws, run => submitValidation(ws, run, { agentId: 'v', dropped: [{ id: 'react-ts-cited', reason: 'decision replaced' }], keep: [], reviewId }));
+    const result = await step(ws, run => submitValidation(ws, run, { agentId: 'v', dropped: [{ id: 'react-ts-cited', reason: 'decision replaced' }], keep: [], reviewId }));
+    assert.equal(result.dropped, 1);
   });
 
   for (const mode of ['interactive', 'headless'] as const) {
