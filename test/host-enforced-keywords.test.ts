@@ -57,6 +57,7 @@ const INVENTORY: (Located & { reason: string })[] = [
   { tool: 'factory_carry', pointer: '/properties/to', keyword: 'anyOf', reason: 'slice id or "end"; planCarry accepts only those two, and for any other string its message is "No slice <to>.", which a refusal by the union replaces without losing a rule' },
   { tool: 'factory_carry', pointer: '/properties/to/anyOf/0', keyword: 'pattern', reason: SLICE_ID },
   { tool: 'factory_reopen', pointer: '/properties/slice', keyword: 'pattern', reason: SLICE_ID },
+  { tool: 'factory_amend_slice', pointer: '/properties/slice', keyword: 'pattern', reason: SLICE_ID },
 ];
 
 const sortKey = (entry: Located) => render(entry);

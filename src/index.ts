@@ -10,7 +10,8 @@ import { filedDriftSection } from './filed-drift.ts';
 import { flaggedFilesSection } from './flagged-files.ts';
 import { newChecksSection } from './new-checks.ts';
 import { gitArchWarning } from './git-arch.ts';
-import { followUpOverlap } from './follow-up-overlap.ts';
+import { followUpDocCopies, followUpOverlap } from './follow-up-overlap.ts';
+import { amendBody, amendSlice, amendSliceSchema, planAmend } from './amend-slice.ts';
 import { carriedItemKeys } from './legacy-observations.ts';
 import { deferItems } from './deferred.ts';
 import { evidenceLine, redact } from './evidence.ts';
@@ -72,6 +73,7 @@ import {
   summarize,
 } from './workflow.ts';
 import { fileFactoryIssues, type FiledIssues, headlessRetroGateBody, parseRetro, recordRetro, retroPlanWarning, retroDrafts, retroIssueBody, retroSchema, retroTitle } from './retro.ts';
+import { planCoverageWarning } from './plan-coverage.ts';
 import { sourceAdvertisedSchema, sourceInputSchema } from './source.ts';
 
 const DEFAULT_FACTORY_REPO = 'adrianbrowning/software-factory';
@@ -94,6 +96,7 @@ export const ORCHESTRATION_TOOLS = [
   'factory_place',
   'factory_reopen',
   'factory_follow_up',
+  'factory_amend_slice',
   'factory_status',
   'factory_retro',
 ];
@@ -390,14 +393,18 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const where = `Slice 01 branches from ${base.baseRef} (${base.baseSha.slice(0, 12)}); ${target}.`;
       const warning = retroPlanWarning(current.source, slices);
       const note = warning === undefined ? '' : `${warning}\n\n`;
-      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${planSummary(slices)}`))) {
+      const coverage = planCoverageWarning(slices);
+      const coverageNote = coverage === undefined ? '' : `${coverage}\n\n`;
+      // A headless gate event keeps the whole coverage block, however long: only the rest of the body is clipped at GATE_BODY_LIMIT.
+      const eventLimit = GATE_BODY_LIMIT + redact(coverageNote).length;
+      if (!(await gate(ctx, ws, feature, 'plan', `Approve ${slices.length} slices for "${feature}"?`, `${where}\n\n${note}${coverageNote}${planSummary(slices)}`, eventLimit))) {
         return reply('The user rejected the plan. Ask what to change, then call factory_plan again.');
       }
       const run = await withRun(ws, feature, current => {
         approvePlan(ws, current, planSlices(ws, current, params.slices, base), base);
         return current;
       });
-      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}Next: ${nextAction(run)}`);
+      return reply(`Plan approved. Tickets are in ${posix.join(ws.config.scratchDir, feature, 'issues')}.\n${warning === undefined ? '' : `${warning}\n`}${coverage === undefined ? '' : `${coverage}\n`}Next: ${nextAction(run)}`);
     },
   });
 
@@ -574,10 +581,11 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       const planned = planFollowUp(ws, current, params);
       const carried = current.waiting.length === 0 ? '' : `\n\nThe slice also takes the carried items waiting on the run (${current.waiting.length}).`;
       const overlap = await followUpOverlap(ws.root, current);
+      const docCopies = await followUpDocCopies(ws.root, current, params);
       const head = `${params.whatToBuild}\n\nAcceptance:\n${params.acceptance.map(item => `- ${item}`).join('\n')}`;
-      // A headless gate event holds the whole overlap block: only the free text is clipped to the room left under GATE_BODY_LIMIT (none when the block fills it), and the gate gets no event limit.
+      // A headless gate event holds the whole overlap block and the whole doc-copy warning block, however long: only the free text is clipped to the room left under GATE_BODY_LIMIT (none when the blocks fill it), and the gate gets no event limit.
       const tail = `\n\nThe slice branches from ${planned.parentBranch}. The slices below it are not changed. The run needs a new retro before /factory submit.`;
-      const overlapPart = overlap === '' ? '' : `\n\n${overlap}`;
+      const overlapPart = `${overlap === '' ? '' : `\n\n${overlap}`}${docCopies === '' ? '' : `\n\n${docCopies}`}`;
       const room = Math.max(0, GATE_BODY_LIMIT - carried.length - overlapPart.length - tail.length - 1);
       // Redact before clipping, as the gate does, so a credential cut at the clip leaves no prefix below the redactor's length threshold.
       const safeHead = current.mode === 'headless' ? redact(head) : head;
@@ -589,7 +597,28 @@ export default function softwareFactory(pi: ExtensionAPI, checkGit: () => string
       return withRun(ws, feature, run => {
         const slice = addFollowUp(ws, run, params);
         const taken = slice.carried.length === 0 ? '' : `, with the waiting carried items (${slice.carried.length})`;
-        return reply(`Slice ${slice.id} "${slice.title}" is added on ${slice.branch}${taken}.${overlap === '' ? '' : `\n${overlap}`}\nNext: ${nextAction(run)}`);
+        const notes = [overlap, docCopies].filter(Boolean).map(note => `\n${note}`).join('');
+        return reply(`Slice ${slice.id} "${slice.title}" is added on ${slice.branch}${taken}.${notes}\nNext: ${nextAction(run)}`);
+      });
+    },
+  });
+
+  tool({
+    caller: 'main',
+    description:
+      'Replace the whatToBuild, the whole acceptance list, or both, of one pending slice whose branch does not exist yet, after the user agreed. Refused when neither field is given, for an unknown, active or done slice, for a slice whose branch exists, and while the active slice is in review. No other field of the slice changes.',
+    label: 'Factory: amend slice',
+    name: 'factory_amend_slice',
+    schema: amendSliceSchema,
+    async run(params, { feature, ws }, ctx) {
+      // Every refusal comes before the dialog, so the dialog only offers an amend that can be applied.
+      const { slice } = await planAmend(ws, readRun(ws, feature), params);
+      if (!(await gate(ctx, ws, feature, 'amend', `Amend slice ${slice.id} "${slice.title}"?`, amendBody(params)))) {
+        return reply(`The user kept slice ${slice.id} unchanged. Ask how to word the change.`);
+      }
+      return withRun(ws, feature, async run => {
+        const amended = await amendSlice(ws, run, params);
+        return reply(`Slice ${amended.slice.id} "${amended.slice.title}" amended: ${amended.fields.join(', ')}.\nTicket updated: ${ticketPath(ws, run.feature, amended.slice)}\nNext: ${nextAction(run)}`);
       });
     },
   });

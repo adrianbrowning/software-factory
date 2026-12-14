@@ -279,7 +279,7 @@ describe('implementer sessions', () => {
       commitFile(repo.root, 'test/a.test.ts');
       await assert.rejects(
         call('factory_implementer_report', { behaviors: [{ ...behavior, seenRed: false, red: undefined }], checks: [], commits: [], open: [] }, implementer),
-        /Slice 01.*no behavior was seen red.*revert the production change/,
+        /Slice 01.*no behavior was seen red.*git restore --source/,
       );
       assert.equal(readFileSync(file(repo.root), 'utf8'), before);
       assert.match(await call('factory_implementer_report', { behaviors: [{ ...behavior, seenRed: false, red: undefined }, behavior], checks: [], commits: [], open: [] }, implementer), /Replaced the stored report/);
@@ -288,7 +288,7 @@ describe('implementer sessions', () => {
     describe('a test-only slice with a noTestReason', () => {
       const unseen = { behaviors: [{ behavior: 'b', seenRed: false, test: 't' }], checks: [], commits: [], open: [] as string[] };
       const refusal = (parent: string) =>
-        `Nothing stored. Slice 01 has test seams (cli) but its commits past ${parent} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`;
+        `Nothing stored. Slice 01 has test seams (cli) but its commits past ${parent} change only test files and no behavior was seen red. To see a changed test red: temporarily weaken the code or input the test covers (for example change the value or message it asserts on to a wrong form an acceptance criterion names), save the change, run \`git restore --source=<slice parent> -- <file>\` to restore that one file, run the test, watch it fail, restore the saved change, run the test green again, then report the failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. If no such change makes the test fail, report NEEDS SEAM in Open.`;
       const message = async (call: (name: string, args: unknown, who: never) => Promise<unknown>, args: unknown, who: unknown) => {
         try {
           await call('factory_implementer_report', args, who as never);
@@ -754,9 +754,10 @@ describe('implementer sessions', () => {
         const refused = await message(call, { ...none, behaviors: [behavior] }, implementer);
         assert.equal(refused, `Nothing stored. Slice 01 has test seams (cli) but its commits past ${parent} change no test file. ${redFirst}`);
         commitFile(repo.root, 'test/a.test.ts');
+        const refusedBuildMode = await message(call, seen, implementer);
         assert.equal(
-          await message(call, seen, implementer),
-          'Nothing stored. Slice 01 has test seams (cli) but no behavior was seen red. To see a test red honestly: revert the production change for that test, run the test, watch it fail, restore the change, then report the failing run as seenRed true with a one-line red.',
+          refusedBuildMode,
+          'Nothing stored. Slice 01 has test seams (cli) but no behavior was seen red. To see a test red honestly: save the production change for that test, run `git restore --source=<slice parent> -- <file>` to restore that one file to its pre-change state, run the test, watch it fail, restore the saved change, run the test green again, and report the failing run as seenRed true with a one-line red. Do not use git stash: it can pick up or restore unrelated changes from other branches.',
         );
       }
       {
@@ -928,7 +929,7 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'behavior stays the same' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
+    assert.match(ticket, /no re-export only to match the seam\.\n\nNo test needs to go red first: behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, save the change, run `git restore --source=<slice parent> -- <file>` to restore that one file, run the test, watch it fail, restore the saved change, run the test green again, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
     using plain = emptyRepo();
     const normal = await startedRun(plain.root);
     const normalTicket = readFileSync(/Ticket: ([^\\]+)/.exec(normal.next)?.[1] ?? '', 'utf8');
@@ -939,7 +940,7 @@ describe('implementer sessions', () => {
     using repo = emptyRepo();
     const refactor = await startedRun(repo.root, 'true', { noTestReason: 'Behavior stays the same.' });
     const ticket = readFileSync(/Ticket: ([^\\]+)/.exec(refactor.next)?.[1] ?? '', 'utf8');
-    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
+    assert.match(ticket, /\n\nNo test needs to go red first: Behavior stays the same\. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false\. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false\. Exception: when this slice's commits change only test files \(for example a slice that strengthens a test's assertion\), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, save the change, run `git restore --source=<slice parent> -- <file>` to restore that one file, run the test, watch it fail, restore the saved change, run the test green again, and report that failing run as seenRed true with a one-line red\. A run that fails only because the test's own expected value was changed does not count\. Name each test file the acceptance criteria name by its path in the test field of a behavior \(one test field may list several paths, for example 'test\/a\.test\.ts, test\/b\.test\.ts'\): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report\.\n\n## Checks/);
   });
 
   it('says in the factory_next reply that factory_checks runs the full checks and the implementer runs only what it touched', async () => {
@@ -1692,6 +1693,23 @@ describe('used-up fix budget', () => {
       });
     });
 
+    it('factory_checks accepts fix-round commits the report lists by uppercase hex prefixes of 12 and 7 characters, and runs the checks', async () => {
+      await resumeFix({
+        checks: counted,
+        report: 'round',
+        then: async (call, ws) => {
+          commit(ws, 'late.txt');
+          const [late, round] = sh(ws.root, 'log', '-2', '--format=%H').split('\n');
+          writeFileSync(
+            reportPath(ws, 'demo', readRun(ws, 'demo').slices[0]!),
+            `Implementer report:\nCommits:\n- ${round!.slice(0, 12).toUpperCase()} c\n- ${late!.slice(0, 7).toUpperCase()} late\nBehaviors:\n- none\nOpen:\n- none\n`,
+          );
+          await call('factory_checks', {});
+          assert.equal(runCount(ws), 1);
+        },
+      });
+    });
+
     it('factory_checks runs the checks once after the resume move when no commit was added', async () => {
       await resumeFix({ checks: counted, report: 'round', then: async (call, ws) => { await call('factory_checks', {}); assert.equal(runCount(ws), 1); } });
     });
@@ -2271,6 +2289,21 @@ describe('used-up fix budget', () => {
       assert.equal(state.slices[1]?.carried.length, 2);
       const ticket = readFileSync(ticketPath(ws, 'demo', state.slices[1] ?? assert.fail('no slice')), 'utf8');
       assert.ok(ticket.includes(changedKey) && ticket.includes(otherKey));
+    });
+
+    it('puts the doc-copy warning after the overlap block in the dialog and the reply', async () => {
+      using repo = budgetRepo();
+      const { call, ws } = await budgetRun(repo.root, ['Feature']);
+      await queued(ws, call, ['ok']);
+      assert.equal(sh(ws.root, 'rev-parse', '--abbrev-ref', 'HEAD'), readRun(ws, 'demo').slices[0]?.branch);
+      commit(ws, 'rules.md', 'The retry budget wording.\n');
+      const asked: string[] = [];
+      const added = await call('factory_follow_up', { ...followUp, whatToBuild: 'Change the retry budget wording.' }, { confirm: async (_title: string, body: string) => (asked.push(body), true) });
+      const key = `${readRun(ws, 'demo').observations.find(entry => entry.id === 'thermo-ok')?.key}`;
+      const overlap = `Overlap with done slices (file-level):\n- ${key} (ok): slice 01 "Feature" changed this file; a factory_reopen of slice 01 that changes the same lines conflicts when this slice restacks onto it.`;
+      const docCopies = 'Warning: done slices of the run changed these Markdown files with key words of this slice\'s whatToBuild, and no acceptance criterion names them, so a copy of the rule this slice changes may be left unchanged. Name each copy in an acceptance criterion, or say why it stays unchanged. The warning refuses nothing.\n- rules.md: slice 01 "Feature" added lines with the key words budget, retry, wording';
+      assert.ok((asked[0] ?? '').includes(`(1).\n\n${overlap}\n\n${docCopies}\n\nThe slice branches from `), asked[0] ?? '');
+      assert.ok((added.content[0]?.text ?? '').includes(`(1).\n${overlap}\n${docCopies}\nNext: `), added.content[0]?.text ?? '');
     });
 
     it('records the overlap block in the followUp gate event of a headless run', async () => {

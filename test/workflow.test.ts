@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { startImplementerSession, storedReport, submitImplementerReport } from '../src/report.ts';
+import { remapReportShas, startImplementerSession, storedReport, submitImplementerReport } from '../src/report.ts';
 import { forgetRun, greenCommit, readRun, REVIEW_DOMAINS, REVIEW_REFERENCE_DIR, reviewDir, reportPath, reviewPaths, type Run, ticketPath, type Workspace, writeAtomic } from '../src/run.ts';
 import { completeSlice, recordDecisions, recordReview, runChecks, startReview, submitDomain, submitValidation } from '../src/review.ts';
 import {
@@ -1538,7 +1538,7 @@ describe('reopen', () => {
     assert.doesNotMatch(stored, /No implementer report was submitted/);
   });
 
-  /** Slice 02 active with one commit and a hand-written report; reopening 01 restarts 02 at checks, and `commits` renders the report's Commits items from that commit's short sha. */
+  /** Slice 02 active with one commit and a hand-written report; reopening 01 restarts 02 at checks, and `commits` renders the report's Commits items from that commit's short sha, which the commit is amended until it holds a letter a-f so case changes to it are real. */
   async function reopenWithReport(ws: Workspace, commits: (sha: string) => string[]) {
     await newRun(ws, [slice('First'), slice('Second', ['First'])]);
     await step(ws, run => nextSlice(ws, run));
@@ -1547,6 +1547,8 @@ describe('reopen', () => {
     await step(ws, run => completeSlice(ws, run));
     await step(ws, run => nextSlice(ws, run));
     commit(ws, 'second.test.ts');
+    const subject = sh(ws.root, 'log', '--format=%s', '-1');
+    for (let attempt = 1; !/[a-f]/.test(sh(ws.root, 'rev-parse', '--short=12', 'HEAD')); attempt++) sh(ws.root, 'commit', '--amend', '-q', '-m', subject, '-m', `attempt ${attempt}`);
     const path = reportPath(ws, 'demo', readRun(ws, 'demo').slices[1] ?? assert.fail('no slice'));
     writeAtomic(path, `Implementer report:\nCommits:\n${commits(sh(ws.root, 'rev-parse', '--short=12', 'HEAD')).map(item => `- ${item}`).join('\n')}\nBehaviors:\n- none\nOpen:\n- none\n`);
     assert.ok(existsSync(path));
@@ -1560,9 +1562,59 @@ describe('reopen', () => {
     assert.ok(!existsSync(await reopenWithReport(ws, () => ['none'])));
   });
 
+  it('keeps the report of a slice that restarts at checks when its only Commits item starts with an uppercase 12-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    let upper = '';
+    let sha = '';
+    const path = await reopenWithReport(ws, short => [`${(upper = (sha = short).toUpperCase())} 02: second.test.ts`]);
+    assert.equal(upper.length, 12);
+    assert.notEqual(upper, sha);
+    assert.equal(readFileSync(path, 'utf8'), `Implementer report:\nCommits:\n- ${upper} 02: second.test.ts\nBehaviors:\n- none\nOpen:\n- none\n`);
+  });
+
+  it('removes the report of a slice that restarts at checks when its only Commits item starts with a 6-character prefix of its commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha.slice(0, 6)} 02: second.test.ts`])));
+  });
+
   it('removes the report of a slice that restarts at checks when one Commits item names no current own commit', async () => {
     using ws = workspace({ maxRounds: 2 });
     assert.ok(!existsSync(await reopenWithReport(ws, sha => [`${sha} 02: second.test.ts`, 'deadbeef1234 02: stale'])));
+  });
+
+  it('leaves the stored report byte for byte as it was and returns false when remapReportShas finds a Commits item that names no old commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    const path = reportPath(ws, 'demo', target);
+    const text = `Implementer report:\nCommits:\n- 111111111111 01: first.test.ts\n- deadbeef1234 02: stale\nFix file items:\n- f1-a: fixed in 111111111111\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none\n`;
+    writeAtomic(path, text);
+    assert.equal(remapReportShas(ws, run, target, [{ old: '1'.repeat(40), new: '2'.repeat(40) }]), false);
+    assert.equal(readFileSync(path, 'utf8'), text);
+  });
+
+  it('returns true and stores no report when remapReportShas runs on a slice with no stored report', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    assert.equal(remapReportShas(ws, run, target, [{ old: '1'.repeat(40), new: '2'.repeat(40) }]), true);
+    assert.ok(!existsSync(reportPath(ws, 'demo', target)));
+  });
+
+  it('rewrites the Commits prefix and the first word-bounded fixed in sha, in any case and anywhere in the line, of Fix file items and Carried items lines', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    await newRun(ws, [slice('First')]);
+    const run = readRun(ws, 'demo');
+    const target = run.slices[0] ?? assert.fail('no slice');
+    const path = reportPath(ws, 'demo', target);
+    writeAtomic(path, 'Implementer report:\nCommits:\n- abcdef012345 01: first.test.ts\nFix file items:\n- f1-a: Fixed in ABCDEF012345\n- f1-b: see the note, fixed in abcdef012345 later\n- f1-c: prefixed in abcdef012345\n- f1-d: fixed in abcdef012345x\n- f1-e: fixed in abcdef012345, fixed in abcdef012345\nCarried items:\n- 01-r1:a fixed in abcdef012345\nBehaviors:\n- t fixed in abcdef012345 → b (seen red: no)\nOpen:\n- fixed in abcdef012345\n');
+    assert.equal(remapReportShas(ws, run, target, [{ old: 'abcdef0123456789abcdef0123456789abcdef01', new: '9876543210fedcba9876543210fedcba98765432' }]), true);
+    assert.equal(
+      readFileSync(path, 'utf8'),
+      'Implementer report:\nCommits:\n- 9876543210fe 01: first.test.ts\nFix file items:\n- f1-a: Fixed in 9876543210fe\n- f1-b: see the note, fixed in 9876543210fe later\n- f1-c: prefixed in abcdef012345\n- f1-d: fixed in abcdef012345x\n- f1-e: fixed in 9876543210fe, fixed in abcdef012345\nCarried items:\n- 01-r1:a fixed in 9876543210fe\nBehaviors:\n- t fixed in abcdef012345 → b (seen red: no)\nOpen:\n- fixed in abcdef012345\n',
+    );
   });
 
   it('rewrites the implementer report of a restacked slice to the rebased shas in its checks result and review data', async () => {
@@ -1634,6 +1686,15 @@ describe('reopen', () => {
       chmodSync(hook, 0o755);
     });
     assert.equal(sh(ws.root, 'log', '--format=%s', '-1'), '02 reworded: second.test.ts');
+    const checked = await step(ws, run => runChecks(ws, run));
+    assert.match(checked.report, /^No implementer report was submitted for slice 02 \(factory_implementer_report\)\./);
+  });
+
+  it('removes the implementer report of a restacked slice whose Commits section holds an item that names no old commit', async () => {
+    using ws = workspace({ maxRounds: 2 });
+    const text = (sha: string) => `Implementer report:\nCommits:\n- ${sha} 02: second.test.ts\n- deadbeef1234 02: stale\nBehaviors:\n- t → b (seen red: no)\nOpen:\n- none`;
+    await twoDone(ws, ['second.test.ts', 'x\n'], text);
+    await reopenFixAndComplete(ws);
     const checked = await step(ws, run => runChecks(ws, run));
     assert.match(checked.report, /^No implementer report was submitted for slice 02 \(factory_implementer_report\)\./);
   });

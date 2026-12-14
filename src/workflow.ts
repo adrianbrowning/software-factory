@@ -20,7 +20,7 @@ import { reviewAction } from './reviewer-sessions.ts';
 import { rerunChecksAfterStall } from './given-back.ts';
 import { moveCarried } from './legacy-observations.ts';
 import { copyPauseCause } from './pause-cause.ts';
-import { clearReport, moveReportedToChecks, reportNamesOnly } from './report.ts';
+import { clearReport, moveReportedToChecks, reportCommitsAreCurrent } from './report.ts';
 import { alignToSliceBranch, head, ownCommits, requireClean, requireOnBranchClean, snapshot, switchCheckout } from './repo.ts';
 
 export const UNTRUSTED_NOTE =
@@ -248,7 +248,7 @@ export function renderTicket(run: Run, slice: Slice, budget: number) {
   const pinning =
     slice.noTestReason === undefined
       ? ''
-      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false. Exception: when this slice's commits change only test files (for example a slice that strengthens a test's assertion), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, run the test, watch it fail, restore the change, and report that failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. Name each test file the acceptance criteria name by its path in the test field of a behavior (one test field may list several paths, for example 'test/a.test.ts, test/b.test.ts'): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report.`;
+      : `\n\nNo test needs to go red first: ${slice.noTestReason.replace(/\.$/, '')}. Tests on this slice pin the existing behavior: write them on the old code first, see them green, commit them in a commit that changes only test files before the commit that changes the production code, keep them green, and report them with seenRed false. An existing test that already pins the code needs no new test file and no new commit: list it as a behavior with seenRed false. Exception: when this slice's commits change only test files (for example a slice that strengthens a test's assertion), factory_implementer_report refuses a report with no behavior seen red: temporarily weaken the code or input the test covers, save the change, run \`git restore --source=<slice parent> -- <file>\` to restore that one file, run the test, watch it fail, restore the saved change, run the test green again, and report that failing run as seenRed true with a one-line red. A run that fails only because the test's own expected value was changed does not count. Name each test file the acceptance criteria name by its path in the test field of a behavior (one test field may list several paths, for example 'test/a.test.ts, test/b.test.ts'): factory_implementer_report refuses a report that leaves one out, unless Open names a stop report.`;
   const seams =
     slice.seams.length > 0
       ? `${slice.seams.map(seam => `- ${seam}`).join('\n')}\n\nEach seam is the public interface the tests go through. A file named in a seam is a location hint: where that interface lived at plan time. When this slice moves the interface, test it at its new place and keep no re-export only to match the seam.${pinning}`
@@ -673,7 +673,7 @@ export async function restartSlice(ws: Workspace, run: Run, slice: Slice) {
   slice.fixPath = undefined;
   slice.fixFromSha = undefined;
   slice.redReview = undefined;
-  if (!reportNamesOnly(ws, run, slice, own.map(commit => commit.sha))) clearReport(ws, run.feature, slice);
+  if (!reportCommitsAreCurrent(ws, run, slice, own.map(commit => commit.sha))) clearReport(ws, run.feature, slice);
   writeTicket(ws, run, slice);
 }
 

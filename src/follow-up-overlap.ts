@@ -1,11 +1,18 @@
 /**
- * File-level overlap between the carried items waiting on the run and the done slices they came from: factory_follow_up
- * reports it before the follow-up slice is added, because a later factory_reopen of that slice can conflict when the
- * follow-up slice restacks onto it.
+ * What factory_follow_up reports about the done slices before the follow-up slice is added: the file-level overlap
+ * between the carried items waiting on the run and the done slices they came from, because a later factory_reopen of
+ * that slice can conflict when the follow-up slice restacks onto it; and the Markdown files done slices changed with key
+ * words of the follow-up's whatToBuild that no acceptance criterion names, because a copy of the rule may be left unchanged.
  */
+import { basename } from 'node:path';
 import { git } from './exec.ts';
 import { carriedItemKeys } from './legacy-observations.ts';
-import type { Run } from './run.ts';
+import { keyWords } from './plan-coverage.ts';
+import type { Run, SliceInput } from './run.ts';
+
+const DOC_COPIES_WARNING =
+  'Warning: done slices of the run changed these Markdown files with key words of this slice\'s whatToBuild, and no acceptance criterion names them, ' +
+  'so a copy of the rule this slice changes may be left unchanged. Name each copy in an acceptance criterion, or say why it stays unchanged. The warning refuses nothing.';
 
 /** Whether `place` is `path`, or `path:<line>`. Line numbers are not compared. */
 function isPlace(place: string, path: string) {
@@ -46,4 +53,33 @@ export async function followUpOverlap(root: string, run: Run) {
     }
   }
   return lines.length === 0 ? '' : `Overlap with done slices (file-level):\n${lines.join('\n')}`;
+}
+
+/** The lines a unified diff adds, without the `+` and without the file headers before the first hunk. */
+function addedLines(diff: string) {
+  const hunks = diff.indexOf('\n@@');
+  if (hunks === -1) return [];
+  return diff.slice(hunks + 1).split('\n').filter(text => text.startsWith('+')).map(text => text.slice(1));
+}
+
+/**
+ * The doc-copy warning line, then one `- <path>: slice <id> "<title>" added lines with the key words <w1>, <w2>, ...`
+ * line per (done slice, `.md` file) pair, done slices in run order and paths in `git diff --name-only` order, where the
+ * lines the slice's own commits add to the file (`git diff <parentBranch>..<branch> -- <path>`, run with colour, external
+ * diff tools, textconv drivers and pathspec magic off so the user's git config cannot change its format) share at least 3
+ * distinct key words (keyWords) with `proposed.whatToBuild`, listed alphabetically, and no acceptance criterion holds the
+ * path or its base name. `''` when no pair is listed. It refuses nothing.
+ */
+export async function followUpDocCopies(root: string, run: Run, proposed: Pick<SliceInput, 'acceptance' | 'whatToBuild'>) {
+  const wanted = keyWords(proposed.whatToBuild);
+  const lines: string[] = [];
+  for (const slice of run.slices.filter(candidate => candidate.status === 'done')) {
+    const range = `${slice.parentBranch}..${slice.branch}`;
+    const paths = (await git(root, 'diff', '--name-only', '-z', range)).split('\0').filter(path => path.endsWith('.md') && !proposed.acceptance.some(criterion => criterion.includes(path) || criterion.includes(basename(path))));
+    for (const path of paths) {
+      const words = [...keyWords(addedLines(await git(root, '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', range, '--', path)).join('\n'))].filter(word => wanted.has(word)).sort();
+      if (words.length >= 3) lines.push(`- ${path}: slice ${slice.id} "${slice.title}" added lines with the key words ${words.join(', ')}`);
+    }
+  }
+  return lines.length === 0 ? '' : [DOC_COPIES_WARNING, ...lines].join('\n');
 }
