@@ -76,8 +76,10 @@ function checkRunStack(stacked: string[], branches: string[]): { kind: 'refuse';
 }
 
 /**
- * Checks out `branch` with gh stack and returns its stack's branches, or undefined when it is in no stack. Only
- * gh-stack's "no stack" checkout failure means that; any other failure, and a failed or malformed view, propagates.
+ * Checks out `branch` with gh stack and returns its stack's branches, or undefined when it is in no stack. A gh-stack
+ * checkout that fails with "no local or remote stack found for" means that, and so does a checkout that succeeds and a
+ * `stack view` that then fails with "is not part of a stack". Any other failure, and a failed or malformed view,
+ * propagates.
  */
 async function readStack(root: string, branch: string) {
   try {
@@ -86,7 +88,12 @@ async function readStack(root: string, branch: string) {
     if (error instanceof Error && 'stderr' in error && String(error.stderr).includes('no local or remote stack found for')) return undefined;
     throw error;
   }
-  return (await viewStack(root)).map(item => item.name);
+  try {
+    return (await viewStack(root)).map(item => item.name);
+  } catch (error) {
+    if (error instanceof Error && 'stderr' in error && String(error.stderr).includes('is not part of a stack')) return undefined;
+    throw error;
+  }
 }
 
 /** Runs `gh stack view --json` and parses it: the one place the stack view is read. */
