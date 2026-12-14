@@ -164,7 +164,7 @@ describe('factory_amend_slice', () => {
       assert.deepEqual(later().acceptance, ['Old criterion one', 'Old criterion two']);
     });
 
-    it('when whatToBuild exceeds the schema upper bound', async () => {
+    it('when whatToBuild exceeds the schema upper bound', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       await refused(repo.root, { slice: '02', whatToBuild: 'x'.repeat(2001) }, 'Validation failed for tool "factory_amend_slice":\n  - whatToBuild: Too big: expected string to have <=2000 characters');
     });
@@ -177,7 +177,7 @@ describe('factory_amend_slice', () => {
       assert.equal(later().whatToBuild, atLimit);
     });
 
-    it('when an acceptance item exceeds the schema upper bound', async () => {
+    it('when an acceptance item exceeds the schema upper bound', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       await refused(repo.root, { acceptance: ['x'.repeat(501)], slice: '02' }, 'Validation failed for tool "factory_amend_slice":\n  - acceptance.0: Too big: expected string to have <=500 characters');
     });
@@ -190,29 +190,29 @@ describe('factory_amend_slice', () => {
       assert.deepEqual(later().acceptance, [atLimit]);
     });
 
-    it('when no slice has the id', async () => {
+    it('when no slice has the id', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       await refused(repo.root, { slice: '09', whatToBuild: NEW_BUILD }, 'No slice has id "09".');
     });
 
-    it('when the slice is active', async () => {
+    it('when the slice is active', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       await refused(repo.root, { slice: '01', whatToBuild: NEW_BUILD }, 'Slice 01 is active; factory_amend_slice changes only a pending slice that has not started.');
     });
 
-    it('when the slice is done', async () => {
+    it('when the slice is done', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       const markDone = (ws: Workspace) => withRun(ws, 'demo', run => { run.slices[0]!.status = 'done'; });
       await refused(repo.root, { slice: '01', whatToBuild: NEW_BUILD }, 'Slice 01 is done; factory_amend_slice changes only a pending slice that has not started.', markDone);
     });
 
-    it('when a later pending slice\'s branch was created after the active slice was started', async () => {
+    it('when a later pending slice\'s branch was created after the active slice was started', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       const create = async (ws: Workspace) => { sh(repo.root, 'branch', readRun(ws, 'demo').slices[1]!.branch); };
       await refused(repo.root, { slice: '02', whatToBuild: NEW_BUILD }, 'Slice 02 has started: its branch factory/demo/02-later exists. factory_amend_slice changes only a pending slice whose branch does not exist yet.', create);
     });
 
-    it('when a pending slice was started by factory_next and went back to pending', async () => {
+    it('when a pending slice was started by factory_next and went back to pending', async () => { // allow-no-assertion: refused asserts the reply and the unchanged run
       using repo = tempRepo('factory-amend-', CHECKS_OK);
       const backToPending = (ws: Workspace) => withRun(ws, 'demo', run => { run.slices[0]!.status = 'pending'; });
       await refused(repo.root, { slice: '01', whatToBuild: NEW_BUILD }, 'Slice 01 has started: its branch factory/demo/01-feature exists. factory_amend_slice changes only a pending slice whose branch does not exist yet.', backToPending);
