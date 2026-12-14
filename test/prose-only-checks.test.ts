@@ -203,6 +203,8 @@ describe('factory_checks prose-only mode: a slice that is not prose-only runs th
     const blob = sh(t.ws.root, 'hash-object', '-w', '--', 'README.md').trim();
     sh(t.ws.root, 'update-index', '--add', '--cacheinfo', `100644,${blob},README.MD`);
     sh(t.ws.root, 'commit', '-qm', 'add README.MD');
+    // A case-sensitive file system (Linux CI) also needs README.MD in the working tree, or the checkout is not clean.
+    sh(t.ws.root, 'checkout', '--', 'README.MD');
     using _ws = t.ws;
     await assertWholeCommandOnly(t);
   });
